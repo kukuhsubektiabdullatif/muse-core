@@ -15,6 +15,8 @@
     <h1>Musecore · akun</h1>
     <button id="add">Tambah akun</button>
     <button id="list">Muat daftar</button>
+    <button id="open">Buka akun pertama</button>
+    <button id="close">Tutup akun pertama</button>
     <div id="out"></div>
 
     <script type="module">
@@ -24,6 +26,22 @@
       document.getElementById('add').onclick = async () => {
         try {
           out(await invoke('accounts_add', { input: {} }));
+        } catch (e) {
+          out({ error: String(e) });
+        }
+      };
+      document.getElementById('open').onclick = async () => {
+        try {
+          const list = await invoke('accounts_list');
+          out(await invoke('accounts_open', { id: list[0].id }));
+        } catch (e) {
+          out({ error: String(e) });
+        }
+      };
+      document.getElementById('close').onclick = async () => {
+        try {
+          const list = await invoke('accounts_list');
+          out({ closed: await invoke('accounts_close', { id: list[0].id }) });
         } catch (e) {
           out({ error: String(e) });
         }
