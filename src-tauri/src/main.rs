@@ -1,83 +1,90 @@
-//! Experiment harness: prove that a Tauri WebView2 window can exit through a
-//! per-account proxy via our local Rust relay.
+//! Musecore — Tauri + Rust.
 //!
-//! Proxy credentials come from the environment so they never live in git:
-//!   MUSE_PROXY_KIND=socks5|http
-//!   MUSE_PROXY_HOST=1.2.3.4
-//!   MUSE_PROXY_PORT=1080
-//!   MUSE_PROXY_USER=...   (optional)
-//!   MUSE_PROXY_PASS=...   (optional)
-//!   MUSE_CHECK_URL=...    (default https://ipwho.is/)
+//! Features are ported one at a time from the Electron version (`muse-core-bak`).
+//! Done so far: account persistence, plus the proxy relay experiment.
+//!
+//! Experiment mode (optional, needs the environment variables):
+//!   MUSE_PROXY_KIND=socks5|http, MUSE_PROXY_HOST, MUSE_PROXY_PORT,
+//!   MUSE_PROXY_USER, MUSE_PROXY_PASS, MUSE_CHECK_URL
+//! When those are set, a window opens through the local relay to prove proxy
+//! routing still works.
 
+mod accounts;
 mod proxy;
 mod relay;
 
-use proxy::{Kind, Upstream};
-use tauri::Manager;
-use tauri::webview::WebviewWindowBuilder;
-use tokio::sync::watch;
+use accounts::{Account, AccountInput, AccountPatch, AccountStore};
+use std::sync::Mutex;
+use tauri::{Manager, State};
 
-#[derive(serde::Serialize)]
-struct RelayInfo {
-    port: u16,
-    upstream: String,
+/// Account list + mutations, shared across IPC calls.
+struct Accounts(Mutex<AccountStore>);
+
+fn lock<'a>(accounts: &'a State<'_, Accounts>) -> std::sync::MutexGuard<'a, AccountStore> {
+    accounts.0.lock().expect("account store poisoned")
 }
 
 #[tauri::command]
-fn upstream_summary(state: tauri::State<'_, RelayInfo>) -> RelayInfo {
-    RelayInfo {
-        port: state.port,
-        upstream: state.upstream.clone(),
-    }
+fn accounts_list(accounts: State<'_, Accounts>) -> Vec<Account> {
+    lock(&accounts).list().into_iter().cloned().collect()
 }
 
-fn upstream_from_env() -> Upstream {
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let kind = match env("MUSE_PROXY_KIND").unwrap_or_else(|| "socks5".into()).as_str() {
-        "http" => Kind::Http,
-        _ => Kind::Socks5,
-    };
-    Upstream {
-        kind,
-        host: env("MUSE_PROXY_HOST").expect("MUSE_PROXY_HOST is required"),
-        port: env("MUSE_PROXY_PORT").expect("MUSE_PROXY_PORT is required").parse().expect("port must be a number"),
-        username: env("MUSE_PROXY_USER"),
-        password: env("MUSE_PROXY_PASS"),
-    }
+#[tauri::command]
+fn accounts_add(accounts: State<'_, Accounts>, input: Option<AccountInput>) -> Result<Account, String> {
+    lock(&accounts)
+        .create(input.unwrap_or_default())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn accounts_update(accounts: State<'_, Accounts>, id: String, patch: AccountPatch) -> Result<Option<Account>, String> {
+    lock(&accounts).update(&id, patch).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn accounts_remove(accounts: State<'_, Accounts>, id: String) -> Result<Option<Account>, String> {
+    lock(&accounts).remove(&id).map_err(|e| e.to_string())
 }
 
 fn main() {
-    let upstream = upstream_from_env();
-    let (tx, rx) = watch::channel(false);
-
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![upstream_summary])
-        .setup(move |app| {
-            // Start the relay inside Tauri's runtime so it shares the process.
-            let port = tauri::async_runtime::block_on(relay::start(upstream.clone(), rx))?;
-            let summary = RelayInfo {
-                port,
-                upstream: format!("{}:{} ({:?})", upstream.host, upstream.port, upstream.kind),
-            };
-            println!("[experiment] relay listening on 127.0.0.1:{port}");
-            app.manage(summary);
+        .invoke_handler(tauri::generate_handler![
+            accounts_list,
+            accounts_add,
+            accounts_update,
+            accounts_remove,
+        ])
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            println!("[musecore] data dir: {}", data_dir.display());
+            app.manage(Accounts(Mutex::new(AccountStore::load(&data_dir))));
 
-            // The whole point: WebView2 gets a proxy that answers on localhost.
-            let check = std::env::var("MUSE_CHECK_URL")
-                .unwrap_or_else(|_| "https://ipwho.is/".into());
-            let proxy_arg =
-                format!("--proxy-server=socks5://127.0.0.1:{port} --proxy-bypass-list=<-loopback>");
-
-            WebviewWindowBuilder::new(app, "muse", tauri::WebviewUrl::External(check.parse()?))
-                .title("Musecore — proxy experiment")
-                .inner_size(960.0, 700.0)
-                .additional_browser_args(&proxy_arg)
+            // Main window: the app's own UI.
+            tauri::webview::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+                .title("Musecore")
+                .inner_size(1100.0, 760.0)
                 .build()?;
 
-            // Keep the sender alive for the process lifetime (shutdown on exit).
-            std::mem::forget(tx);
+            // Optional experiment: a second window through the local proxy relay.
+            if let Some(upstream) = proxy::upstream_from_env() {
+                let (tx, rx) = tokio::sync::watch::channel(false);
+                let port = tauri::async_runtime::block_on(relay::start(upstream.clone(), rx))?;
+                println!("[experiment] relay listening on 127.0.0.1:{port}");
+
+                let check = std::env::var("MUSE_CHECK_URL")
+                    .unwrap_or_else(|_| "https://ipwho.is/".into());
+                let proxy_arg = format!(
+                    "--proxy-server=socks5://127.0.0.1:{port} --proxy-bypass-list=<-loopback>"
+                );
+                tauri::webview::WebviewWindowBuilder::new(app, "muse", tauri::WebviewUrl::External(check.parse()?))
+                    .title("Musecore — proxy experiment")
+                    .inner_size(960.0, 700.0)
+                    .additional_browser_args(&proxy_arg)
+                    .build()?;
+                std::mem::forget(tx);
+            }
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("failed to start Musecore experiment");
+        .expect("failed to start Musecore");
 }

@@ -2,10 +2,39 @@
 <html lang="id">
   <head>
     <meta charset="utf-8" />
-    <title>Musecore — proxy experiment</title>
+    <title>Musecore</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; background: #0f172a; color: #e2e8f0; }
+      h1 { font-size: 18px; margin: 0 0 16px; }
+      button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+      button:hover { background: #475569; }
+      #out { margin-top: 16px; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
+    </style>
   </head>
-  <body style="font-family: system-ui; padding: 2rem">
-    <h1>Musecore · proxy experiment</h1>
-    <p>Placeholder UI. Jendela Muse memakai WebView2 yang diarahkan ke relay lokal.</p>
+  <body>
+    <h1>Musecore · akun</h1>
+    <button id="add">Tambah akun</button>
+    <button id="list">Muat daftar</button>
+    <div id="out"></div>
+
+    <script type="module">
+      const { invoke } = window.__TAURI__.core;
+      const out = (v) => { document.getElementById('out').textContent = JSON.stringify(v, null, 2); };
+
+      document.getElementById('add').onclick = async () => {
+        try {
+          out(await invoke('accounts_add', { input: {} }));
+        } catch (e) {
+          out({ error: String(e) });
+        }
+      };
+      document.getElementById('list').onclick = async () => {
+        try {
+          out(await invoke('accounts_list'));
+        } catch (e) {
+          out({ error: String(e) });
+        }
+      };
+    </script>
   </body>
 </html>
