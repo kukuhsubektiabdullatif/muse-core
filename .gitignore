@@ -5,6 +5,11 @@ npm-debug.log*
 # Rust
 src-tauri/target/
 
+# UI build output (Vite writes assets + index.html into ui/; sources only in git)
+ui/assets/
+ui/*.js
+ui/*.css.map
+
 # Local experiment secrets (proxy credentials)
 .env
 .env.local

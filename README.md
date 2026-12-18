@@ -5,27 +5,27 @@ Windows (tidak membawa Chromium sendiri).
 
 Versi lama (Electron) disimpan utuh di `../muse-core-bak` dan **tidak diubah**.
 
-## Eksperimen aktif
+## Struktur
+
+    src-tauri/         kode Rust: akun, window per akun, relay SOCKS5, pool proxy, setelan
+    ui/                tampilan React (sumber) + hasil build `ui/assets/`
+    docs/              catatan eksperimen, progres port, catatan build UI
+
+## Build / menjalankan
+
+    npm install
+    npm run build                 # tsc + bundel UI ke ui/ (nama tetap app.js/app.css)
+    cargo build --manifest-path src-tauri/Cargo.toml
+
+Untuk pengembangan UI cepat, `npm run tauri dev` (Vite di `localhost:1420`).
+Catatan nama aset dan kenapa tidak ber-hash: `docs/UI.md`.
+
+## Eksperimen proxy
 
 `docs/EXPERIMENT-webview2-proxy.md` — membuktikan satu akun = satu relay
 lokal di Rust, dan WebView2 diarahkan ke relay itu.
 
-## Struktur
-
-    src-tauri/         kode Rust (window, relay SOCKS5, koneksi proxy)
-    ui/                tampilan (sementara: placeholder)
-    docs/              catatan eksperimen & rencana
-
-## Menjalankan eksperimen
-
-Kredensial proxy dibaca dari environment (tidak masuk repo):
-
-    $env:MUSE_PROXY_KIND="socks5"
-    $env:MUSE_PROXY_HOST="198.51.100.10"
-    $env:MUSE_PROXY_PORT="26618"
-    $env:MUSE_PROXY_USER="..."
-    $env:MUSE_PROXY_PASS="..."
-    cargo run --manifest-path src-tauri/Cargo.toml
-
-Jendela yang muncul membuka `https://ipwho.is/`. Kalau halaman itu
-menampilkan IP keluar proxy (bukan IP mesin ini), arsitektur terbukti.
+Kredensial proxy eksperimen dibaca dari environment (tidak masuk repo); set
+`MUSE_PROXY_KIND`, `MUSE_PROXY_HOST`, `MUSE_PROXY_PORT`, `MUSE_PROXY_USER`,
+`MUSE_PROXY_PASS` lalu jalankan exe. Jendela kedua membuka `https://ipwho.is/`
+lewat relay. Di aplikasi normal proxy diambil dari pool (UI "Proxy pool").

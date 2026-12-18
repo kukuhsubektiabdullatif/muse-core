@@ -1,0 +1,149 @@
+import { useEffect, useState } from 'react'
+import type { AppSettings, ThemeMode } from '../types'
+import { applyTheme } from '../theme'
+import { useI18n } from '../I18nContext'
+
+type Props = {
+  onClose: () => void
+}
+
+const THEMES: { value: ThemeMode; key: 'themeDark' | 'themeLight' | 'themeSystem' }[] = [
+  { value: 'dark', key: 'themeDark' },
+  { value: 'light', key: 'themeLight' },
+  { value: 'system', key: 'themeSystem' }
+]
+
+const LANGS: { value: AppSettings['language']; key: 'languageId' | 'languageEn' }[] = [
+  { value: 'id', key: 'languageId' },
+  { value: 'en', key: 'languageEn' }
+]
+
+export function SettingsModal({ onClose }: Props): JSX.Element {
+  const { t } = useI18n()
+  const [settings, setSettings] = useState<AppSettings>({
+    notificationsEnabled: true,
+    theme: 'dark',
+    sidebarHidden: false,
+    language: 'en'
+  })
+  const [loaded, setLoaded] = useState(false)
+  const [version, setVersion] = useState('')
+
+  useEffect(() => {
+    window.muse.getSettings().then((s) => {
+      setSettings(s)
+      setLoaded(true)
+    })
+    window.muse.getVersion().then(setVersion).catch(() => undefined)
+  }, [])
+
+  const toggleNotifications = async (): Promise<void> => {
+    const next = !settings.notificationsEnabled
+    setSettings((s) => ({ ...s, notificationsEnabled: next }))
+    const saved = await window.muse.setSettings({ notificationsEnabled: next })
+    setSettings(saved)
+  }
+
+  const pickTheme = async (theme: ThemeMode): Promise<void> => {
+    setSettings((s) => ({ ...s, theme }))
+    applyTheme(theme)
+    const saved = await window.muse.setSettings({ theme })
+    setSettings(saved)
+  }
+
+  const pickLanguage = async (language: AppSettings['language']): Promise<void> => {
+    setSettings((s) => ({ ...s, language }))
+    const saved = await window.muse.setSettings({ language })
+    setSettings(saved)
+  }
+
+  return (
+    <div
+      className="modal-overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div className="modal settings-modal">
+        <div className="modal-title">{t.settingsTitle}</div>
+
+        <div className="settings-section">
+          <div className="settings-section-title">{t.theme}</div>
+          <div className="segmented" role="radiogroup" aria-label={t.theme}>
+            {THEMES.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                role="radio"
+                aria-checked={settings.theme === item.value}
+                className={settings.theme === item.value ? 'active' : ''}
+                onClick={() => void pickTheme(item.value)}
+                disabled={!loaded}
+              >
+                {t[item.key]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="settings-section">
+          <div className="settings-section-title">{t.language}</div>
+          <div className="segmented" role="radiogroup" aria-label={t.language}>
+            {LANGS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                role="radio"
+                aria-checked={settings.language === item.value}
+                className={settings.language === item.value ? 'active' : ''}
+                onClick={() => void pickLanguage(item.value)}
+                disabled={!loaded}
+              >
+                {t[item.key]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <label className="settings-row">
+          <span className="settings-label">
+            {t.notifications}
+            <span className="settings-hint">{t.notificationsHint}</span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.notificationsEnabled}
+            aria-label={t.notifications}
+            className={`toggle ${settings.notificationsEnabled ? 'on' : ''}`}
+            onClick={() => void toggleNotifications()}
+            disabled={!loaded}
+          >
+            <span className="toggle-knob" />
+          </button>
+        </label>
+
+        <div className="settings-section about-section">
+          <div className="settings-section-title">{t.about}</div>
+          <div className="about-name">
+            Musecore <span className="about-version">v{version || '-'}</span>
+          </div>
+          <div className="about-desc">{t.aboutDesc}</div>
+          <button
+            type="button"
+            className="about-link"
+            onClick={() => void window.muse.openExternal('https://github.com/noobicore/muse-core')}
+          >
+            {t.aboutRepo} ↗
+          </button>
+        </div>
+
+        <div className="modal-actions">
+          <button type="button" className="modal-btn primary" onClick={onClose}>
+            {t.close}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

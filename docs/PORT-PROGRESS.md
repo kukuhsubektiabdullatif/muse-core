@@ -9,6 +9,7 @@ Versi Electron disimpan utuh di `../muse-core-bak` dan tidak diubah.
 | 1 | Simpan akun (`accounts.json`) | `src/main/accounts.ts` | `src-tauri/src/accounts.rs` | **selesai + teruji** |
 | 2 | Window Muse per akun + profil terisolasi | `src/main/windows.ts` | `src-tauri/src/windows.rs` | **selesai + teruji** |
 | 3 | Proxy tersambung ke akun (minimal) | `src/main/proxies.ts` | `src-tauri/src/proxies.rs` | **selesai + teruji** |
+| 3.5 | UI React pindah ke `ui/` (shell + jembatan) | `src/renderer/` + `src/preload/index.ts` | `ui/` (`bridge.ts`, `App.tsx`, `components/`) | **selesai + teruji (sebagian)** |
 
 ### Detail #1 — penyimpanan akun
 
@@ -27,6 +28,78 @@ Bukti uji (dijalankan lewat IPC nyata di aplikasi yang berjalan):
 - hapus akun → `[]` di memori dan di disk
 - `cargo test --bins` → 3 test lolos (unik id, persistensi, akun belum konfirmasi tersembunyi)
 
+## Langkah 3.5 - UI React pindah ke `ui/` (shell + jembatan, fitur aktif saja)
+
+Tujuan: jendela utama terlihat seperti versi Electron; semua yang sudah ada di
+Rust dipakai lewat `window.muse`; fitur yang belum ada tampil tapi nonaktif.
+
+**Yang sudah jalan di UI:**
+
+- Sidebar akun: tambah (+ popup koneksi), klik buka Muse di jendela akun,
+  rename (dobel klik / ikon ✎), hapus (konfirmasi, profil ikut dihapus bersih),
+  tombol "buka di jendela".
+- Popup koneksi: pilih proxy dari pool + kunci IP; atau "Tanpa proxy".
+- Ganti IP dari area konten (popup `ChangeProxyModal`), termasuk rollback bila
+  proxy baru tidak terjangkau.
+- Panel pool proxy: tabel (host/port/skema/negara/status/kunci/pemegang/probe
+  terakhir), filter negara+status, cari host, import massal dengan laporan
+  baris ditolak/duplikat, probe satu / probe semua dengan progres per entri,
+  edit tag negara (manual / auto), kunci per akun, hapus (ditolak bila dipakai).
+- Pengaturan: tema (gelap/terang/sistem), bahasa (id/en), notifikasi
+  (tersimpan; toast belum ada), versi aplikasi. Perubahan langsung berlaku.
+- Tema + bahasa diterapkan saat start dari `settings.json`.
+
+**Belum aktif (sengaja diminimalkan, bukan tombol mati):**
+
+- Tab bar, split view, toolbar navigasi, sleep akun, chip proxy per view:
+  belum ada di jendela utama karena Muse masih di jendela sendiri (langkah 7).
+- Notifikasi toast, tray, autostart (langkah 8).
+- Export/import JSON lewat dialog file: belum ada (pesan jujur "canceled").
+- Auto-update: OFF; badge update di sidebar tidak digambar.
+
+**Bug yang ketemu saat uji dan sudah diperbaiki:**
+
+1. **Window utama dibuat di `setup`.** WebView2 membuat webview setelah
+   navigasi awal masuk antrean, sehingga `index.html` yang termuat adalah
+   salinan lama dari cache HTTP. Sekarang window utama dideklarasikan di
+   `tauri.conf.json` (`app.windows`) dan dibuat Tauri.
+2. **Bundel UI ber-hash di cache WebView2.** Aset Tauri (protokol
+   `tauri://localhost`) di-cache per URL; bundel lama tetap disajikan walau
+   file-nya sudah dihapus. Sekarang nama file tetap: `ui/assets/app.js`,
+   `ui/assets/app.css` (lihat `build-ui.mjs`).
+3. **Nama field IPC beda.** Tauri mengubah nama field hasil command yang
+   tipenya struct/asli (`berKredensial`, `probeTerakhir`, `lockAt`, ...), tapi
+   tidak untuk `serde_json::Value`. Command proxy (`add/import/update`) kini
+   mengembalikan `serde_json::Value`, dan `types.ts` memakai nama camelCase
+   yang benar-benar dikirim.
+4. **Jendela akun kosong.** `WebviewWindowBuilder::build` dijalankan dari task
+   async command, jadi window ada tapi webview tidak pernah dimuat. Sekarang
+   `accounts_open_window` menjadwalkannya lewat `run_on_main_thread`.
+5. **Probe jaringan di thread UI.** `accounts_change_proxy` / probe memanggil
+   `TcpStream::connect` dengan `.await` dari thread utama; berpotensi UI beku.
+   Sama, dijadwalkan ke `async_runtime`.
+6. **Profil baru gagal dibuka (`0x8007139F`).** `wait_profile_released` hanya
+   memeriksa lockfile; profil baru belum punya `EBWebView`, jadi window dibuka
+   terlalu dini. Sekarang menunggu folder `EBWebView` ada.
+7. **Panel pool crash saat baris dirender.** `lockHint` bukan fungsi; memanggil
+   `.map` pada undefined mematikan seluruh root React. Diperbaiki + semua
+   render list diberi guard.
+
+Bukti uji (aplikasi nyata, klik UI lewat CDP, proxy berbayar):
+
+- Import 1 proxy dengan kredensial → `berKredensial: true`, password tidak
+  terkirim ke UI.
+- Probekan tombol ⟳ → exit `198.51.100.20 · US`, 1355 ms, status "dipegang".
+- Tambah akun → popup → pilih proxy → konfirmasi → akun muncul, window
+  "Muse - Akun 1" terbuka dengan `--proxy-server=socks5://127.0.0.1:<relay>`
+  dan `--proxy-bypass-list=<-loopback>` di profil sendiri.
+- Ganti IP → "langsung (tanpa proxy)" → hint berubah, pool melepas entri.
+- Tema terang + bahasa Indonesia langsung berubah (termasuk dialog pengaturan);
+  dikembalikan ke gelap/English.
+- Hapus akun → daftar kosong, folder `sessions\muse-<id>` hilang.
+- `cargo test --bins` → 18 test lolos (1 baru: argumen relay).
+- `tsc --noEmit` bersih; `node build-ui.mjs` sukses.
+
 ## Berikutnya (urutan usulan)
 
 2. Window per akun + folder profil WebView2 (isolasi login) — **selesai, lihat #2 di bawah**
@@ -36,7 +109,17 @@ Bukti uji (dijalankan lewat IPC nyata di aplikasi yang berjalan):
 6. Probe proxy (latency, negara keluar, penyebab gagal)
 7. Tab / split view
 8. Notifikasi, tray, autostart
-9. UI React dipindah ke `ui/`
+9. UI React dipindah ke `ui/` — **selesai di langkah 3.5 (shell + jembatan)**
+
+Status akhir langkah 3.5 (semua di atas sudah tercakup):
+
+- Pool proxy penuh, lock account↔proxy, aturan hapus: **selesai** (langkah 3.5).
+- Probe proxy (latensi, negara keluar, penyebab gagal): **selesai**.
+- Tab / split view, sleep akun, chip proxy per view: **belum** (langkah 7).
+- Notifikasi toast, tray, autostart: **belum** (langkah 8).
+- Export/import JSON lewat dialog file: **belum**.
+- Auto-update: **OFF** (keputusan), code signing **HOLD**.
+- Enkripsi password proxy (DPAPI): **belum**, masih `plain:<base64>` di `pool.json`.
 
 ### Detail #2 — window per akun
 

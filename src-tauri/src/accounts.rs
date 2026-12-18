@@ -133,13 +133,9 @@ impl AccountStore {
         self.accounts.iter().filter(|a| a.siap).collect()
     }
 
+    /// One account by id, confirmed or not.
     pub fn get(&self, id: &str) -> Option<&Account> {
         self.accounts.iter().find(|a| a.id == id)
-    }
-
-    /// Every stored account, including ones still waiting on the popup.
-    pub fn all(&self) -> &[Account] {
-        &self.accounts
     }
 
     pub fn create(&mut self, input: AccountInput) -> std::io::Result<Account> {

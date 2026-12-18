@@ -1,0 +1,146 @@
+//! App settings — the Rust counterpart of `settings.ts`.
+//!
+//! One `settings.json` in the app data directory, same shape as Electron's so
+//! the file reads across both versions. The UI reads it at startup (theme,
+//! language, sidebar state) and writes back on change.
+
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    Id,
+    En,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppSettings {
+    /// Windows toast notifications while the app is not focused.
+    pub notifications_enabled: bool,
+    pub theme: ThemeMode,
+    /// Sidebar collapsed (the Muse views take the full width).
+    pub sidebar_hidden: bool,
+    pub language: Language,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            notifications_enabled: true,
+            theme: ThemeMode::Dark,
+            sidebar_hidden: false,
+            // Same default as Electron. Locale sniffing ("id-ID" -> id) comes
+            // with the first-run step; this keeps old files identical.
+            language: Language::En,
+        }
+    }
+}
+
+/// A partial update from the UI; `None` means "leave as is".
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SettingsPatch {
+    pub notifications_enabled: Option<bool>,
+    pub theme: Option<ThemeMode>,
+    pub sidebar_hidden: Option<bool>,
+    pub language: Option<Language>,
+}
+
+pub struct SettingsStore {
+    file: PathBuf,
+    current: AppSettings,
+}
+
+impl SettingsStore {
+    pub fn load(data_dir: &Path) -> Self {
+        let file = data_dir.join("settings.json");
+        let current = fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<AppSettings>(&text).ok())
+            .unwrap_or_default();
+        Self { file, current }
+    }
+
+    pub fn get(&self) -> AppSettings {
+        self.current.clone()
+    }
+
+    pub fn update(&mut self, patch: SettingsPatch) -> std::io::Result<AppSettings> {
+        if let Some(v) = patch.notifications_enabled {
+            self.current.notifications_enabled = v;
+        }
+        if let Some(v) = patch.theme {
+            self.current.theme = v;
+        }
+        if let Some(v) = patch.sidebar_hidden {
+            self.current.sidebar_hidden = v;
+        }
+        if let Some(v) = patch.language {
+            self.current.language = v;
+        }
+        self.save()?;
+        Ok(self.get())
+    }
+
+    fn save(&self) -> std::io::Result<()> {
+        if let Some(dir) = self.file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(&self.file, serde_json::to_string_pretty(&self.current)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("musecore-settings-{name}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn defaults_then_patch_survives_reload() {
+        let dir = temp_dir("reload");
+        let mut store = SettingsStore::load(&dir);
+        assert_eq!(store.get().theme, ThemeMode::Dark);
+        assert!(!store.get().sidebar_hidden);
+
+        store
+            .update(SettingsPatch {
+                theme: Some(ThemeMode::Light),
+                sidebar_hidden: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+        drop(store);
+
+        let reloaded = SettingsStore::load(&dir);
+        assert_eq!(reloaded.get().theme, ThemeMode::Light);
+        assert!(reloaded.get().sidebar_hidden);
+        // Untouched fields keep their default.
+        assert!(reloaded.get().notifications_enabled);
+    }
+
+    #[test]
+    fn patch_without_fields_changes_nothing() {
+        let dir = temp_dir("noop");
+        let mut store = SettingsStore::load(&dir);
+        store.update(SettingsPatch { language: Some(Language::Id), ..Default::default() }).unwrap();
+        let after = store.update(SettingsPatch::default()).unwrap();
+        assert_eq!(after.language, Language::Id);
+    }
+}

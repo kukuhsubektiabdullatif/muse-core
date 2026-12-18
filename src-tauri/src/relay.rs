@@ -111,3 +111,31 @@ async fn handle(mut client: TcpStream, upstream: Upstream) -> io::Result<()> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Dropping the last sender (the app forgetting the relay) must stop the
+    /// listener instead of leaving a port behind for the rest of the session.
+    #[tokio::test]
+    async fn dropping_the_sender_stops_the_listener() {
+        let upstream = Upstream {
+            kind: crate::proxy::Kind::Socks5,
+            host: "127.0.0.1".into(),
+            port: 9,
+            username: None,
+            password: None,
+        };
+        let (tx, rx) = watch::channel(false);
+        let port = start(upstream, rx).await.unwrap();
+        assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok());
+
+        drop(tx);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(
+            tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err(),
+            "relay must stop listening once nothing holds its shutdown switch"
+        );
+    }
+}

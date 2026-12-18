@@ -2,57 +2,12 @@
 <html lang="id">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Musecore</title>
-    <style>
-      body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; background: #0f172a; color: #e2e8f0; }
-      h1 { font-size: 18px; margin: 0 0 16px; }
-      button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 12px; border-radius: 6px; cursor: pointer; }
-      button:hover { background: #475569; }
-      #out { margin-top: 16px; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
-    </style>
+    <script type="module" crossorigin src="/assets/app.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/app.css">
   </head>
   <body>
-    <h1>Musecore · akun</h1>
-    <button id="add">Tambah akun</button>
-    <button id="list">Muat daftar</button>
-    <button id="open">Buka akun pertama</button>
-    <button id="close">Tutup akun pertama</button>
-    <div id="out"></div>
-
-    <script type="module">
-      const { invoke } = window.__TAURI__.core;
-      const out = (v) => { document.getElementById('out').textContent = JSON.stringify(v, null, 2); };
-
-      document.getElementById('add').onclick = async () => {
-        try {
-          out(await invoke('accounts_add', { input: {} }));
-        } catch (e) {
-          out({ error: String(e) });
-        }
-      };
-      document.getElementById('open').onclick = async () => {
-        try {
-          const list = await invoke('accounts_list');
-          out(await invoke('accounts_open', { id: list[0].id }));
-        } catch (e) {
-          out({ error: String(e) });
-        }
-      };
-      document.getElementById('close').onclick = async () => {
-        try {
-          const list = await invoke('accounts_list');
-          out({ closed: await invoke('accounts_close', { id: list[0].id }) });
-        } catch (e) {
-          out({ error: String(e) });
-        }
-      };
-      document.getElementById('list').onclick = async () => {
-        try {
-          out(await invoke('accounts_list'));
-        } catch (e) {
-          out({ error: String(e) });
-        }
-      };
-    </script>
+    <div id="root"></div>
   </body>
 </html>
