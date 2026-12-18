@@ -137,6 +137,11 @@ impl AccountStore {
         self.accounts.iter().find(|a| a.id == id)
     }
 
+    /// Every stored account, including ones still waiting on the popup.
+    pub fn all(&self) -> &[Account] {
+        &self.accounts
+    }
+
     pub fn create(&mut self, input: AccountInput) -> std::io::Result<Account> {
         let id = new_id();
         let label = match input.label.map(|l| l.trim().to_string()) {
@@ -209,7 +214,7 @@ impl AccountStore {
 }
 
 /// Random UUID-v4-ish id without pulling in a crate.
-fn new_id() -> String {
+pub fn new_id() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

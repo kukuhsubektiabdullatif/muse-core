@@ -32,8 +32,11 @@ pub async fn start(upstream: Upstream, shutdown: watch::Receiver<bool>) -> io::R
 async fn run(listener: TcpListener, upstream: Upstream, mut shutdown: watch::Receiver<bool>) {
     loop {
         tokio::select! {
-            _ = shutdown.changed() => {
-                if *shutdown.borrow() { break; }
+            changed = shutdown.changed() => {
+                // Sender dropped or shutdown requested: both mean stop.
+                if changed.is_err() || *shutdown.borrow() {
+                    break;
+                }
             }
             accepted = listener.accept() => {
                 let Ok((client, _peer)) = accepted else { continue };

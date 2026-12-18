@@ -54,6 +54,28 @@ impl AccountWindows {
         self.sessions_dir.join(partition)
     }
 
+    /// Waits until WebView2 has released the profile folder, so a new window can
+    /// use it again. Closing a window is not instant: its processes keep the
+    /// folder locked for a moment (the same trap Electron has on proxy change).
+    pub async fn wait_profile_released(&self, partition: &str, timeout_ms: u64) -> bool {
+        let dir = self.profile_dir(partition);
+        let lock_file = dir.join("EBWebView").join("lockfile");
+        let start = std::time::Instant::now();
+        while start.elapsed().as_millis() < timeout_ms as u128 {
+            // The lockfile is the handle WebView2 keeps open while running.
+            let locked = match std::fs::OpenOptions::new().write(true).open(&lock_file) {
+                Ok(_) => false,
+                Err(e) => e.kind() == std::io::ErrorKind::PermissionDenied
+                    || e.raw_os_error() == Some(32), // ERROR_SHARING_VIOLATION
+            };
+            if !locked {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+        false
+    }
+
     /// Opens a window for the account, starting its own relay when a proxy is
     /// set. Returns the window label.
     pub async fn open(
@@ -113,9 +135,13 @@ impl AccountWindows {
         Ok(label)
     }
 
-    /// Stops tracking a window that was closed (by the user or by us).
+    /// Stops tracking a window that was closed (by the user or by us) and shuts
+    /// its relay down. Dropping the sender alone would not stop the relay: it
+    /// must be told explicitly.
     pub fn forget(&self, label: &str) {
-        self.relays.lock().expect("relay map poisoned").remove(label);
+        if let Some(sender) = self.relays.lock().expect("relay map poisoned").remove(label) {
+            let _ = sender.send(true);
+        }
         let mut labels = self.labels.lock().expect("label map poisoned");
         for list in labels.values_mut() {
             list.retain(|l| l != label);

@@ -12,17 +12,22 @@
 //! proxy routing still works.
 
 mod accounts;
+mod proxies;
 mod proxy;
 mod relay;
 mod windows;
 
 use accounts::{Account, AccountInput, AccountPatch, AccountStore};
+use proxies::{ProxyInput, ProxyStore, ProxyView};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
 use windows::{AccountWindows, WindowSpec};
 
 /// Account list + mutations, shared across IPC calls.
 struct Accounts(Mutex<AccountStore>);
+
+/// Proxy pool, shared across IPC calls.
+struct Proxies(Mutex<ProxyStore>);
 
 fn lock<'a>(accounts: &'a State<'_, Accounts>) -> std::sync::MutexGuard<'a, AccountStore> {
     accounts.0.lock().expect("account store poisoned")
@@ -52,7 +57,8 @@ fn accounts_remove(accounts: State<'_, Accounts>, id: String) -> Result<Option<A
 
 /// Opens (or focuses) the Muse window of one account.
 ///
-/// The window uses the account's own profile folder, so logins are isolated.
+/// The window uses the account's own profile folder, so logins are isolated,
+/// and it exits through the account's proxy when one is set.
 /// A second call while it is open just brings the existing window forward.
 #[tauri::command]
 async fn accounts_open(app: AppHandle, id: String) -> Result<String, String> {
@@ -74,13 +80,19 @@ async fn accounts_open(app: AppHandle, id: String) -> Result<String, String> {
         }
     }
 
-    // Proxy: not wired to accounts yet (next step), so connect directly.
+    // The account's proxy, if it holds one; otherwise connect directly.
+    let upstream = account.proxy_id.as_deref().and_then(|proxy_id| {
+        let proxies = app.state::<Proxies>();
+        let store = proxies.0.lock().expect("proxy store poisoned");
+        store.upstream(proxy_id)
+    });
+
     let spec = WindowSpec {
         account_id: account.id.clone(),
         label: account.label.clone(),
         url: account.last_url.clone(),
         partition: account.partition.clone(),
-        upstream: None,
+        upstream,
     };
     windows.open(&app, spec).await
 }
@@ -110,6 +122,107 @@ async fn accounts_close(app: AppHandle, id: String) -> Result<usize, String> {
     Ok(closed)
 }
 
+// ---------------------------------------------------------------------------
+// Proxy pool
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn proxies_list(proxies: State<'_, Proxies>) -> Vec<ProxyView> {
+    proxies.0.lock().expect("proxy store poisoned").list_view()
+}
+
+/// Adds a proxy. `None` means host:port was already in the pool.
+#[tauri::command]
+fn proxies_add(proxies: State<'_, Proxies>, input: ProxyInput) -> Result<Option<ProxyView>, String> {
+    if input.port == 0 {
+        return Err("port harus 1-65535".into());
+    }
+    let mut store = proxies.0.lock().expect("proxy store poisoned");
+    store
+        .add(input)
+        .map(|added| added.map(|e| store.list_view().into_iter().find(|v| v.id == e.id).unwrap()))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn proxies_remove(app: AppHandle, id: String) -> Result<bool, String> {
+    let removed = {
+        let proxies = app.state::<Proxies>();
+        let mut store = proxies.0.lock().expect("proxy store poisoned");
+        store.remove(&id).map_err(|e| e.to_string())?.is_some()
+    };
+    if removed {
+        // Nobody may keep pointing at a proxy that no longer exists.
+        let accounts = app.state::<Accounts>();
+        let mut account_store = lock(&accounts);
+        let affected: Vec<String> = account_store
+            .all()
+            .iter()
+            .filter(|a| a.proxy_id.as_deref() == Some(id.as_str()))
+            .map(|a| a.id.clone())
+            .collect();
+        for account_id in affected {
+            account_store
+                .update(&account_id, AccountPatch { proxy_id: Some(None), ..Default::default() })
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(removed)
+}
+
+/// Connects an account through a proxy (or `None` for a direct connection).
+///
+/// Changing the route reopens the account's windows so the new network path is
+/// used; the profile folder stays the same, so logins are untouched.
+#[tauri::command]
+async fn accounts_set_proxy(app: AppHandle, id: String, proxy_id: Option<String>) -> Result<String, String> {
+    {
+        let accounts = app.state::<Accounts>();
+        let mut store = lock(&accounts);
+        if let Some(proxy) = proxy_id.as_deref() {
+            let proxies = app.state::<Proxies>();
+            let pool = proxies.0.lock().expect("proxy store poisoned");
+            if pool.get(proxy).is_none() {
+                return Err("proxy tidak ditemukan".into());
+            }
+        }
+        store
+            .update(&id, AccountPatch { proxy_id: Some(proxy_id.clone()), ..Default::default() })
+            .map_err(|e| e.to_string())?
+            .ok_or("akun tidak ditemukan")?;
+    }
+
+    {
+        let proxies = app.state::<Proxies>();
+        let mut pool = proxies.0.lock().expect("proxy store poisoned");
+        pool.release_account(&id).map_err(|e| e.to_string())?;
+        if let Some(proxy) = proxy_id.as_deref() {
+            pool.assign(proxy, &id).map_err(|e| e.to_string())?;
+        }
+    }
+
+    // Reopen the account's windows on the new route.
+    let had_windows = !accounts_open_windows(app.clone(), id.clone()).is_empty();
+    accounts_close(app.clone(), id.clone()).await?;
+    if had_windows {
+        // WebView2 keeps the profile locked for a moment after its window
+        // closes; reopening too early fails with 0x8007139F.
+        let partition = {
+            let accounts = app.state::<Accounts>();
+            let store = lock(&accounts);
+            store.get(&id).map(|a| a.partition.clone())
+        };
+        if let Some(partition) = partition {
+            let windows = app.state::<AccountWindows>();
+            if !windows.wait_profile_released(&partition, 5000).await {
+                return Err("profil akun masih terkunci, coba lagi sebentar".into());
+            }
+        }
+        return accounts_open(app, id).await;
+    }
+    Ok(String::new())
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -120,11 +233,16 @@ fn main() {
             accounts_open,
             accounts_open_windows,
             accounts_close,
+            proxies_list,
+            proxies_add,
+            proxies_remove,
+            accounts_set_proxy,
         ])
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             println!("[musecore] data dir: {}", data_dir.display());
             app.manage(Accounts(Mutex::new(AccountStore::load(&data_dir))));
+            app.manage(Proxies(Mutex::new(ProxyStore::load(&data_dir))));
 
             let sessions = data_dir.join("sessions");
             std::fs::create_dir_all(&sessions)?;
