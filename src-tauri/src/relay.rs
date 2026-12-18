@@ -1,0 +1,110 @@
+//! Local SOCKS5 relay: one per account.
+//!
+//! Why a local relay at all? WebView2 on Windows has no API to give a single
+//! webview its own proxy. What it *can* do is use a proxy that answers on
+//! `127.0.0.1`. So each account gets its own relay on localhost, and the relay
+//! forwards upstream through that account's proxy (credentials included).
+//!
+//! Supported upstreams:
+//!   - `socks5` with username/password (greeting 0x05 0x02)
+//!   - `http`   via `CONNECT host:port` with `Proxy-Authorization: Basic ...`
+//!
+//! What WebView2 sends us is a plain SOCKS5 handshake with no auth.
+
+use crate::proxy::Upstream;
+use std::io;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+
+const SOCKS_VER: u8 = 0x05;
+
+/// Starts the relay on `127.0.0.1:0` and returns the bound port.
+/// The relay runs until `shutdown` flips to `true`.
+pub async fn start(upstream: Upstream, shutdown: watch::Receiver<bool>) -> io::Result<u16> {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let port = listener.local_addr()?.port();
+
+    tauri::async_runtime::spawn(run(listener, upstream, shutdown));
+    Ok(port)
+}
+
+async fn run(listener: TcpListener, upstream: Upstream, mut shutdown: watch::Receiver<bool>) {
+    loop {
+        tokio::select! {
+            _ = shutdown.changed() => {
+                if *shutdown.borrow() { break; }
+            }
+            accepted = listener.accept() => {
+                let Ok((client, _peer)) = accepted else { continue };
+                let up = upstream.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = handle(client, up).await {
+                        eprintln!("relay: connection ended: {e}");
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// One client (WebView2) conversation: SOCKS5 in, upstream out, then pipe.
+async fn handle(mut client: TcpStream, upstream: Upstream) -> io::Result<()> {
+    // --- greeting -----------------------------------------------------------------
+    let mut head = [0u8; 2];
+    client.read_exact(&mut head).await?;
+    if head[0] != SOCKS_VER {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "not a SOCKS5 client"));
+    }
+    let mut methods = vec![0u8; head[1] as usize];
+    client.read_exact(&mut methods).await?;
+    // We never ask the client for a password: auth happens toward the upstream.
+    client.write_all(&[SOCKS_VER, 0x00]).await?;
+
+    // --- request ------------------------------------------------------------------
+    let mut req = [0u8; 4];
+    client.read_exact(&mut req).await?;
+    if req[0] != SOCKS_VER || req[1] != 0x01 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "only CONNECT is supported"));
+    }
+    let host = match req[3] {
+        0x01 => {
+            let mut ip = [0u8; 4];
+            client.read_exact(&mut ip).await?;
+            std::net::Ipv4Addr::from(ip).to_string()
+        }
+        0x03 => {
+            let mut len = [0u8; 1];
+            client.read_exact(&mut len).await?;
+            let mut name = vec![0u8; len[0] as usize];
+            client.read_exact(&mut name).await?;
+            String::from_utf8(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bad host"))?
+        }
+        0x04 => {
+            let mut ip = [0u8; 16];
+            client.read_exact(&mut ip).await?;
+            std::net::Ipv6Addr::from(ip).to_string()
+        }
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "bad address type")),
+    };
+    let mut port_bytes = [0u8; 2];
+    client.read_exact(&mut port_bytes).await?;
+    let port = u16::from_be_bytes(port_bytes);
+
+    // --- upstream ------------------------------------------------------------------
+    match upstream.connect(&host, port).await {
+        Ok(mut out) => {
+            // SOCKS5 success reply (bound address is uninteresting to the client).
+            client
+                .write_all(&[SOCKS_VER, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                .await?;
+            tokio::io::copy_bidirectional(&mut client, &mut out).await?;
+            Ok(())
+        }
+        Err(_) => {
+            // Reply 0x05 = connection refused; WebView2 shows its normal error page.
+            let _ = client.write_all(&[SOCKS_VER, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await;
+            Err(io::Error::other("upstream refused"))
+        }
+    }
+}

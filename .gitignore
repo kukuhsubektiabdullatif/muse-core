@@ -1,0 +1,13 @@
+# Node
+node_modules/
+npm-debug.log*
+
+# Rust
+src-tauri/target/
+
+# Local experiment secrets (proxy credentials)
+.env
+.env.local
+
+# Installed bundle
+src-tauri/gen/
