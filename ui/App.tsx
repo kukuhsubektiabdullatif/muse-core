@@ -129,13 +129,19 @@ export function App(): JSX.Element {
     } catch {}
   }, [proxy])
 
-  const handleShow = useCallback(async (id: string) => {
-    // Opening an account leaves the proxy pool panel: the Muse view is what
-    // the user asked for.
-    setPoolOpen(false)
-    await window.muse.showAccount(id)
-    setActiveId(id)
-  }, [])
+  const handleShow = useCallback(
+    async (id: string) => {
+      // A sleeping account stays asleep until its card's sleep/wake button
+      // wakes it: clicking the card does nothing.
+      if (accounts.find((a) => a.id === id)?.asleep) return
+      // Opening an account leaves the proxy pool panel: the Muse view is what
+      // the user asked for.
+      setPoolOpen(false)
+      await window.muse.showAccount(id)
+      setActiveId(id)
+    },
+    [accounts]
+  )
 
   /** Next without proxy: the account becomes visible, then its tab opens. */
   const connectDirect = useCallback(async () => {

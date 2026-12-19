@@ -319,29 +319,18 @@ async fn accounts_show(app: AppHandle, id: String) -> Result<String, String> {
     if !account.siap {
         return Err("akun belum siap".into());
     }
-    // Electron showAccount: bring the main window forward (from the tray too).
+    // A sleeping account stays asleep until its sleep/wake button wakes it:
+    // clicking the card (or picking it from the tray / a toast) is a no-op.
+    if account.asleep {
+        return Ok(String::new());
+    }
+    // Bring the main window forward (from the tray too).
     if let Some(window) = app.get_window("main") {
         if window.is_minimized().unwrap_or(false) {
             let _ = window.unminimize();
         }
         let _ = window.show();
         let _ = window.set_focus();
-    }
-    // Viewing a sleeping account wakes it so its tab can open.
-    if account.asleep {
-        let updated = {
-            let accounts = app.state::<Accounts>();
-            let result = accounts
-                .0
-                .lock()
-                .expect("account store poisoned")
-                .update(&id, AccountPatch { asleep: Some(false), ..Default::default() })
-                .map_err(|e| e.to_string())?;
-            result
-        };
-        if let Some(ref acc) = updated {
-            let _ = app.emit("accounts:changed", acc);
-        }
     }
     // `tabs::open` pushes tabs:changed + accounts:active-changed and clears unread.
     tabs::open(&app, &id).await
