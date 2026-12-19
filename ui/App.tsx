@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { Account, AppSettings, ChangeProxyResult } from './types'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Account, AppSettings, ChangeProxyResult, TabsSnapshot } from './types'
 import { Sidebar } from './components/Sidebar'
-import { ContentArea } from './components/ContentArea'
+import { Toolbar } from './components/Toolbar'
+import { TabBar } from './components/TabBar'
+import { PanelHeaders } from './components/PanelHeaders'
 import { ConfirmModal } from './components/ConfirmModal'
 import { ProxySetupModal } from './components/ProxySetupModal'
 import { ChangeProxyModal } from './components/ChangeProxyModal'
@@ -20,28 +22,28 @@ const DEFAULT_SETTINGS: AppSettings = {
   language: 'en'
 }
 
+const EMPTY_SNAPSHOT: TabsSnapshot = { tabs: [], panels: [], split: false }
+
 /**
- * Main window: accounts on the left, proxy pool / modals on top.
- *
- * Muse itself runs in a window of its own for each account (own profile, own
- * proxy route), so this window is the control panel. Tabs, split view and the
- * embedded Muse view arrive in the next step; until then the content area
- * shows which account is selected.
+ * Main window: sidebar (accounts, pool, settings) plus the Muse view of the
+ * selected account.
  */
 export function App(): JSX.Element {
   const [accounts, setAccounts] = useState<Account[]>([])
-  const [activeId, setActiveId] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [del, setDel] = useState<DeleteState>(null)
-  const [adding, setAdding] = useState(false)
+  const [adding] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   /** Connection popup + the account it is being set up for (created on open). */
   const [proxy, setProxy] = useState<{ accountId: string } | null>(null)
   const [poolOpen, setPoolOpen] = useState(false)
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
+  const [snap, setSnap] = useState<TabsSnapshot>(EMPTY_SNAPSHOT)
   /** Header "Change IP": which account's connection popup is open. */
   const [changeIp, setChangeIp] = useState<string | null>(null)
+  const [activeId, setActiveId] = useState<string | null>(null)
   const t = getDict(appSettings.language)
+  const { tabs, panels, split } = snap
 
   // Show the version in the window's title bar (Windows uses the HTML title).
   useEffect(() => {
@@ -60,6 +62,24 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     void refresh()
+    window.muse.listTabs().then(setSnap).catch(() => undefined)
+    const offActive = window.muse.onActiveChanged((id) => setActiveId(id))
+    const offChanged = window.muse.onAccountChanged((account) => {
+      setAccounts((prev) => prev.map((a) => (a.id === account.id ? account : a)))
+    })
+    // Keep the sidebar in sync whenever the main process changes the list
+    // (add/remove from any source: UI, tray, another window, IPC).
+    const offList = window.muse.onListChanged((list) => {
+      setAccounts(list)
+      window.muse.getActive().then(setActiveId).catch(() => undefined)
+    })
+    const offTabs = window.muse.onTabsChanged((s) => setSnap(s))
+    return () => {
+      offActive()
+      offChanged()
+      offList()
+      offTabs()
+    }
   }, [refresh])
 
   // Apply the saved theme on startup and keep it in sync when changed elsewhere.
@@ -81,30 +101,43 @@ export function App(): JSX.Element {
     }
   }, [])
 
+  // The proxy pool panel owns the content area while open: the native Muse
+  // views are parked (main process), and the renderer is brought above the
+  // native layer so nothing can peek through.
+  useEffect(() => {
+    // Tauri `listen()` is async, unlike Electron's synchronous `ipcRenderer.on`;
+    // keep the listener for the app's lifetime so no emit is missed on open.
+    const off = window.muse.onViewsHidden((hidden) => {
+      document.documentElement.classList.toggle('views-hidden', hidden)
+    })
+    return off
+  }, [])
+
+  useEffect(() => {
+    window.muse.hideViews(poolOpen).catch(() => undefined)
+  }, [poolOpen])
+
   // Adding an account: it is created right away but stays invisible until the
   // connection popup is confirmed, so Muse never loads through the plain
-  // connection before its proxy is chosen.
+  // connection before its proxy is chosen. Nothing opens before that.
   const requestAdd = useCallback(async () => {
-    if (adding || proxy) return
+    if (proxy) return
     setPoolOpen(false)
-    setAdding(true)
     try {
       const account = await window.muse.addAccount()
       if (account) setProxy({ accountId: account.id })
-    } finally {
-      setAdding(false)
-    }
-  }, [adding, proxy])
+    } catch {}
+  }, [proxy])
 
   const handleShow = useCallback(async (id: string) => {
-    // Opening an account leaves the proxy pool panel: the Muse window is the
-    // thing the user asked for.
+    // Opening an account leaves the proxy pool panel: the Muse view is what
+    // the user asked for.
     setPoolOpen(false)
     await window.muse.showAccount(id)
     setActiveId(id)
   }, [])
 
-  /** Next without proxy: the account becomes visible, then opens directly. */
+  /** Next without proxy: the account becomes visible, then its tab opens. */
   const connectDirect = useCallback(async () => {
     const current = proxy
     if (!current) return
@@ -140,8 +173,7 @@ export function App(): JSX.Element {
     if (!current) return
     setProxy(null)
     await window.muse.cancelAccount(current.accountId)
-    await refresh()
-  }, [proxy, refresh])
+  }, [proxy])
 
   const startEdit = useCallback((id: string) => {
     setEditingId(id)
@@ -176,14 +208,23 @@ export function App(): JSX.Element {
     try {
       await window.muse.removeAccount(id)
     } finally {
-      if (activeId === id) setActiveId(null)
       await refresh()
     }
-  }, [del, refresh, activeId])
+  }, [del, refresh])
 
   const handleOpenWindow = useCallback(async (id: string) => {
     await window.muse.openInWindow(id)
   }, [])
+
+  const toggleSleep = useCallback(
+    async (id: string) => {
+      const account = accounts.find((a) => a.id === id)
+      if (!account) return
+      if (account.asleep) await window.muse.wakeAccount(id)
+      else await window.muse.sleepAccount(id)
+    },
+    [accounts]
+  )
 
   const changeAccount = changeIp ? (accounts.find((a) => a.id === changeIp) ?? null) : null
 
@@ -196,11 +237,42 @@ export function App(): JSX.Element {
     [refresh]
   )
 
+  const activateTab = useCallback((id: string) => {
+    void window.muse.activateTab(id)
+  }, [])
+
+  const closeTab = useCallback((id: string) => {
+    void window.muse.closeTab(id)
+  }, [])
+
+  const closePanel = useCallback((tabId: string) => {
+    void window.muse.closePanel(tabId)
+  }, [])
+
+  const reorderTab = useCallback((id: string, toIndex: number) => {
+    void window.muse.reorderTab(id, toIndex)
+  }, [])
+
+  const toggleSplit = useCallback(() => {
+    window.muse.toggleSplit()
+  }, [])
+
+  // "+" opens a new tab for the account of the currently active tab.
+  const newTab = useCallback(() => {
+    const active = tabs.find((tab) => tab.active)
+    if (active) window.muse.newTabFor(active.accountId)
+  }, [tabs])
+
+  const proxiedIds = useMemo(
+    () => new Set(accounts.filter((a) => !!a.proxyId).map((a) => a.id)),
+    [accounts]
+  )
+
+  const openChangeIp = useCallback((accountId: string) => setChangeIp(accountId), [])
+
   return (
     <I18nContext.Provider value={{ lang: appSettings.language, t }}>
-      <div
-        className={`app ${appSettings.sidebarHidden ? 'sidebar-collapsed' : ''} ${poolOpen && !appSettings.sidebarHidden ? 'pool-open' : ''}`}
-      >
+      <div className={`app ${appSettings.sidebarHidden ? 'sidebar-collapsed' : ''} ${poolOpen && !appSettings.sidebarHidden ? 'pool-open' : ''}`}>
         <Sidebar
           accounts={accounts}
           activeId={activeId}
@@ -214,15 +286,40 @@ export function App(): JSX.Element {
           onCommitEdit={commitEdit}
           onOpenWindow={handleOpenWindow}
           onOpenSettings={() => setSettingsOpen(true)}
+          onToggleSleep={(id) => void toggleSleep(id)}
           onOpenProxyPool={() => setPoolOpen((v) => !v)}
         />
 
-        {poolOpen ? <ProxyPoolPanel onClose={() => setPoolOpen(false)} accounts={accounts} /> : null}
-        {/* Muse runs in its own windows for now: the content area holds a hint
-            until the tab port puts the Muse view here. */}
-        {!poolOpen ? (
-          <ContentArea accounts={accounts} activeId={activeId} onChangeIp={setChangeIp} />
+        {poolOpen && <ProxyPoolPanel onClose={() => setPoolOpen(false)} accounts={accounts} />}
+        {accounts.length > 0 ? (
+          <Toolbar
+            settings={appSettings}
+            onToggleSidebar={() => window.muse.setSettings({ sidebarHidden: !appSettings.sidebarHidden })}
+            split={split}
+            canSplit={tabs.length > 1}
+            onToggleSplit={toggleSplit}
+          />
         ) : null}
+        {split && panels.length > 0 ? (
+          <PanelHeaders
+            panels={panels}
+            onClosePanel={closePanel}
+            onChangeIp={openChangeIp}
+            proxied={proxiedIds}
+          />
+        ) : null}
+        {!split && tabs.length > 0 ? (
+          <TabBar
+            tabs={tabs}
+            onActivate={activateTab}
+            onClose={closeTab}
+            onNew={newTab}
+            onReorder={reorderTab}
+            onChangeIp={openChangeIp}
+            proxied={proxiedIds}
+          />
+        ) : null}
+
         {del && (
           <ConfirmModal
             title={t.removeTitle(del.label)}

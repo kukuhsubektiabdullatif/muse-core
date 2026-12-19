@@ -33,8 +33,8 @@ export type SettingsPatch = Partial<AppSettings>
 /**
  * Account row in the sidebar. Never carries proxy credentials.
  *
- * Tabs and the Muse view live in the account's own windows for now, so `unread`
- * and `asleep` are stored but nothing writes to them yet.
+ * Sleep (freezing an account's views) arrives in a later step: `asleep` is
+ * stored but nothing writes to it yet.
  */
 export type Account = {
   id: string
@@ -86,6 +86,15 @@ export type ProxyProbe = {
   waktu: string
 }
 
+/** IP · country · lock of the account's proxy, shown in tab/panel headers. */
+export type ViewProxy = {
+  /** Exit address of the last successful probe (never fires a new one). */
+  ip: string | null
+  negara: string | null
+  /** The entry is locked to this account. */
+  lock: boolean
+}
+
 /**
  * Pool entry as seen by the UI. Credentials never leave the Rust core:
  * `berKredensial` only says whether a user/password is stored.
@@ -123,25 +132,39 @@ export type ProxyPatch = {
   /** New country tag; empty + `auto` hands the tag back to probing. */
   negara?: string
   auto?: boolean
-  /** Remember this entry for the account it is used by (lock). */
-  histeresis?: boolean
+  /** Lock this entry to the account holding it. */
+  lock?: boolean
 }
 
-/** One rejected or duplicate line of a bulk import. */
-export type ProxyImportIssue = {
-  /** 1-based line number in the pasted text. */
+/** Rejected line of a bulk/JSON import (blank lines are skipped, not errors). */
+export type ProxyRejectedIssue = {
   line: number
-  host: string
-  port: number
   reason: string
 }
 
-/** Result of `proxies_import`. */
+/** Accepted line whose host:port already existed (reported, not stored). */
+export type ProxyDuplicateIssue = {
+  line: number
+  host: string
+  port: number
+}
+
+/** Result of `proxies_import` / JSON import, same shape as Electron `ImportResult`. */
 export type ProxyImportResult = {
   added: ProxyEntryView[]
-  duplicates: ProxyImportIssue[]
-  rejected: ProxyImportIssue[]
+  rejected: ProxyRejectedIssue[]
+  duplicates: ProxyDuplicateIssue[]
 }
+
+/** `proxies_export_json` result. */
+export type ProxyExportResult =
+  | { ok: true; path: string; count: number }
+  | { ok: false; reason: 'canceled' }
+
+/** `proxies_import_json` result. */
+export type ProxyJsonImportResult =
+  | { ok: true; path: string; result: ProxyImportResult }
+  | { ok: false; reason: 'canceled' | 'invalid-json' }
 
 /** `proxies_remove` result: refused while an account holds or locks the entry. */
 export type ProxyRemoveResult = {
@@ -151,34 +174,87 @@ export type ProxyRemoveResult = {
 }
 
 /**
- * Progress of a running probe (`pool:probe-progress`).
- *
- * The core reports one event per entry; `done`/`total` are filled in by the
- * panel as it counts them.
+ * Progress of the pool prober (`pool:probe-progress`), same as Electron's
+ * `ProbeStatus` from `poolProber.ts`.
  */
 export type ProxyProbeStatus = {
-  id: string
-  state: 'running' | 'ok' | 'failed'
-  latencyMs?: number | null
-  error?: string | null
-  negara?: string | null
-}
-
-/** Bulk probe counters, kept by the pool panel across the per-entry events. */
-export type ProxyProbeSummary = {
-  /** Ids waiting in line (the one being measured is not counted). */
-  pending: string[]
+  running: boolean
   total: number
   done: number
   ok: number
+  /** Entries where the proxy did not answer at all. */
   failed: number
+  /** Alive, but bad tag or country not verifiable (not a failure). */
   warning: number
+  /** Entry currently being probed, for the progress line. */
+  current: string | null
 }
 
-/** Tabs/split view (step after this one): Muse lives in its own windows now. */
+/**
+ * Header line of an embedded Muse view: account, site and proxy. Rendered by
+ * the panel headers (`PanelHeaders`); with split off the tab strip carries it.
+ * Matches Electron's ViewHeader exactly.
+ */
+export type ViewHeader = {
+  tabId: string
+  accountId: string
+  label: string
+  avatar: string | null
+  site: 'muse.ai' | 'meta.ai'
+  unread: number
+  /** The view is loading (panel spinner). */
+  loading: boolean
+  proxy: ViewProxy
+}
+
+/**
+ * Panel header in split view — includes geometry (x, y, width, height in CSS px)
+ * computed by the Rust side, matching Electron's AppPanel exactly.
+ * Electron fields: tabId, accountId, label, avatar, site, unread, loading, x, y, width, height, proxy
+ * (no canBack, canForward)
+ */
+export type AppPanel = ViewHeader & {
+  /** Left position in CSS pixels (relative to window). */
+  x: number
+  /** Top position in CSS pixels (relative to window). */
+  y: number
+  /** Width in CSS pixels. */
+  width: number
+  /** Height in CSS pixels (includes the header row). */
+  height: number
+}
+
+/** What a header button asks the view to do (`tabs_navigate`). */
+export type NavAction = 'back' | 'forward' | 'reload' | 'home' | 'toggle-site'
+
+/**
+ * One tab of the strip: header data plus whether it is the content slot.
+ * Matches Electron's AppTab exactly: id, accountId, label, avatar, site, active, unread, proxy
+ * (no canBack, canForward, loading)
+ */
+export type AppTab = {
+  id: string
+  accountId: string
+  label: string
+  avatar: string | null
+  site: 'muse.ai' | 'meta.ai'
+  active: boolean
+  /** Unread replies for this tab's account (drives the neon dot). */
+  unread: number
+  /** Proxy this tab's account is on, for the header chip. */
+  proxy: ViewProxy
+}
+
+/**
+ * Tabs + split state, pushed as `tabs:changed` and returned by `tabs_list`.
+ * Matches Electron's TabsSnapshot exactly: { tabs, panels, split } — no activeId.
+ *
+ * `id` of the strip and `tabId` of the panels are tab ids; one tab per account,
+ * so they match `accountId` one to one for now.
+ */
 export type TabsSnapshot = {
-  tabs: unknown[]
-  panels: unknown[]
+  tabs: AppTab[]
+  panels: AppPanel[]
   split: boolean
 }
 

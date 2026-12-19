@@ -5,8 +5,9 @@
 //! entry to an account (hold), locking an entry to one account, and probing an
 //! entry for its exit IP/country/latency.
 //!
-//! Password storage: `plain:<base64>` for now. The Electron version seals it
-//! with DPAPI (`safeStorage`); that arrives with the credentials hardening step.
+//! Password storage: DPAPI (`CryptProtectData`, current user) as `enc:<base64>`,
+//! the same format Electron's `safeStorage` writes; `plain:<base64>` is still
+//! read for old entries and used as fallback when DPAPI is unavailable.
 //! The password never reaches the UI: `ProxyView` only says whether credentials
 //! are set.
 
@@ -76,7 +77,7 @@ pub struct ProxyEntry {
     pub port: u16,
     pub skema: Scheme,
     pub user: String,
-    /// `plain:<base64>`; never sent to the renderer.
+    /// `enc:<base64>` (DPAPI) or legacy `plain:<base64>`; never sent to the renderer.
     pub pass_enc: Option<String>,
     /// ISO 3166-1 alpha-2, upper case; empty when unknown.
     pub negara: String,
@@ -163,15 +164,16 @@ pub struct ProxyInput {
     pub negara: String,
 }
 
-/// Fields the poll table may edit. `None` means "leave as is".
+/// Fields the pool table may edit. `None` means "leave as is".
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProxyPatch {
     /// New country tag; empty + `auto` hands the tag back to probing.
     pub negara: Option<String>,
     pub auto: Option<bool>,
-    /// Remember this entry for the account it is used by (lock).
-    pub histeresis: Option<bool>,
+    pub status: Option<Status>,
+    /// Lock this entry to the account holding it.
+    pub lock: Option<bool>,
 }
 
 /// One line of the bulk import.
@@ -179,18 +181,23 @@ pub struct ProxyPatch {
 #[serde(rename_all = "camelCase")]
 pub struct ImportReport {
     pub added: Vec<ProxyView>,
-    pub duplicates: Vec<ImportIssue>,
-    pub rejected: Vec<ImportIssue>,
+    pub rejected: Vec<ImportRejected>,
+    pub duplicates: Vec<ImportDuplicate>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ImportIssue {
-    /// 1-based line number in the pasted text.
+pub struct ImportRejected {
+    pub line: usize,
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportDuplicate {
     pub line: usize,
     pub host: String,
     pub port: u16,
-    pub reason: String,
 }
 
 pub struct ProxyStore {
@@ -201,18 +208,71 @@ pub struct ProxyStore {
 impl ProxyStore {
     pub fn load(data_dir: &Path) -> Self {
         let file = data_dir.join("pool.json");
-        let entries = fs::read_to_string(&file)
+        let mut entries = fs::read_to_string(&file)
             .ok()
             .and_then(|text| serde_json::from_str::<Vec<ProxyEntry>>(&text).ok())
             .unwrap_or_default();
-        Self { file, entries }
+        // Old entries stored as `plain:<base64>` are re-sealed with DPAPI now
+        // (Electron's safeStorage format); only when sealing actually worked.
+        let mut changed = false;
+        for entry in &mut entries {
+            if let Some(stored) = entry.pass_enc.clone() {
+                if stored.starts_with("plain:") {
+                    if let Some(plain) = unseal(&stored) {
+                        let resealed = seal(&plain);
+                        if resealed.as_deref().is_some_and(|v| v.starts_with("enc:")) {
+                            entry.pass_enc = resealed;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        let store = Self { file, entries };
+        if changed {
+            let _ = store.save();
+        }
+        store
     }
 
+    /// Removes account references that point at accounts that are gone (or
+    /// still unconfirmed hidden leftovers): such a hold would block the proxy
+    /// from ever being offered in the Change IP / add-account popup. Saves when
+    /// something changed.
+    pub fn retain_accounts(&mut self, valid_ids: &[String]) -> std::io::Result<()> {
+        let mut changed = false;
+        for entry in &mut self.entries {
+            let stale_holder = |id: &str| !valid_ids.iter().any(|v| v == id);
+            let before = (entry.dipakai.clone(), entry.dipakai_oleh.clone(), entry.lock_at.clone());
+            if entry.dipakai.as_deref().is_some_and(stale_holder) {
+                entry.dipakai = None;
+            }
+            entry.dipakai_oleh.retain(|a| !stale_holder(a));
+            if entry.lock_at.as_deref().is_some_and(stale_holder) {
+                entry.lock_at = None;
+                entry.lock_waktu = None;
+            }
+            if before != (entry.dipakai.clone(), entry.dipakai_oleh.clone(), entry.lock_at.clone()) {
+                // A held entry becomes free again.
+                if entry.status == Status::Dipegang && entry.dipakai.is_none() && entry.dipakai_oleh.is_empty() {
+                    entry.status = Status::Bebas;
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            self.save()?;
+        }
+        Ok(())
+    }
     fn save(&self) -> std::io::Result<()> {
         if let Some(dir) = self.file.parent() {
             fs::create_dir_all(dir)?;
         }
-        fs::write(&self.file, serde_json::to_string_pretty(&self.entries)?)
+        // Atomic write (same reason as accounts.json): never a torn pool file.
+        let tmp = self.file.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_string_pretty(&self.entries)?)?;
+        fs::rename(&tmp, &self.file)
     }
 
     pub fn list_view(&self) -> Vec<ProxyView> {
@@ -276,18 +336,13 @@ impl ProxyStore {
                 continue;
             }
             match parse_line(text) {
-                Err(reason) => report.rejected.push(ImportIssue { line, host: String::new(), port: 0, reason }),
+                Err(reason) => report.rejected.push(ImportRejected { line, reason }),
                 Ok(input) => {
                     let host = input.host.clone();
                     let port = input.port;
                     match self.add(input)? {
                         Some(entry) => report.added.push(view(&entry)),
-                        None => report.duplicates.push(ImportIssue {
-                            line,
-                            host,
-                            port,
-                            reason: "host:port sudah ada di pool".into(),
-                        }),
+                        None => report.duplicates.push(ImportDuplicate { line, host, port }),
                     }
                 }
             }
@@ -295,22 +350,32 @@ impl ProxyStore {
         Ok(report)
     }
 
-    /// Applies an edit from the pool table.
+    /// Applies an edit from the pool table (Electron `updateAsync`).
     pub fn update(&mut self, id: &str, patch: ProxyPatch) -> std::io::Result<Vec<ProxyView>> {
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
-            if let Some(tag) = patch.negara {
-                let tag = tag.trim().to_uppercase();
-                entry.negara = tag;
-                if let Some(auto) = patch.auto {
-                    entry.negara_otomatis = auto;
-                }
-                entry.negara_belum_terverifikasi = false;
+        if let Some(index) = self.entries.iter().position(|e| e.id == id) {
+            let auto = patch.auto == Some(true);
+            if let Some(tag) = patch.negara.as_deref() {
+                let auto = patch.auto.unwrap_or(false);
+                apply_tag_change(&mut self.entries[index], tag, auto);
+            } else if auto {
+                // Back to auto: adopt the country the last probe saw, if any.
+                self.entries[index].negara_otomatis = true;
+                adopt_detected_country(&mut self.entries[index], None);
             }
-            if let Some(lock) = patch.histeresis {
+            if let Some(status) = patch.status {
+                self.entries[index].status = status;
+            }
+            if let Some(lock) = patch.lock {
+                let entry = &mut self.entries[index];
+                // Lock belongs to the account holding the proxy; locking without
+                // a holder is refused (a lock must never be orphaned).
+                let holder = entry.lock_at.clone().or_else(|| entry.dipakai.clone());
                 if lock {
-                    if let Some(account) = entry.dipakai.clone() {
-                        entry.lock_at = Some(account);
-                        entry.lock_waktu = Some(now_iso());
+                    if let Some(holder) = holder {
+                        entry.lock_at = Some(holder);
+                        if entry.lock_waktu.is_none() {
+                            entry.lock_waktu = Some(now_iso());
+                        }
                     }
                 } else {
                     entry.lock_at = None;
@@ -350,6 +415,9 @@ impl ProxyStore {
         if !entry.dipakai_oleh.iter().any(|a| a == account_id) {
             entry.dipakai_oleh.push(account_id.to_string());
         }
+        if entry.status != Status::Mati && entry.status != Status::TagSalah {
+            entry.status = Status::Dipegang;
+        }
         if lock {
             entry.lock_at = Some(account_id.to_string());
             entry.lock_waktu = Some(now_iso());
@@ -361,6 +429,11 @@ impl ProxyStore {
         }
         self.save()?;
         Ok(true)
+    }
+
+    #[cfg(test)]
+    fn get_mut_for_test(&mut self, id: &str) -> &mut ProxyEntry {
+        self.entries.iter_mut().find(|e| e.id == id).unwrap()
     }
 
     /// Whether the entry may be given to `account_id`: nobody else uses or locks it.
@@ -407,53 +480,439 @@ impl ProxyStore {
         Some(entry.upstream())
     }
 
-    /// Records a successful probe (or a successful exit read while in use).
+    /// Records a successful probe (or a successful exit read while in use):
+    /// Electron `recordAlive` -> `markProbed` with the verified country.
+    #[allow(dead_code)]
     pub fn record_alive(&mut self, id: &str, ip: &str, country: &str, latency_ms: u64) {
-        let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) else {
-            return;
-        };
         let country = country.trim().to_uppercase();
-        entry.probe_terakhir = Some(Probe {
-            ip_keluar: (!ip.is_empty()).then(|| ip.to_string()),
-            negara_keluar: (!country.is_empty()).then(|| country.clone()),
+        let verified = is_country(&country);
+        let info = ExitInfo {
+            ip: ip.to_string(),
+            country: verified.then_some(country),
+        };
+        self.record_alive_outcome(id, info, latency_ms);
+    }
+    /// Electron `recordReachable`: the proxy answered through the fallback
+    /// check but the country could not be verified. Streak resets; the status
+    /// follows the tag (a bad tag stays bad, everything else is reachable).
+    #[allow(dead_code)]
+    pub fn record_reachable(&mut self, id: &str, country: Option<&str>) -> Option<ProxyView> {
+        let result = {
+            let entry = self.entries.iter_mut().find(|e| e.id == id)?;
+            entry.gagal_berturut = 0;
+            entry.negara_belum_terverifikasi = true;
+            adopt_detected_country(entry, country);
+            if entry.status != Status::Dipegang {
+                entry.status = classify_reachable(entry.status);
+            }
+            view(entry)
+        };
+        let _ = self.save();
+        Some(result)
+    }
+
+    /// Electron `markProbed`: the one place that applies probe outcomes.
+    pub fn mark_probed(&mut self, id: &str, probe: Probe, outcome: ProbeOutcome) -> Option<ProxyView> {
+        let result = {
+            let entry = self.entries.iter_mut().find(|e| e.id == id)?;
+            let previous = entry.status;
+            let verdict = classify_probe(entry, &outcome);
+            if outcome.ok && !outcome.unverified {
+                adopt_detected_country(entry, outcome.country.as_deref());
+            }
+            if verdict.good {
+                entry.probe_terakhir = Some(probe);
+                entry.gagal_berturut = 0;
+                entry.negara_belum_terverifikasi = outcome.unverified;
+                entry.status = verdict.status;
+            } else if verdict.tag_salah {
+                // The proxy answered, so the last probe is meaningful: show it.
+                entry.probe_terakhir = Some(probe);
+                entry.gagal_berturut = 0;
+                entry.negara_belum_terverifikasi = outcome.unverified;
+                entry.status = if previous == Status::Dipegang { Status::Dipegang } else { verdict.status };
+            } else {
+                // Not a single packet got through: keep the last successful probe.
+                entry.gagal_berturut += 1;
+                entry.gagal_terakhir = Some(probe.waktu);
+                if let Some(err) = outcome.error.as_deref() {
+                    entry.gagal_cause = Some(err.chars().take(160).collect());
+                }
+                if entry.gagal_berturut >= 3 {
+                    // Three failures in a row take the entry out of service. An
+                    // account still holding it keeps the hold.
+                    entry.status = if previous == Status::Dipegang { Status::Dipegang } else { Status::Mati };
+                } else if previous == Status::Dipegang {
+                    entry.status = Status::Dipegang;
+                } else if entry.status == Status::TagSalah && !entry.negara_otomatis {
+                    entry.status = Status::TagSalah;
+                } else {
+                    entry.status = Status::Bebas;
+                }
+            }
+            view(entry)
+        };
+        let _ = self.save();
+        Some(result)
+    }
+
+    /// Records a failed probe (`markProbed` with a network error).
+    #[allow(dead_code)]
+    pub fn record_failure(&mut self, id: &str, cause: &str) {
+        let probe = Probe {
+            ip_keluar: None,
+            negara_keluar: None,
+            latency_ms: None,
+            waktu: now_iso(),
+        };
+        let outcome = ProbeOutcome {
+            ok: false,
+            ip: None,
+            country: None,
+            latency_ms: 0,
+            unverified: false,
+            error: Some(cause.to_string()),
+        };
+        self.mark_probed(id, probe, outcome);
+    }
+
+    /// Electron `recordProbe`: one probe outcome -> `markProbed`, returning the
+    /// entry as the renderer sees it.
+    pub fn record_probe(&mut self, id: &str, outcome: &ProbeOutcome) -> Option<ProxyView> {
+        let probe = probe_from_outcome(outcome);
+        let outcome = normalize_outcome(outcome);
+        self.mark_probed(id, probe, outcome)
+    }
+
+    /// Electron `recordAlive`: a probe that answered through the alive check.
+    pub fn record_alive_outcome(&mut self, id: &str, info: ExitInfo, latency_ms: u64) -> Option<ProxyView> {
+        let country = info.country.clone().unwrap_or_default();
+        let verified = is_country(&country);
+        let probe = Probe {
+            ip_keluar: (!info.ip.trim().is_empty()).then(|| info.ip.trim().to_string()),
+            negara_keluar: verified.then(|| country.clone()),
             latency_ms: Some(latency_ms),
             waktu: now_iso(),
-        });
-        entry.gagal_berturut = 0;
-        entry.gagal_terakhir = None;
-        entry.gagal_cause = None;
+        };
+        let outcome = ProbeOutcome {
+            ok: true,
+            ip: Some(info.ip),
+            country: verified.then_some(country),
+            latency_ms,
+            unverified: !verified,
+            error: None,
+        };
+        self.mark_probed(id, probe, outcome)
+    }
+    /// JSON export: every entry as plain values, password included so the file
+    /// can be imported on another machine. Account bindings are dropped.
+    pub fn export_json(&self) -> ExportFile {
+        let proxies = self
+            .entries
+            .iter()
+            .map(|e| ExportItem {
+                host: e.host.clone(),
+                port: e.port,
+                skema: e.skema,
+                user: e.user.clone(),
+                pass: e.pass_enc.as_deref().and_then(unseal).unwrap_or_default(),
+                negara: e.negara.clone(),
+                negara_otomatis: e.negara_otomatis,
+                probe_terakhir: e.probe_terakhir.as_ref().map(|p| ExportProbe {
+                    ip_keluar: p.ip_keluar.clone(),
+                    negara_keluar: p.negara_keluar.clone(),
+                    latency_ms: p.latency_ms,
+                    waktu: p.waktu.clone(),
+                }),
+            })
+            .collect();
+        ExportFile {
+            app: "musecore".into(),
+            kind: "proxy-pool".into(),
+            versi: 1,
+            dibuat: now_iso(),
+            proxies,
+        }
+    }
 
-        // The tag follows the truth: an auto tag takes the country just seen,
-        // an empty manual tag also becomes auto, a manual tag that disagrees is
-        // flagged instead of being overwritten.
-        let mut mismatch = false;
-        if country.is_empty() {
-            entry.negara_belum_terverifikasi = !entry.negara.is_empty();
-        } else if entry.negara.is_empty() || entry.negara_otomatis {
-            entry.negara = country;
-            entry.negara_otomatis = true;
-            entry.negara_belum_terverifikasi = false;
-        } else if entry.negara == country {
-            entry.negara_belum_terverifikasi = false;
+    /// JSON import: merge into the pool, never overwrite it. Entries arrive
+    /// free and unprobed; validation is the same as the bulk text import.
+    pub fn import_json(&mut self, data: &serde_json::Value) -> std::io::Result<ImportReport> {
+        let mut report = ImportReport { added: Vec::new(), duplicates: Vec::new(), rejected: Vec::new() };
+        let list = if let Some(arr) = data.as_array() {
+            Some(arr.clone())
+        } else if let Some(arr) = data.get("proxies").and_then(|v| v.as_array()) {
+            Some(arr.clone())
         } else {
-            entry.negara_belum_terverifikasi = false;
-            mismatch = true;
+            None
+        };
+        let Some(list) = list else {
+            report.rejected.push(ImportRejected { line: 0, reason: "not a proxy pool file".into() });
+            return Ok(report);
+        };
+        let mut seen_in_batch: Vec<String> = Vec::new();
+        for (i, raw) in list.iter().enumerate() {
+            let line = i + 1;
+            let Some(obj) = raw.as_object() else {
+                report.rejected.push(ImportRejected { line, reason: "not an object".into() });
+                continue;
+            };
+            let host = js_str(obj.get("host")).trim().to_string();
+            let skema = match obj.get("skema") {
+                Some(serde_json::Value::Null) | None => "http".to_string(),
+                Some(v) => js_str(Some(v)),
+            };
+            let negara = js_str(obj.get("negara")).trim().to_uppercase();
+            let user = js_str(obj.get("user"));
+            let pass = match obj.get("pass") {
+                Some(serde_json::Value::Null) | None => js_str(obj.get("password")),
+                Some(v) => js_str(Some(v)),
+            };
+            if host.is_empty() {
+                report.rejected.push(ImportRejected { line, reason: "host is empty".into() });
+                continue;
+            }
+            if !valid_host(&host) {
+                report.rejected.push(ImportRejected { line, reason: "invalid host".into() });
+                continue;
+            }
+            let port = match js_number(obj.get("port")) {
+                Some(p) if p >= 1.0 && p <= 65535.0 && p.fract() == 0.0 => p as u16,
+                _ => {
+                    report.rejected.push(ImportRejected { line, reason: "port must be 1-65535".into() });
+                    continue;
+                }
+            };
+            let Some(skema) = Scheme::parse(&skema) else {
+                report.rejected.push(ImportRejected {
+                    line,
+                    reason: "scheme must be http, https or socks5".into(),
+                });
+                continue;
+            };
+            if !negara.is_empty() && !is_country(&negara) {
+                report.rejected.push(ImportRejected { line, reason: "country must be 2 letters".into() });
+                continue;
+            }
+            if user.is_empty() && !pass.is_empty() {
+                report.rejected.push(ImportRejected { line, reason: "password without user".into() });
+                continue;
+            }
+            if user.len() > 128 || pass.len() > 256 {
+                report.rejected.push(ImportRejected { line, reason: "user or password is too long".into() });
+                continue;
+            }
+            let key = format!("{}:{}", host.to_lowercase(), port);
+            if seen_in_batch.iter().any(|k| *k == key) || self.find_by_host_port(&host, port).is_some() {
+                report.duplicates.push(ImportDuplicate { line, host: host.to_lowercase(), port });
+                continue;
+            }
+            seen_in_batch.push(key);
+            let input = ProxyInput { host, port, skema, user, pass, negara };
+            if let Some(entry) = self.add(input)? {
+                report.added.push(view(&entry));
+            }
         }
-        let unverified = entry.negara_belum_terverifikasi;
-        entry.status = if mismatch || unverified { Status::TagSalah } else { Status::Dipegang };
-        let _ = self.save();
+        Ok(report)
     }
+}
 
-    /// Records a failed probe; the entry dies after three in a row.
-    pub fn record_failure(&mut self, id: &str, cause: &str) {
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
-            entry.gagal_berturut += 1;
-            entry.gagal_terakhir = Some(now_iso());
-            entry.gagal_cause = Some(cause.to_string());
-            entry.status = if entry.gagal_berturut >= 3 { Status::Mati } else { Status::Bebas };
-        }
-        let _ = self.save();
+/// Outcome of one probe, same fields as Electron's `PoolProbeOutcome`.
+#[derive(Clone, Debug)]
+pub struct ProbeOutcome {
+    pub ok: bool,
+    pub ip: Option<String>,
+    pub country: Option<String>,
+    pub latency_ms: u64,
+    /// The proxy answered, but its exit country could not be verified.
+    pub unverified: bool,
+    pub error: Option<String>,
+}
+
+/// `classifyProbe` result.
+struct Verdict {
+    good: bool,
+    tag_salah: bool,
+    status: Status,
+}
+
+fn probe_from_outcome(outcome: &ProbeOutcome) -> Probe {
+    let country = outcome.country.as_deref().unwrap_or("").trim().to_uppercase();
+    let verified = outcome.ok && !outcome.unverified && is_country(&country);
+    Probe {
+        ip_keluar: if outcome.ok {
+            outcome
+                .ip
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        } else {
+            None
+        },
+        negara_keluar: verified.then(|| country.clone()),
+        latency_ms: if outcome.ok { Some(outcome.latency_ms) } else { None },
+        waktu: now_iso(),
     }
+}
+
+fn normalize_outcome(outcome: &ProbeOutcome) -> ProbeOutcome {
+    let country = outcome.country.as_deref().unwrap_or("").trim().to_uppercase();
+    let verified = outcome.ok && !outcome.unverified && is_country(&country);
+    ProbeOutcome {
+        ok: outcome.ok,
+        ip: outcome.ip.clone(),
+        country: verified.then_some(country),
+        latency_ms: outcome.latency_ms,
+        unverified: outcome.ok && outcome.unverified,
+        error: outcome.error.clone(),
+    }
+}
+fn classify_reachable(status: Status) -> Status {
+    if status == Status::TagSalah {
+        Status::TagSalah
+    } else {
+        Status::Bebas
+    }
+}
+
+fn classify_probe(entry: &ProxyEntry, outcome: &ProbeOutcome) -> Verdict {
+    let tag = entry.negara.trim().to_uppercase();
+    let seen = outcome.country.as_deref().unwrap_or("").trim().to_uppercase();
+    if !outcome.ok {
+        let dead = entry.gagal_berturut + 1 >= 3;
+        let keep = entry.status == Status::Dipegang || entry.status == Status::TagSalah;
+        return Verdict {
+            good: false,
+            tag_salah: false,
+            status: if dead {
+                Status::Mati
+            } else if keep {
+                entry.status
+            } else {
+                Status::Bebas
+            },
+        };
+    }
+    if outcome.unverified {
+        // The proxy answered but the exit country is unknown: trust the tag.
+        return Verdict { good: true, tag_salah: false, status: Status::Bebas };
+    }
+    if !tag.is_empty() && seen != tag {
+        // An auto tag is not a promise: it takes the detected country instead.
+        if entry.negara_otomatis {
+            return Verdict { good: true, tag_salah: false, status: Status::Bebas };
+        }
+        // A proxy that was just proven alive keeps its hold/verdict on one mismatch.
+        return Verdict { good: false, tag_salah: true, status: classify_reachable(entry.status) };
+    }
+    Verdict { good: true, tag_salah: false, status: Status::Bebas }
+}
+
+fn is_country(value: &str) -> bool {
+    value.len() == 2 && value.chars().all(|c| c.is_ascii_uppercase())
+}
+
+/// Auto tags follow the country the last probe saw through the proxy.
+fn adopt_detected_country(entry: &mut ProxyEntry, seen_country: Option<&str>) {
+    if !entry.negara_otomatis {
+        return;
+    }
+    let raw = seen_country
+        .map(|s| s.to_string())
+        .or_else(|| entry.probe_terakhir.as_ref().and_then(|p| p.negara_keluar.clone()))
+        .unwrap_or_default();
+    let seen = raw.trim().to_uppercase();
+    if is_country(&seen) {
+        entry.negara = seen;
+    }
+}
+
+/// Electron `applyTagChange`: a pinned tag has not been verified yet; a hold or
+/// `mati` is left untouched; the last seen country confirms or warns.
+fn apply_tag_change(entry: &mut ProxyEntry, raw: &str, auto: bool) {
+    let next = raw.trim().to_uppercase();
+    entry.negara_otomatis = auto;
+    if !auto && entry.negara == next {
+        return;
+    }
+    entry.negara = next.clone();
+    if auto {
+        adopt_detected_country(entry, None);
+        return;
+    }
+    if entry.status == Status::Dipegang || entry.status == Status::Mati {
+        return;
+    }
+    let seen = entry
+        .probe_terakhir
+        .as_ref()
+        .and_then(|p| p.negara_keluar.clone())
+        .unwrap_or_default()
+        .trim()
+        .to_uppercase();
+    // A tag you just pinned is yours: a mismatch shown now is only a warning.
+    entry.status = Status::Bebas;
+    entry.negara_belum_terverifikasi = !(!next.is_empty() && seen == next);
+}
+
+/// JS `String(v ?? '')` for the JSON export/import fields.
+fn js_str(v: Option<&serde_json::Value>) -> String {
+    match v {
+        None | Some(serde_json::Value::Null) => String::new(),
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// JS `Number(v)` for a port-like JSON value.
+fn js_number(v: Option<&serde_json::Value>) -> Option<f64> {
+    match v {
+        Some(serde_json::Value::Number(n)) => n.as_f64(),
+        Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().ok(),
+        Some(serde_json::Value::Bool(b)) => Some(if *b { 1.0 } else { 0.0 }),
+        _ => Some(0.0),
+    }
+}
+
+fn valid_host(host: &str) -> bool {
+    let plain = !host.is_empty()
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    let bracketed = host.starts_with('[')
+        && host.ends_with(']')
+        && host.len() > 2
+        && host[1..host.len() - 1].chars().all(|c| c.is_ascii_hexdigit() || c == ':');
+    plain || bracketed
+}
+
+/// One entry inside an exported JSON file (password in plain text).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ExportFile {
+    pub app: String,
+    pub kind: String,
+    pub versi: u32,
+    pub dibuat: String,
+    pub proxies: Vec<ExportItem>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ExportItem {
+    pub host: String,
+    pub port: u16,
+    pub skema: Scheme,
+    pub user: String,
+    pub pass: String,
+    pub negara: String,
+    pub negara_otomatis: bool,
+    pub probe_terakhir: Option<ExportProbe>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ExportProbe {
+    pub ip_keluar: Option<String>,
+    pub negara_keluar: Option<String>,
+    pub latency_ms: Option<u64>,
+    pub waktu: String,
 }
 
 impl ProxyEntry {
@@ -494,14 +953,15 @@ fn view(entry: &ProxyEntry) -> ProxyView {
 // Bulk import line
 // ---------------------------------------------------------------------------
 
-/// Parses one import line, following `parseLine` from the Electron version.
+/// Parses one import line, following Electron's `parseLine`:
 ///
-/// Accepted:
-///   `socks5://host:port:user:pass[:negara]`, `http://...`, `https://...`
-///   `host:port:skema[:user[:pass]][:negara]`
+/// URL-style: `scheme://host:port:user:pass[:negara]` (the provider link has
+/// no credentials: user+pass required).
+/// Plain: `host:port:scheme[:user[:pass]][:negara]`.
 ///
-/// A two-letter trailing field is the country tag (pinned); without it the tag
-/// is detected from the first probe. Credentials may not contain `:`.
+/// The country tag is always the last field when it looks like one (2
+/// letters); everything after the user is the password, so passwords may
+/// contain ':'.
 fn parse_line(raw: &str) -> Result<ProxyInput, String> {
     let text = raw.trim();
     if text.is_empty() {
@@ -509,116 +969,171 @@ fn parse_line(raw: &str) -> Result<ProxyInput, String> {
     }
 
     let lower = text.to_ascii_lowercase();
-    let (scheme, rest) = if lower.starts_with("socks5://") {
-        (Some(Scheme::Socks5), &text["socks5://".len()..])
-    } else if lower.starts_with("http://") {
-        (Some(Scheme::Http), &text["http://".len()..])
-    } else if lower.starts_with("https://") {
-        (Some(Scheme::Https), &text["https://".len()..])
+    let (scheme, body) = if let Some(rest) = lower.strip_prefix("socks5://").map(|_| &text["socks5://".len()..]) {
+        (Some(Scheme::Socks5), rest)
+    } else if let Some(rest) = lower.strip_prefix("http://").map(|_| &text["http://".len()..]) {
+        (Some(Scheme::Http), rest)
+    } else if let Some(rest) = lower.strip_prefix("https://").map(|_| &text["https://".len()..]) {
+        (Some(Scheme::Https), rest)
     } else {
         (None, text)
     };
 
-    let fields: Vec<&str> = rest.split(':').map(str::trim).collect();
-    let minimum = if scheme.is_some() { 4 } else { 3 };
-    if fields.len() < minimum {
-        return Err(if scheme.is_some() {
-            "format: skema://host:port:user:pass[:negara]".into()
-        } else {
-            "format: host:port:skema[:user[:pass]][:negara]".into()
-        });
+    let fields: Vec<&str> = body.split(':').map(str::trim).collect();
+    if scheme.is_some() && fields.len() < 2 {
+        return Err("format: skema://host:port:user:pass[:negara]".into());
+    }
+    if scheme.is_none() && fields.len() < 3 {
+        return Err("format: host:port:skema[:user[:pass]][:negara]".into());
     }
 
     let host = fields[0].to_ascii_lowercase();
-    let host_ok = !host.is_empty()
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
-    if !host_ok {
+    if host.is_empty() {
+        return Err("host kosong".into());
+    }
+    if !valid_host(&host) {
         return Err("host tidak valid".into());
     }
-
+    if !fields[1].chars().all(|c| c.is_ascii_digit()) || fields[1].is_empty() {
+        return Err("port bukan angka".into());
+    }
     let port: u16 = match fields[1].parse() {
         Ok(0) | Err(_) => return Err("port harus 1-65535".into()),
         Ok(p) => p,
     };
-
-    // With a scheme prefix, everything after host:port is user/pass[/negara].
-    let mut rest = if let Some(s) = scheme {
-        (s, &fields[2..])
-    } else {
-        let s = Scheme::parse(fields[2])
-            .ok_or_else(|| "skema harus http, https, atau socks5".to_string())?;
-        (s, &fields[3..])
+    let skema = match scheme {
+        Some(s) => s,
+        None => Scheme::parse(fields[2]).ok_or_else(|| "skema harus http, https, atau socks5".to_string())?,
     };
+    let mut rest: Vec<&str> = if scheme.is_some() { fields[2..].to_vec() } else { fields[3..].to_vec() };
+    if scheme.is_some() && rest.len() < 2 {
+        return Err("format: skema://host:port:user:pass (tautan provider tanpa kredensial)".into());
+    }
 
+    // The country tag is always the last field, provided it looks like a tag.
     let mut negara = String::new();
-    if rest.1.len() >= 2 {
-        if let Some(last) = rest.1.last() {
-            if last.len() == 2 && last.chars().all(|c| c.is_ascii_alphabetic()) {
-                negara = last.to_ascii_uppercase();
-                rest.1 = &rest.1[..rest.1.len() - 1];
-            }
+    if let Some(last) = rest.last() {
+        if last.len() == 2 && last.chars().all(|c| c.is_ascii_alphabetic()) {
+            negara = last.to_ascii_uppercase();
+            rest.pop();
         }
     }
 
-    let user = rest.1.first().map(|s| s.to_string()).unwrap_or_default();
-    let pass = rest.1.get(1).map(|s| s.to_string()).unwrap_or_default();
+    // What is left is [user] or [user, ...password parts].
+    let user = rest.first().map(|s| s.to_string()).unwrap_or_default();
+    let pass = if rest.len() > 1 { rest[1..].join(":") } else { String::new() };
 
-    Ok(ProxyInput { host, port, skema: rest.0, user, pass, negara })
+    if user.is_empty() && !pass.is_empty() {
+        return Err("password tanpa user".into());
+    }
+    if user.len() > 128 {
+        return Err("user terlalu panjang".into());
+    }
+    if pass.len() > 256 {
+        return Err("password terlalu panjang".into());
+    }
+    if pass.contains('/') {
+        return Err("password tidak boleh mengandung \"/\"".into());
+    }
+    if user.contains('/') {
+        return Err("user tidak boleh mengandung \"/\"".into());
+    }
+    Ok(ProxyInput { host, port, skema, user, pass, negara })
 }
 
 // ---------------------------------------------------------------------------
 // Probe
 // ---------------------------------------------------------------------------
 
-/// Reads the exit IP/country through an entry by asking `ipwho.is` over TLS
-/// through the same CONNECT tunnel Muse will use. Returns (ip, country, ms).
-pub async fn probe(upstream: &Upstream) -> Result<(String, String, u64), String> {
-    let started = Instant::now();
-    let answer = tokio::time::timeout(Duration::from_secs(20), read_exit(upstream)).await;
-    let latency = started.elapsed().as_millis() as u64;
-    match answer {
-        Err(_) => Err("habis waktu (20 detik)".into()),
-        Ok(Err(e)) => Err(e),
-        Ok(Ok((ip, country))) => Ok((ip, country, latency)),
-    }
+/// Exit IP + country seen through a proxy.
+#[derive(Clone, Debug)]
+pub struct ExitInfo {
+    pub ip: String,
+    pub country: Option<String>,
 }
 
-async fn read_exit(upstream: &Upstream) -> Result<(String, String), String> {
+/// Probes an entry through itself: exit IP + country via the lookup services.
+/// The alive-check fallback on failure is run by the caller (`PoolProber.runEntry`).
+pub async fn probe(upstream: &Upstream) -> ProbeOutcome {
+    let started = Instant::now();
+    let info = exit_info_through(upstream, false).await;
+    let latency_ms = started.elapsed().as_millis() as u64;
+    match info {
+        Some(info) => ProbeOutcome {
+            ok: true,
+            ip: Some(info.ip),
+            country: info.country.clone(),
+            latency_ms,
+            unverified: info.country.is_none(),
+            error: None,
+        },
+        None => ProbeOutcome {
+            ok: false,
+            ip: None,
+            country: None,
+            latency_ms,
+            unverified: false,
+            error: Some("proxy tidak menjawab".into()),
+        },
+    }
+}
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Exit IP + country through the proxy. Order same as Electron
+/// (`exitInfoThrough`): ipinfo.io, ipwho.is, ipapi.is. `quick` stops after
+/// the first service that answers with an IP (alive check).
+///
+/// Go over plain HTTP on purpose: many free proxies only tunnel port 80, and
+/// ipinfo.io still answers JSON on port 80. (No TLS stack in the Rust core.)
+pub async fn exit_info_through(upstream: &Upstream, quick: bool) -> Option<ExitInfo> {
+    let attempts: [(&str, &str); 3] = [("ipinfo.io", "/json"), ("ipwho.is", "/"), ("ipapi.is", "/")];
+    let mut seen: Option<ExitInfo> = None;
+    for (host, path) in attempts {
+        let raw = lookup(upstream, host, path).await;
+        let Some(json) = raw else { continue };
+        let Some(info) = parse_lookup(host, &json) else { continue };
+        if info.country.is_some() {
+            return Some(info);
+        }
+        seen = Some(info);
+        if quick {
+            break;
+        }
+    }
+    seen
+}
+
+async fn lookup(upstream: &Upstream, host: &str, path: &str) -> Option<serde_json::Value> {
+    let body = match tokio::time::timeout(LOOKUP_TIMEOUT, read_lookup(upstream, host, path)).await {
+        Ok(Ok(body)) => body,
+        _ => return None,
+    };
+    serde_json::from_str(body.trim()).ok()
+}
+
+async fn read_lookup(upstream: &Upstream, host: &str, path: &str) -> Result<String, String> {
     use tokio::io::AsyncReadExt;
-
-    // Plain HTTP: the pool only needs the answer, and a CONNECT tunnel carries
-    // it without a TLS stack. ipwho.is answers JSON on port 80 as well.
-    let mut stream = upstream
-        .connect("ipwho.is", 80)
-        .await
-        .map_err(|e| format!("proxy tidak menjawab: {e}"))?;
-    stream
-        .write_all(
-            b"GET / HTTP/1.1\r\nHost: ipwho.is\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: musecore-probe\r\n\r\n",
-        )
-        .await
-        .map_err(|e| format!("proxy menutup koneksi: {e}"))?;
-
+    let mut stream = upstream.connect(host, 80).await.map_err(|e| format!("proxy tidak menjawab: {e}"))?;
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: musecore-probe\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).await.map_err(|e| format!("proxy menutup koneksi: {e}"))?;
     let mut raw = Vec::new();
-    stream
-        .read_to_end(&mut raw)
-        .await
-        .map_err(|e| format!("jawaban tidak terbaca: {e}"))?;
-    let text = String::from_utf8_lossy(&raw);
+    stream.read_to_end(&mut raw).await.map_err(|e| format!("jawaban tidak terbaca: {e}"))?;
+    http_body(&String::from_utf8_lossy(&raw))
+}
 
+fn http_body(text: &str) -> Result<String, String> {
     let head_end = text.find("\r\n\r\n").ok_or("jawaban bukan HTTP")?;
     let head = &text[..head_end];
     let status = head.lines().next().unwrap_or("");
     if !status.contains(" 200") {
-        return Err(format!("ipwho.is membalas: {status}"));
+        return Err(format!("layanan membalas: {status}"));
     }
-
-    let mut body = &text[head_end + 4..];
+    let body = &text[head_end + 4..];
     if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
-        // Join chunk bodies (length line + chunk + CRLF), skipping the trailer.
         let mut joined = String::new();
+        let mut body = body;
         while let Some(nl) = body.find("\r\n") {
             let Ok(size) = usize::from_str_radix(body[..nl].trim(), 16) else {
                 break;
@@ -629,32 +1144,35 @@ async fn read_exit(upstream: &Upstream) -> Result<(String, String), String> {
             joined.push_str(&body[nl + 2..nl + 2 + size]);
             body = &body[(nl + 2 + size + 2).min(body.len())..];
         }
-        return finish_exit_json(&joined);
+        return Ok(joined);
     }
-    finish_exit_json(body)
+    Ok(body.to_string())
 }
-
-fn finish_exit_json(body: &str) -> Result<(String, String), String> {
-    let json: serde_json::Value =
-        serde_json::from_str(body.trim()).map_err(|_| "jawaban bukan JSON".to_string())?;
-    if json.get("success").and_then(|v| v.as_bool()) == Some(false) {
-        let reason = json.get("message").and_then(|v| v.as_str()).unwrap_or("gagal");
-        return Err(reason.to_string());
+/// Parses one lookup answer into IP + country (2-letter country or None).
+fn parse_lookup(host: &str, json: &serde_json::Value) -> Option<ExitInfo> {
+    let ip = json.get("ip").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if ip.is_empty() {
+        return None;
     }
-    let ip = json
-        .get("ip")
-        .and_then(|v| v.as_str())
-        .ok_or("IP keluar tidak ada")?
-        .to_string();
-    let country = json
-        .get("country_code")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    Ok((ip, country))
+    if host == "ipwho.is" && json.get("success").and_then(|v| v.as_bool()) == Some(false) {
+        return None;
+    }
+    let raw_country = match host {
+        "ipinfo.io" => json.get("country").and_then(|v| v.as_str()).unwrap_or(""),
+        "ipwho.is" => json.get("country_code").and_then(|v| v.as_str()).unwrap_or(""),
+        _ => json
+            .get("location")
+            .and_then(|l| l.get("country_code"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(""),
+    };
+    let country = raw_country.trim().to_uppercase();
+    Some(ExitInfo {
+        ip,
+        country: is_country(&country).then_some(country),
+    })
 }
-
-fn now_iso() -> String {
+pub fn now_iso() -> String {
     // Seconds resolution is enough for "when was it probed".
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -682,17 +1200,107 @@ fn civil_from_unix(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
     (y, m, d, (rem / 3600) as u32, (rem % 3600 / 60) as u32, (rem % 60) as u32)
 }
 
-/// `plain:<base64>`; empty password stores nothing.
+/// Encrypts a password for `pool.json`. On Windows this is DPAPI
+/// (`CryptProtectData`, current user) stored as `enc:<base64>` — the same
+/// format Electron's `safeStorage.encryptStringAsync` writes. When DPAPI is
+/// unavailable, falls back to the tagged `plain:<base64>` Electron also uses
+/// so the value is at least clearly not sealed. Empty password stores nothing.
 fn seal(plain: &str) -> Option<String> {
     if plain.is_empty() {
         return None;
     }
+    #[cfg(windows)]
+    {
+        if let Some(blob) = dpapi_protect(plain.as_bytes()) {
+            return Some(format!("enc:{}", b64_encode(&blob)));
+        }
+    }
     Some(format!("plain:{}", b64_encode(plain.as_bytes())))
 }
 
+/// Decrypts a stored password: `enc:<base64>` (DPAPI, Windows) or the legacy
+/// `plain:<base64>`.
 fn unseal(stored: &str) -> Option<String> {
+    if let Some(encoded) = stored.strip_prefix("enc:") {
+        #[cfg(windows)]
+        {
+            let blob = b64_decode(encoded)?;
+            let plain = dpapi_unprotect(&blob)?;
+            return String::from_utf8(plain).ok();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = encoded;
+            return None;
+        }
+    }
     let encoded = stored.strip_prefix("plain:")?;
     String::from_utf8(b64_decode(encoded)?).ok()
+}
+
+/// DPAPI protect (current-user scope, no UI prompt): the Windows counterpart
+/// of Electron's `safeStorage.encryptStringAsync`.
+#[cfg(windows)]
+fn dpapi_protect(data: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{
+        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    let ok = unsafe {
+        CryptProtectData(
+            &input,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    if ok.is_err() || output.pbData.is_null() {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut core::ffi::c_void)));
+    }
+    Some(bytes)
+}
+
+/// DPAPI unprotect (current-user scope). Accepts blobs written by Electron's
+/// `safeStorage` too (same `CryptProtectData`, no extra entropy).
+#[cfg(windows)]
+fn dpapi_unprotect(data: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{
+        CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    if data.is_empty() {
+        return None;
+    }
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    let ok = unsafe {
+        CryptUnprotectData(
+            &input,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    if ok.is_err() || output.pbData.is_null() {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut core::ffi::c_void)));
+    }
+    Some(bytes)
 }
 
 fn b64_encode(input: &[u8]) -> String {
@@ -756,6 +1364,28 @@ mod tests {
     }
 
     #[test]
+    fn legacy_plain_entry_is_resealed_on_load() {
+        let dir = temp_dir("plain-migrate");
+        let legacy_pass = format!("plain:{}", b64_encode(b"rahasia"));
+        let entry = ProxyEntry {
+            id: "lama-1".into(),
+            host: "1.2.3.4".into(),
+            port: 1080,
+            skema: Scheme::Socks5,
+            user: "user".into(),
+            pass_enc: Some(legacy_pass),
+            negara: "US".into(),
+            ..ProxyEntry::default()
+        };
+        fs::write(dir.join("pool.json"), serde_json::to_string_pretty(&vec![entry]).unwrap()).unwrap();
+        let store = ProxyStore::load(&dir);
+        let saved = fs::read_to_string(dir.join("pool.json")).unwrap();
+        #[cfg(windows)]
+        assert!(saved.contains("enc:"), "plain entry must be re-sealed on load: {saved}");
+        assert_eq!(store.upstream("lama-1").unwrap().password.as_deref(), Some("rahasia"));
+    }
+
+    #[test]
     fn password_roundtrips_and_view_hides_it() {
         let dir = temp_dir("roundtrip");
         let mut store = ProxyStore::load(&dir);
@@ -770,6 +1400,56 @@ mod tests {
         assert!(!json.contains("rahasia"), "password must not reach the renderer");
     }
 
+    #[test]
+    fn password_is_sealed_and_legacy_plain_still_reads() {
+        let sealed = seal("rahasia").unwrap();
+        #[cfg(windows)]
+        assert!(sealed.starts_with("enc:"), "DPAPI seals on Windows: {sealed}");
+        assert!(!sealed.contains("rahasia"), "stored value must not be plain text");
+        assert_eq!(unseal(&sealed).as_deref(), Some("rahasia"));
+
+        // Old entries written as `plain:<base64>` still decrypt.
+        let legacy = format!("plain:{}", b64_encode(b"lama"));
+        assert_eq!(unseal(&legacy).as_deref(), Some("lama"));
+
+        // Tampered / unknown values read as None instead of panicking.
+        assert_eq!(unseal("enc:AAAA"), None);
+        assert_eq!(unseal("lain"), None);
+        assert_eq!(seal(""), None);
+    }
+
+    #[test]
+    fn reload_keeps_dpapi_password_usable() {
+        let dir = temp_dir("sealed-reload");
+        {
+            let mut store = ProxyStore::load(&dir);
+            let entry = store.add(input("7.7.7.7", 1080)).unwrap().unwrap();
+            assert_eq!(store.upstream(&entry.id).unwrap().password.as_deref(), Some("rahasia"));
+            let saved = fs::read_to_string(dir.join("pool.json")).unwrap();
+            assert!(saved.contains("enc:"), "pool.json stores the sealed value");
+        }
+        let store = ProxyStore::load(&dir);
+        let id = store.list_view()[0].id.clone();
+        assert_eq!(store.upstream(&id).unwrap().password.as_deref(), Some("rahasia"));
+    }
+    #[test]
+    fn retain_accounts_frees_stale_holds() {
+        let dir = temp_dir("retain");
+        let mut store = ProxyStore::load(&dir);
+        let a = store.add(input("1.2.3.4", 1080)).unwrap().unwrap();
+        store.assign(&a.id, "hilang", true).unwrap();
+        assert_eq!(store.get(&a.id).unwrap().status, Status::Dipegang);
+        store.retain_accounts(&["ada".to_string()]).unwrap();
+        let entry = store.get(&a.id).unwrap();
+        assert_eq!(entry.dipakai, None);
+        assert!(entry.dipakai_oleh.is_empty());
+        assert_eq!(entry.lock_at, None);
+        assert_eq!(entry.status, Status::Bebas);
+        // A live holder keeps its hold.
+        store.assign(&a.id, "ada", false).unwrap();
+        store.retain_accounts(&["ada".to_string()]).unwrap();
+        assert_eq!(store.get(&a.id).unwrap().dipakai.as_deref(), Some("ada"));
+    }
     #[test]
     fn duplicate_host_port_is_refused() {
         let dir = temp_dir("duplicate");
@@ -869,7 +1549,7 @@ mod tests {
         store.record_alive(&a.id, "8.8.8.8", "US", 120);
         let entry = store.get(&a.id).unwrap();
         assert_eq!(entry.gagal_berturut, 0);
-        assert_eq!(entry.status, Status::Dipegang);
+        assert_eq!(entry.status, Status::Bebas);
         assert_eq!(entry.probe_terakhir.as_ref().unwrap().ip_keluar.as_deref(), Some("8.8.8.8"));
     }
 
@@ -885,7 +1565,7 @@ mod tests {
         store.record_alive(&a.id, "8.8.8.8", "NL", 50);
         let entry = store.get(&a.id).unwrap();
         assert_eq!(entry.negara, "NL");
-        assert_eq!(entry.status, Status::Dipegang);
+        assert_eq!(entry.status, Status::Bebas);
     }
 
     #[test]
@@ -895,8 +1575,104 @@ mod tests {
         let a = store.add(input("1.1.1.1", 1080)).unwrap().unwrap();
         store.record_alive(&a.id, "8.8.8.8", "DE", 50);
         let entry = store.get(&a.id).unwrap();
+        // Electron classifyProbe: a tag mismatch on a free entry stays `bebas`
+        // (a just-pinned tag is only a warning); a held entry keeps its hold.
         assert_eq!(entry.negara, "US");
-        assert_eq!(entry.status, Status::TagSalah);
+        assert_eq!(entry.status, Status::Bebas);
+        store.assign(&a.id, "akun-1", false).unwrap();
+        store.record_alive(&a.id, "8.8.8.8", "DE", 50);
+        assert_eq!(store.get(&a.id).unwrap().status, Status::Dipegang);
+    }
+
+    #[test]
+    fn tag_edit_pins_or_returns_to_auto() {
+        let dir = temp_dir("tagedit");
+        let mut store = ProxyStore::load(&dir);
+        let a = store.add(input("1.1.1.1", 1080)).unwrap().unwrap();
+        // Pinning a tag the last probe did not see leaves the country unverified.
+        store.update(&a.id, ProxyPatch { negara: Some("de".into()), ..Default::default() }).unwrap();
+        let entry = store.get(&a.id).unwrap();
+        assert_eq!(entry.negara, "DE");
+        assert!(!entry.negara_otomatis);
+        assert!(entry.negara_belum_terverifikasi);
+        assert_eq!(entry.status, Status::Bebas);
+
+        // A probe that sees the pinned tag confirms it.
+        store.record_alive(&a.id, "8.8.8.8", "DE", 50);
+        assert!(!store.get(&a.id).unwrap().negara_belum_terverifikasi);
+
+        // Clearing + auto hands the tag back to detection (last seen country).
+        store
+            .update(&a.id, ProxyPatch { negara: Some(String::new()), auto: Some(true), ..Default::default() })
+            .unwrap();
+        let entry = store.get(&a.id).unwrap();
+        assert!(entry.negara_otomatis);
+        assert_eq!(entry.negara, "DE");
+    }
+
+    #[test]
+    fn lock_patch_binds_and_releases_the_holder() {
+        let dir = temp_dir("lockpatch");
+        let mut store = ProxyStore::load(&dir);
+        let a = store.add(input("1.1.1.1", 1080)).unwrap().unwrap();
+        // Nobody holds it: locking is refused (never an orphan lock).
+        store.update(&a.id, ProxyPatch { lock: Some(true), ..Default::default() }).unwrap();
+        assert!(store.get(&a.id).unwrap().lock_at.is_none());
+        store.assign(&a.id, "akun-1", false).unwrap();
+        store.update(&a.id, ProxyPatch { lock: Some(true), ..Default::default() }).unwrap();
+        let entry = store.get(&a.id).unwrap();
+        assert_eq!(entry.lock_at.as_deref(), Some("akun-1"));
+        assert!(entry.lock_waktu.is_some());
+        store.update(&a.id, ProxyPatch { lock: Some(false), ..Default::default() }).unwrap();
+        let entry = store.get(&a.id).unwrap();
+        assert!(entry.lock_at.is_none());
+        assert!(entry.lock_waktu.is_none());
+    }
+
+    #[test]
+    fn reachable_keeps_a_bad_tag_and_resets_the_streak() {
+        let dir = temp_dir("reachable");
+        let mut store = ProxyStore::load(&dir);
+        let a = store.add(input("1.1.1.1", 1080)).unwrap().unwrap();
+        store.get_mut_for_test(&a.id).status = Status::TagSalah;
+        store.get_mut_for_test(&a.id).gagal_berturut = 2;
+        let view = store.record_reachable(&a.id, Some("NL")).unwrap();
+        assert_eq!(view.status, Status::TagSalah);
+        assert_eq!(view.gagal_berturut, 0);
+        assert!(view.negara_belum_terverifikasi);
+    }
+
+    #[test]
+    fn json_export_import_roundtrips_without_bindings() {
+        let dir = temp_dir("jsonexport");
+        let mut store = ProxyStore::load(&dir);
+        let a = store.add(input("1.1.1.1", 1080)).unwrap().unwrap();
+        store.assign(&a.id, "akun-1", true).unwrap();
+        let file = store.export_json();
+        assert_eq!(file.app, "musecore");
+        assert_eq!(file.kind, "proxy-pool");
+        assert_eq!(file.versi, 1);
+        assert_eq!(file.proxies.len(), 1);
+        let exported = serde_json::to_value(&file).unwrap();
+        assert_eq!(exported["proxies"][0]["pass"], "rahasia");
+        assert_eq!(exported["proxies"][0]["negara_otomatis"], false);
+        assert!(exported["proxies"][0].get("lockAt").is_none());
+
+        // Import into a fresh pool: added free and unprobed.
+        let dir2 = temp_dir("jsonimport");
+        let mut other = ProxyStore::load(&dir2);
+        let report = other.import_json(&exported).unwrap();
+        assert_eq!(report.added.len(), 1);
+        assert_eq!(report.added[0].status, Status::Bebas);
+        assert!(report.added[0].probe_terakhir.is_none());
+        assert!(report.added[0].dipakai.is_none());
+        let again = other.import_json(&exported).unwrap();
+        assert_eq!(again.duplicates.len(), 1);
+        assert_eq!(other.upstream(&report.added[0].id).unwrap().password.as_deref(), Some("rahasia"));
+
+        let bad = other.import_json(&serde_json::json!({ "hello": true })).unwrap();
+        assert_eq!(bad.rejected[0].line, 0);
+        assert_eq!(bad.rejected[0].reason, "not a proxy pool file");
     }
 
     #[test]

@@ -97,7 +97,10 @@ impl SettingsStore {
         if let Some(dir) = self.file.parent() {
             fs::create_dir_all(dir)?;
         }
-        fs::write(&self.file, serde_json::to_string_pretty(&self.current)?)
+        // Atomic write (same reason as accounts.json).
+        let tmp = self.file.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_string_pretty(&self.current)?)?;
+        fs::rename(&tmp, &self.file)
     }
 }
 

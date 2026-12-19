@@ -56,7 +56,9 @@ impl Default for Account {
 
 impl Account {
     /// Fields that were never stored get safe defaults (old files, new fields).
-    fn backfill(&mut self) {
+    /// Returns true when the stored value actually changed (needs saving).
+    fn backfill(&mut self) -> bool {
+        let before = (self.label.clone(), self.profile_name.clone(), self.partition.clone(), self.id.clone(), self.last_url.clone());
         if self.id.is_empty() {
             self.id = new_id();
         }
@@ -69,7 +71,34 @@ impl Account {
         if self.label.is_empty() {
             self.label = format!("Akun {}", &self.id[..4.min(self.id.len())]);
         }
+        // Earlier builds missed the em/en dash in the title prefix regex, so
+        // the whole "Chat — <name>" title was stored as the profile name (and
+        // label). Strip that prefix now unless the user renamed the account.
+        if !self.name_edited {
+            self.label = strip_title_prefix(&self.label);
+        }
+        if let Some(name) = &self.profile_name {
+            let cleaned = strip_title_prefix(name);
+            self.profile_name = Some(cleaned);
+        }
+        before != (self.label.clone(), self.profile_name.clone(), self.partition.clone(), self.id.clone(), self.last_url.clone())
     }
+}
+
+/// Removes a Muse document-title prefix (`Chat — `, `Chat – `, `Chat - `) from
+/// a stored profile name / label (same rule as the profile scan).
+fn strip_title_prefix(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.len() >= 4 && trimmed[..4].eq_ignore_ascii_case("chat") {
+        let rest = trimmed[4..].trim_start();
+        if let Some(after) = rest.strip_prefix(['—', '–', '-']) {
+            let name = after.trim();
+            if !name.is_empty() {
+                return name.to_string();
+            }
+        }
+    }
+    trimmed.to_string()
 }
 
 /// Fields the UI is allowed to change. `None` means "leave as is".
@@ -106,18 +135,27 @@ impl AccountStore {
     /// Loads `accounts.json`, tolerating a missing or broken file (starts empty).
     pub fn load(data_dir: &Path) -> Self {
         let file = data_dir.join("accounts.json");
-        let accounts = fs::read_to_string(&file)
+        let loaded = fs::read_to_string(&file)
             .ok()
-            .and_then(|text| serde_json::from_str::<Vec<Account>>(&text).ok())
-            // Old records may miss newer fields; `default` above fills them in.
-            .map(|mut list| {
+            .and_then(|text| serde_json::from_str::<Vec<Account>>(&text).ok());
+        let (list, changed) = match loaded {
+            Some(mut list) => {
+                let mut changed = false;
+                // Old records may miss newer fields; `default` above fills them in.
                 for account in &mut list {
-                    account.backfill();
+                    changed |= account.backfill();
                 }
-                list
-            })
-            .unwrap_or_default();
-        Self { file, accounts }
+                (list, changed)
+            }
+            None => (Vec::new(), false),
+        };
+        // Healed records (stripped title prefix / filled defaults) are saved
+        // back once so the stored file matches what the UI now shows.
+        let store = Self { file, accounts: list };
+        if changed {
+            let _ = store.save();
+        }
+        store
     }
 
     fn save(&self) -> std::io::Result<()> {
@@ -125,7 +163,12 @@ impl AccountStore {
             fs::create_dir_all(dir)?;
         }
         let text = serde_json::to_string_pretty(&self.accounts)?;
-        fs::write(&self.file, text)
+        // Atomic write: a power cut mid-write must not leave a torn JSON
+        // (accounts.json would then read as empty and every account would
+        // disappear). Write a sibling temp file and replace in one rename.
+        let tmp = self.file.with_extension("json.tmp");
+        fs::write(&tmp, text)?;
+        fs::rename(&tmp, &self.file)
     }
 
     /// Accounts the UI may show: still-unconfirmed ones are hidden.
@@ -142,7 +185,7 @@ impl AccountStore {
         let id = new_id();
         let label = match input.label.map(|l| l.trim().to_string()) {
             Some(l) if !l.is_empty() => l,
-            _ => format!("Akun {}", self.accounts.len() + 1),
+            _ => format!("Akun {}", self.list().len() + 1),
         };
         let account = Account {
             partition: format!("muse-{}", id),
@@ -245,6 +288,29 @@ mod tests {
     }
 
     #[test]
+    fn title_prefix_is_stripped_from_stored_profile_name() {
+        assert_eq!(strip_title_prefix("Chat — Wakwaw"), "Wakwaw");
+        assert_eq!(strip_title_prefix("Chat – Wakwaw"), "Wakwaw");
+        assert_eq!(strip_title_prefix("Chat - Wakwaw"), "Wakwaw");
+        assert_eq!(strip_title_prefix("Wakwaw"), "Wakwaw");
+        assert_eq!(strip_title_prefix("Chat"), "Chat");
+    }
+
+    #[test]
+    fn load_heals_old_title_labels_unless_renamed() {
+        let dir = temp_dir("heal-title");
+        let old = r#"[{"id":"lama-1","label":"Chat — Wakwaw","partition":"muse-lama-1","lastUrl":"https://muse.ai","loggedIn":true,"profileName":"Chat — Wakwaw","nameEdited":false,"siap":true},{"id":"lama-2","label":"Chat — Wakwaw","partition":"muse-lama-2","lastUrl":"https://muse.ai","loggedIn":true,"profileName":"Chat — Wakwaw","nameEdited":true,"siap":true}]"#;
+        fs::write(dir.join("accounts.json"), old).unwrap();
+        let store = AccountStore::load(&dir);
+        let a = store.get("lama-1").unwrap();
+        assert_eq!(a.label, "Wakwaw");
+        assert_eq!(a.profile_name.as_deref(), Some("Wakwaw"));
+        // A manual rename stays as the user wrote it.
+        let b = store.get("lama-2").unwrap();
+        assert_eq!(b.label, "Chat — Wakwaw");
+        assert_eq!(b.profile_name.as_deref(), Some("Wakwaw"));
+    }
+    #[test]
     fn create_hides_unconfirmed_account_until_ready() {
         let dir = temp_dir("accounts-unconfirmed");
         let mut store = AccountStore::load(&dir);
@@ -256,6 +322,18 @@ mod tests {
         assert_eq!(store.list().len(), 1);
     }
 
+    #[test]
+    fn new_label_counts_only_visible_accounts() {
+        let dir = temp_dir("label-visible");
+        let mut store = AccountStore::load(&dir);
+        let ready = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
+        assert_eq!(ready.label, "Akun 1");
+        // An unconfirmed account stays hidden and does not take a number.
+        let pending = store.create(AccountInput::default()).unwrap();
+        assert_eq!(pending.label, "Akun 2");
+        let next = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
+        assert_eq!(next.label, "Akun 2");
+    }
     #[test]
     fn data_survives_reload() {
         let dir = temp_dir("accounts-reload");

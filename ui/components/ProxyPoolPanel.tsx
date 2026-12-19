@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Account, ProxyEntryView, ProxyStatus } from '../types'
-import type { ProxyImportResult, ProxyProbeSummary } from '../types'
+import type { ProxyImportResult, ProxyProbeStatus } from '../types'
 import { useI18n } from '../I18nContext'
 
 type Props = {
@@ -11,25 +11,14 @@ type Props = {
 
 const STATUSES: ProxyStatus[] = ['bebas', 'dipegang', 'mati', 'tag_salah']
 
-/** Empty counters for a fresh bulk probe; `pending` holds the waiting ids. */
-const EMPTY_SUMMARY: ProxyProbeSummary = { pending: [], total: 0, done: 0, ok: 0, failed: 0, warning: 0 }
-
-/** Class of the lock column; plain symbols so the row height stays small. */
-function lockClass(entry: ProxyEntryView): string {
-  return entry.lockAt ? 'pool-lock on' : 'pool-lock'
-}
-
 /**
  * Proxy pool panel, docked right of the sidebar.
  *
- * Table of entries (host / port / scheme / country / status / lock / holder /
- * last probe), country + status filters, host search, and the default sort that
- * puts never-probed entries first.
- *
- * Bulk paste import (`socks5://host:port:user:pass` or
- * `host:port:skema[:user[:pass]][:negara]`, one per line) validates each line
- * and reports the offending line numbers back. Probing streams one event per
- * entry; the counters are kept here.
+ * Step 1: table of entries with host / port / scheme / country / status /
+ * usage / last probe, country + status filters, host search and the default
+ * sort that puts never-probed entries first.
+ * Step 2: bulk paste import (`host:port:skema:user:pass:negara`), strict per
+ * line validation with the offending line numbers reported back.
  */
 export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
   const { lang, t } = useI18n()
@@ -37,66 +26,60 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
   const [country, setCountry] = useState('')
   const [status, setStatus] = useState<'' | ProxyStatus>('')
   const [search, setSearch] = useState('')
-  /** Country tag being edited by hand, per entry. */
-  const [tagDraft, setTagDraft] = useState<Record<string, string>>({})
   const [importOpen, setImportOpen] = useState(false)
   const [importText, setImportText] = useState('')
   const [result, setResult] = useState<ProxyImportResult | null>(null)
+  /** Outcome of the JSON export/import shown under the header. */
+  const [jsonNote, setJsonNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
-  /** Per-entry progress streamed while a bulk probe runs. */
-  const [summary, setSummary] = useState<ProxyProbeSummary | null>(null)
-  /** Ids measured right now: one row spinner, or the whole bulk run. */
+  const [probe, setProbe] = useState<ProxyProbeStatus | null>(null)
   const [probingIds, setProbingIds] = useState<string[]>([])
-  /** True while the bulk probe command runs (progress comes from `summary`). */
-  const [probeAllRunning, setProbeAllRunning] = useState(false)
-  const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  /** Row whose country tag is being edited by hand (step 6). */
+  const [tagEdit, setTagEdit] = useState<{ id: string; value: string } | null>(null)
+  // Refs mirror the latest state so blur/Enter handlers never read a stale copy.
+  const tagEditRef = useRef(tagEdit)
+  tagEditRef.current = tagEdit
+  const entriesRef = useRef(entries)
+  entriesRef.current = entries
 
-  useEffect(() => {
-    window.muse
-      .listProxies()
-      .then((list) => {
-        if (Array.isArray(list)) setEntries(list)
-      })
-      .catch(() => setEntries([]))
+  const reload = useCallback(async () => {
+    try {
+      setEntries(await window.muse.listProxies())
+    } catch {
+      setEntries([])
+    }
   }, [])
 
-  // Live probe progress + per-entry updates streamed from the core.
   useEffect(() => {
-    const offProgress = window.muse.onProxyProbeProgress((event) => {
-      // The core sends `{ id, state, latencyMs, error, negara }` per entry.
-      if (!event || event.state === 'running') return
-      const state = event.state
-      const id = event.id
-      const noCountry = event.negara === null
-      setSummary((prev) => {
-        if (!prev) return prev
-        return {
-          pending: prev.pending.filter((x) => x !== id),
-          total: prev.total,
-          done: Math.min(prev.total, prev.done + 1),
-          ok: prev.ok + (state === 'ok' ? 1 : 0),
-          failed: prev.failed + (state === 'failed' ? 1 : 0),
-          warning: prev.warning + (noCountry ? 1 : 0)
-        }
-      })
-    })
+    void reload()
+  }, [reload])
+
+  // Live probe progress + per-entry updates streamed from the main process.
+  useEffect(() => {
+    const offProgress = window.muse.onProxyProbeProgress((status) => setProbe(status))
     const offChanged = window.muse.onProxyChanged((entry) => {
-      if (!entry) return
       setEntries((list) => {
         const next = list.map((e) => (e.id === entry.id ? entry : e))
         return next.some((e) => e.id === entry.id) ? next : [...next, entry]
       })
-      setProbingIds((ids) => ids.filter((x) => x !== entry.id))
+      setProbingIds((ids) => ids.filter((id) => id !== entry.id))
     })
+    window.muse.getProxyProbeStatus().then(setProbe).catch(() => undefined)
     return () => {
       offProgress()
       offChanged()
     }
   }, [])
 
-  const reload = async (): Promise<void> => {
-    const list = await window.muse.listProxies()
-    if (Array.isArray(list)) setEntries(list)
+  const probeAll = async (): Promise<void> => {
+    const running = probe?.running
+    if (running) {
+      await window.muse.cancelProxyProbes()
+      setProbingIds([])
+      return
+    }
+    setProbingIds(entries.map((r) => r.id))
+    await window.muse.probeAllProxies()
   }
 
   const probeOne = async (id: string): Promise<void> => {
@@ -104,22 +87,7 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
     try {
       await window.muse.probeProxy(id)
     } finally {
-      await reload()
       setProbingIds((ids) => ids.filter((x) => x !== id))
-    }
-  }
-
-  const probeAll = async (): Promise<void> => {
-    const ids = entries.map((e) => e.id)
-    setProbeAllRunning(true)
-    // The core probes one after another and emits an event per entry.
-    setSummary({ ...EMPTY_SUMMARY, pending: ids.slice(1), total: ids.length })
-    try {
-      await window.muse.probeAllProxies()
-    } finally {
-      await reload()
-      setProbeAllRunning(false)
-      setSummary(null)
     }
   }
 
@@ -140,6 +108,7 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
   /** Country actually seen through the proxy on the last successful answer. */
   const tagSeen = (e: ProxyEntryView): string => (e.probeTerakhir?.negaraKeluar ?? '').toUpperCase()
 
+  /** Explains a status without editing anything (hover on the badge). */
   const statusHint = (e: ProxyEntryView): string => {
     if (e.negaraBelumTerverifikasi) return t.countryUnverifiedHint(e.negara)
     if (e.status === 'tag_salah' && e.negara && tagSeen(e)) {
@@ -159,7 +128,7 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
       return true
     })
     // Default sort: never probed on top, then most recently probed first.
-    return [...filtered].sort((a, b) => {
+    return filtered.sort((a, b) => {
       if (!a.probeTerakhir && !b.probeTerakhir) return a.host.localeCompare(b.host)
       if (!a.probeTerakhir) return -1
       if (!b.probeTerakhir) return 1
@@ -172,25 +141,47 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
     return (ids: string[]): string => ids.map((id) => map.get(id) ?? id).join(', ')
   }, [accounts])
 
-  const accountName = (id: string | null | undefined): string => (id ? accountNames([id]) || id : '')
+  const accountName = useCallback(
+    (id: string | null | undefined): string => (id ? accountNames([id]) || id : ''),
+    [accountNames]
+  )
 
-  /** Lock belongs to the account: it follows the entry the account uses. */
+  /** Reverse lock (pool table): the lock belongs to the account, it follows its choice. */
   const toggleLock = async (e: ProxyEntryView): Promise<void> => {
-    const list = await window.muse.updateProxy(e.id, { histeresis: !e.lockAt })
-    if (Array.isArray(list)) setEntries(list)
+    const list = await window.muse.updateProxy(e.id, { lock: !e.lockAt })
+    setEntries(list)
   }
 
-  /** Manual tag edit: Enter or blur saves it, Escape discards it. Clearing = auto. */
-  const commitTag = async (e: ProxyEntryView): Promise<void> => {
-    const draft = tagDraft[e.id]
-    if (draft === undefined) return
-    setTagDraft(({ [e.id]: _drop, ...rest }) => rest)
-    const raw = draft.trim().toUpperCase()
+  /**
+   * Step 6: manual tag edit. The draft lives in state (so the input is fully
+   * controlled); Enter or blur saves it, Escape discards it.
+   */
+  const beginTagEdit = (e: ProxyEntryView): void => {
+    // An auto-detected tag starts from the country the probe actually saw.
+    const detected = e.negaraOtomatis ? tagSeen(e) : ''
+    setTagEdit({ id: e.id, value: detected || e.negara })
+  }
+
+  /** Saving with an empty field hands the tag back to auto-detection. */
+  const commitTagEdit = async (): Promise<void> => {
+    const edit = tagEditRef.current
+    if (!edit) return
+    setTagEdit(null)
+    const raw = edit.value.trim().toUpperCase()
     if (raw && !/^[A-Z]{2}$/.test(raw)) return
-    if (raw === e.negara && !e.negaraOtomatis) return
-    if (!raw && e.negaraOtomatis) return
-    const list = await window.muse.updateProxy(e.id, { negara: raw, auto: !raw })
-    if (Array.isArray(list)) setEntries(list)
+    const current = entriesRef.current.find((e) => e.id === edit.id)
+    if (!current) return
+    // Typing a tag pins it (manual); clearing it returns to auto.
+    if (!raw && current.negaraOtomatis) return
+    // Clearing a manual tag means "detect it again".
+    if (!raw) {
+      const list = await window.muse.updateProxy(edit.id, { negara: '', auto: true })
+      setEntries(list)
+      return
+    }
+    if (raw === current.negara && !current.negaraOtomatis) return
+    const list = await window.muse.updateProxy(edit.id, { negara: raw, auto: false })
+    setEntries(list)
   }
 
   const runImport = async (): Promise<void> => {
@@ -198,21 +189,41 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
     setBusy(true)
     try {
       const res = await window.muse.importProxies(importText)
-      if (res) {
-        setResult(res)
-        if (Array.isArray(res.added) && res.added.length > 0) setImportText('')
-      }
+      setResult(res)
+      if (res.added.length) setImportText('')
       await reload()
     } finally {
       setBusy(false)
     }
   }
 
-  const removeEntry = async (e: ProxyEntryView): Promise<void> => {
-    const res = await window.muse.removeProxy(e.id)
-    if (Array.isArray(res?.entries)) setEntries(res.entries)
-    if (!res?.ok) {
-      setNote({ kind: 'err', text: res?.reason === 'held' ? t.removeHeld : t.removeMissing })
+  /** JSON export: the file holds plain-text passwords, the UI says so. */
+  const runExportJson = async (): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const res = await window.muse.exportProxiesJson()
+      if (res.ok) setJsonNote({ kind: 'ok', text: t.jsonExported(res.count, res.path) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** JSON import: merged, entries arrive free and unprobed. */
+  const runImportJson = async (): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const res = await window.muse.importProxiesJson()
+      if (!res.ok) {
+        if (res.reason === 'invalid-json') setJsonNote({ kind: 'err', text: t.jsonBadFile })
+      } else {
+        setImportOpen(true)
+        setResult(res.result)
+        await reload()
+      }
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -227,8 +238,6 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
     })
   }
 
-  const anyProbing = probeAllRunning || probingIds.length > 0
-
   return (
     <section className="proxy-pool-panel" aria-label={t.proxyPool}>
       <header className="proxy-pool-header">
@@ -236,16 +245,14 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
         <div className="proxy-pool-head-actions">
           <button
             type="button"
-            className={`pool-probe-all ${anyProbing ? 'running' : ''}`}
+            className={`pool-probe-all ${probe?.running ? 'running' : ''}`}
             onClick={() => void probeAll()}
-            disabled={anyProbing || entries.length === 0}
-            title={anyProbing ? t.probing : t.probeAll}
+            disabled={!probe?.running && entries.length === 0}
+            title={probe?.running ? t.probeCancel : t.probeAll}
           >
-            {anyProbing && summary
-              ? t.probeProgress(summary.done, summary.total)
-              : anyProbing
-                ? t.probing
-                : t.probeAll}
+            {probe?.running
+              ? `${t.probeCancel} ${t.probeProgress(probe.done, probe.total)}`
+              : t.probeAll}
           </button>
           <button
             type="button"
@@ -259,6 +266,24 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
           </button>
           <button
             type="button"
+            className="pool-import-toggle"
+            disabled={busy || entries.length === 0}
+            title={t.jsonExportHint}
+            onClick={() => void runExportJson()}
+          >
+            {t.jsonExport}
+          </button>
+          <button
+            type="button"
+            className="pool-import-toggle"
+            disabled={busy}
+            title={t.jsonImportHint}
+            onClick={() => void runImportJson()}
+          >
+            {t.jsonImport}
+          </button>
+          <button
+            type="button"
             className="proxy-pool-close"
             title={t.close}
             aria-label={t.close}
@@ -269,64 +294,12 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
         </div>
       </header>
 
-      {note ? (
-        <div className={`pool-json-note ${note.kind}`} role="status">
-          {note.text}
-          <button type="button" className="pool-json-note-close" onClick={() => setNote(null)}>
+      {jsonNote ? (
+        <div className={`pool-json-note ${jsonNote.kind}`} role="status">
+          {jsonNote.text}
+          <button type="button" className="pool-json-note-close" onClick={() => setJsonNote(null)}>
             ✕
           </button>
-        </div>
-      ) : null}
-
-      <div className="pool-filters">
-        <select
-          className="pool-filter"
-          value={country}
-          onChange={(e) => setCountry(e.target.value)}
-          aria-label={t.filterCountry}
-        >
-          <option value="">{t.all}</option>
-          {countryOptions.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <select
-          className="pool-filter"
-          value={status}
-          onChange={(e) => setStatus(e.target.value as '' | ProxyStatus)}
-          aria-label={t.filterStatus}
-        >
-          <option value="">{t.all}</option>
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {statusLabel(s)}
-            </option>
-          ))}
-        </select>
-        <input
-          type="search"
-          className="pool-search"
-          placeholder={t.searchHost}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      </div>
-
-      {summary ? (
-        <div className="pool-progress" role="status">
-          <div className="pool-progress-track">
-            <div
-              className="pool-progress-bar"
-              style={{ width: `${summary.total ? Math.round((summary.done / summary.total) * 100) : 0}%` }}
-            />
-          </div>
-          <span>
-            {t.probeProgress(summary.done, summary.total)} · {t.probeOk(summary.ok)} ·{' '}
-            {t.probeFail(summary.failed)}
-            {summary.warning > 0 ? ` · ${t.tagMismatch(summary.warning)}` : ''}
-          </span>
         </div>
       ) : null}
 
@@ -343,7 +316,7 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
             value={importText}
             onChange={(e) => setImportText(e.target.value)}
             placeholder={
-              'socks5://gate.example.com:8000:user:pass\nhttp://gate.example.com:8080:user:pass:US\n203.0.113.11:8080:http\n203.0.113.12:1080:socks5:user:pass:ID'
+              'socks5://gate.example.com:8000:user:pass\nhttp://gate.example.com:8080:user:pass:US\n203.0.113.11:8080:http'
             }
           />
           <div className="modal-actions">
@@ -361,7 +334,7 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
               type="button"
               className="modal-btn primary"
               disabled={busy || !importText.trim()}
-              onClick={() => void runImport()}
+              onClick={runImport}
             >
               {t.importRun}
             </button>
@@ -399,6 +372,51 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
         </div>
       ) : null}
 
+      <div className="pool-filters">
+        <select value={country} onChange={(e) => setCountry(e.target.value)} aria-label={t.filterCountry}>
+          <option value="">{t.all}</option>
+          {countryOptions.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        <select
+          value={status}
+          onChange={(e) => setStatus(e.target.value as '' | ProxyStatus)}
+          aria-label={t.filterStatus}
+        >
+          <option value="">{t.all}</option>
+          {STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {statusLabel(s)}
+            </option>
+          ))}
+        </select>
+        <input
+          type="search"
+          className="pool-search"
+          placeholder={t.searchHost}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+
+      {probe?.running ? (
+        <div className="pool-progress" role="status">
+          <div className="pool-progress-track">
+            <div
+              className="pool-progress-bar"
+              style={{ width: `${probe.total ? Math.round((probe.done / probe.total) * 100) : 0}%` }}
+            />
+          </div>
+          <span>
+            {t.probeProgress(probe.done, probe.total)} · {t.probeOk(probe.ok)} · {t.probeFail(probe.failed)}
+            {probe.warning > 0 ? ` · ${t.tagMismatch(probe.warning)}` : ''}
+          </span>
+        </div>
+      ) : null}
+
       <div className="pool-table-wrap">
         {rows.length === 0 ? (
           <div className="sidebar-empty">{t.poolEmpty}</div>
@@ -426,34 +444,27 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
                   <td>{e.port}</td>
                   <td>{e.skema}</td>
                   <td>
-                    {tagDraft[e.id] !== undefined ? (
+                    {tagEdit?.id === e.id ? (
                       <input
                         className="pool-tag-input"
-                        value={tagDraft[e.id]}
+                        value={tagEdit.value}
                         maxLength={2}
                         spellCheck={false}
                         autoFocus
                         aria-label={t.colCountry}
                         onKeyDown={(ev) => {
-                          if (ev.key === 'Enter') void commitTag(e)
-                          if (ev.key === 'Escape') setTagDraft(({ [e.id]: _drop, ...rest }) => rest)
+                          if (ev.key === 'Enter') void commitTagEdit()
+                          if (ev.key === 'Escape') setTagEdit(null)
                         }}
-                        onChange={(ev) =>
-                          setTagDraft((draft) => ({ ...draft, [e.id]: ev.target.value.toUpperCase() }))
-                        }
-                        onBlur={() => void commitTag(e)}
+                        onChange={(ev) => setTagEdit({ id: e.id, value: ev.target.value.toUpperCase() })}
+                        onBlur={() => void commitTagEdit()}
                       />
                     ) : (
                       <button
                         type="button"
                         className={`pool-tag ${e.negaraOtomatis ? 'auto' : ''}`}
                         title={e.negaraOtomatis ? t.tagAutoHint : t.editTagHint}
-                        onClick={() =>
-                          setTagDraft((draft) => ({
-                            ...draft,
-                            [e.id]: (e.negaraOtomatis ? tagSeen(e) : '') || e.negara
-                          }))
-                        }
+                        onClick={() => beginTagEdit(e)}
                       >
                         {e.negara || '—'}
                         {e.negaraOtomatis && e.negara ? <span className="pool-tag-auto">auto</span> : null}
@@ -464,15 +475,21 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
                     <span className={`pool-status s-${e.status}`} title={statusHint(e)}>
                       {statusLabel(e.status)}
                     </span>
+                    {e.status === 'tag_salah' && tagSeen(e) ? (
+                      <span className="pool-status-detail">
+                        {e.negara} ≠ {tagSeen(e)}
+                      </span>
+                    ) : null}
+                    {e.status !== 'mati' && e.gagalBerturut > 0 ? (
+                      <span className="pool-status-detail fail">{t.failedCount(e.gagalBerturut)}</span>
+                    ) : null}
                   </td>
                   <td>
                     <button
                       type="button"
-                      className={lockClass(e)}
-                      title={e.lockAt ? t.lockedByHint(accountName(e.lockAt), e.lockWaktu ?? '') : t.lockHint}
+                      className={`pool-lock ${e.lockAt ? 'on' : ''}`}
+                      title={e.lockAt ? t.lockedByHint(accountName(e.lockAt), e.lockWaktu ? fmtTime(e.lockWaktu) : '—') : t.lockHint}
                       aria-label={t.colLock}
-                      aria-pressed={!!e.lockAt}
-                      disabled={!e.dipakai && !e.lockAt}
                       onClick={() => void toggleLock(e)}
                     >
                       {e.lockAt ? '🔒' : '🔓'}
@@ -512,28 +529,16 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
                     {probingIds.includes(e.id) ? (
                       <span className="pool-row-spinner" title={t.probing} />
                     ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="pool-probe-btn"
-                          title={t.probeOne}
-                          aria-label={t.probeOne}
-                          disabled={anyProbing}
-                          onClick={() => void probeOne(e.id)}
-                        >
-                          ⟳
-                        </button>
-                        <button
-                          type="button"
-                          className="pool-probe-btn danger"
-                          title={t.removeProxy}
-                          aria-label={t.removeProxy}
-                          disabled={!!e.lockAt || !!e.dipakai || e.dipakaiOleh.length > 0}
-                          onClick={() => void removeEntry(e)}
-                        >
-                          ✕
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        className="pool-probe-btn"
+                        title={t.probeOne}
+                        aria-label={t.probeOne}
+                        disabled={probe?.running}
+                        onClick={() => void probeOne(e.id)}
+                      >
+                        ⟳
+                      </button>
                     )}
                   </td>
                 </tr>

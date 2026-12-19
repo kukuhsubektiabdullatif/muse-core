@@ -104,15 +104,18 @@ impl AccountWindows {
     }
 
     /// The browser arguments that route this account through its relay, if any.
-    async fn proxy_args(
+    pub async fn proxy_args(
         &self,
         account_id: &str,
         upstream: Option<Upstream>,
     ) -> Result<Option<String>, String> {
         // Reuse the account's running relay: its proxy has not changed since
-        // the first window was opened (a change stops the relay first).
-        if let Some(relay) = self.relays.lock().expect("relay map poisoned").get(account_id) {
-            return Ok(Some(proxy_arg(relay.port)));
+        // the first window was opened (a change stops the relay first). The
+        // guard is dropped here: it must never be held across the `await`
+        // below (a UI-thread caller would wait on it forever).
+        let running = self.relays.lock().expect("relay map poisoned").get(account_id).map(|r| r.port);
+        if let Some(port) = running {
+            return Ok(Some(proxy_arg(port)));
         }
         let Some(upstream) = upstream else {
             return Ok(None);
@@ -121,10 +124,14 @@ impl AccountWindows {
         let port = relay::start(upstream, rx)
             .await
             .map_err(|e| format!("relay tidak bisa dibuat: {e}"))?;
-        self.relays
-            .lock()
-            .expect("relay map poisoned")
-            .insert(account_id.to_string(), Relay { port, shutdown });
+        // Two views of one account can start a relay at the same time: the
+        // loser is stopped, everybody uses the first one.
+        let mut relays = self.relays.lock().expect("relay map poisoned");
+        if let Some(relay) = relays.get(account_id) {
+            let _ = shutdown.send(true);
+            return Ok(Some(proxy_arg(relay.port)));
+        }
+        relays.insert(account_id.to_string(), Relay { port, shutdown });
         Ok(Some(proxy_arg(port)))
     }
 
@@ -203,6 +210,15 @@ impl AccountWindows {
         }
     }
 
+    /// Drops a relay nobody uses any more (its last viewer closed).
+    ///
+    /// The relay is one per account, shared by every embedded view of that
+    /// account. Without this a closed view would keep its relay listening (and
+    /// its upstream connections) until the account's route changed.
+    pub fn stop_relay_if_idle(&self, account_id: &str) {
+        self.stop_relay(account_id);
+    }
+
     /// Labels of every open window of an account.
     pub fn open_labels(&self, account_id: &str) -> Vec<String> {
         self.labels
@@ -217,6 +233,23 @@ impl AccountWindows {
 /// Chromium skips loopback by default: the bypass list must be undone.
 fn proxy_arg(port: u16) -> String {
     format!("--proxy-server=socks5://127.0.0.1:{port} --proxy-bypass-list=<-loopback>")
+}
+
+/// Gap between panels of the split grid (logical px), shared by both sides.
+pub const GUTTER: f64 = 6.0;
+
+/// Column count for `count` panels inside `width` pixels (logical).
+///
+/// Mirrored by `ui/layout.ts` (`columnsFor`): the embedded Muse views are placed
+/// by the Rust side while the panel headers are drawn by the React side, so both
+/// must agree on the grid. Panels narrower than `min_panel` are never produced:
+/// the row count grows instead.
+pub fn columns_for(count: usize, width: f64, min_panel: f64) -> usize {
+    if count <= 1 {
+        return 1;
+    }
+    let fit = ((width + GUTTER) / (min_panel + GUTTER)).floor().max(1.0) as usize;
+    fit.clamp(1, count)
 }
 
 /// Deletes an account's profile folder. Caller must ensure its windows are
@@ -240,5 +273,17 @@ mod tests {
         // Without this WebView2 lets 127.0.0.1 go direct, which would bypass the
         // relay (and so the upstream proxy) for the whole app.
         assert!(arg.contains("--proxy-bypass-list=<-loopback>"));
+    }
+
+    #[test]
+    fn columns_follow_the_available_width() {
+        // One panel is always one column, however narrow.
+        assert_eq!(columns_for(0, 900.0, 480.0), 1);
+        assert_eq!(columns_for(1, 100.0, 480.0), 1);
+        // Wide enough for three 480px panels (6px gutter between them).
+        assert_eq!(columns_for(4, 2000.0, 480.0), 4.min(4));
+        assert_eq!(columns_for(4, 1600.0, 480.0), 3);
+        // Narrow: one column, so extra panels wrap into rows.
+        assert_eq!(columns_for(3, 700.0, 480.0), 1);
     }
 }

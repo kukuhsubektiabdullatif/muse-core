@@ -22,13 +22,6 @@ export type Dict = {
   importDuplicates: (n: number) => string
   lineN: (n: number) => string
   poolEmpty: string
-  removeProxy: string
-  removeHeld: string
-  removeMissing: string
-  // Content area (Muse runs in its own windows until the tab port)
-  contentHintAdd: string
-  contentHintPick: string
-  viewInWindow: string
   colHost: string
   colPort: string
   colScheme: string
@@ -81,6 +74,12 @@ export type Dict = {
   colHolder: string
   lockHint: string
   lockedByHint: (label: string, waktu: string) => string
+  // Pool: remove proxy (used in ProxyPoolPanel)
+  removeProxy: string
+  removeHeld: string
+  removeMissing: string
+  // Pool: view in window
+  viewInWindow: string
   // Pool: JSON export / import
   jsonExport: string
   jsonExportHint: string
@@ -153,6 +152,7 @@ export type Dict = {
   updateAvailable: (v: string) => string
 }
 
+
 const id: Dict = {
   menu: 'Menu',
   menuTitle: 'Menu',
@@ -176,8 +176,6 @@ const id: Dict = {
   removeProxy: 'Hapus proxy dari pool',
   removeHeld: 'Proxy masih dipakai atau dikunci akun. Lepas dulu dari akunnya.',
   removeMissing: 'Proxy sudah tidak ada di pool.',
-  contentHintAdd: 'Tambah akun di kiri: Muse buka di jendela sendiri, dengan login dan proxy akun itu.',
-  contentHintPick: 'Klik akun di kiri untuk membuka Muse-nya di jendela sendiri.',
   viewInWindow: 'Muse akun ini terbuka di jendelanya sendiri.',
   colHost: 'Host',
   colPort: 'Port',
@@ -317,8 +315,6 @@ const en: Dict = {
   removeProxy: 'Remove proxy from pool',
   removeHeld: 'This proxy is still used or locked by an account. Release it there first.',
   removeMissing: 'That proxy is no longer in the pool.',
-  contentHintAdd: "Add an account on the left: Muse opens in its own window, with that account's login and proxy.",
-  contentHintPick: 'Click an account on the left to open its Muse in its own window.',
   viewInWindow: "This account's Muse is open in its own window.",
   colHost: 'Host',
   colPort: 'Port',
@@ -435,9 +431,9 @@ const en: Dict = {
   updateAvailable: (v) => `Update ${v} available…`
 }
 
+
 export const DICTS: Record<Language, Dict> = { id, en }
 
 export function getDict(lang: Language): Dict {
   return DICTS[lang] ?? id
 }
-

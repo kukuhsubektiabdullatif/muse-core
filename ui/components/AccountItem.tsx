@@ -12,6 +12,7 @@ type Props = {
   onCancelEdit: () => void
   onCommitEdit: (label: string) => void
   onOpenWindow: () => void
+  onToggleSleep: () => void
 }
 
 function initial(label: string): string {
@@ -19,11 +20,6 @@ function initial(label: string): string {
   return trimmed ? trimmed.charAt(0).toUpperCase() : '?'
 }
 
-/**
- * One row in the sidebar: avatar, name (double-click to rename), login status
- * and the row actions. Sleep and the per-view proxy chip come with the tab
- * port, so they are not drawn here yet.
- */
 export function AccountItem({
   account,
   active,
@@ -33,7 +29,8 @@ export function AccountItem({
   onStartEdit,
   onCancelEdit,
   onCommitEdit,
-  onOpenWindow
+  onOpenWindow,
+  onToggleSleep
 }: Props): JSX.Element {
   const { t } = useI18n()
   const [draft, setDraft] = useState(account.label)
@@ -70,15 +67,30 @@ export function AccountItem({
 
   return (
     <div
-      className={`account-item ${active ? 'active' : ''} ${editing ? 'editing' : ''}`}
+      className={`account-item ${active ? 'active' : ''} ${editing ? 'editing' : ''} ${account.asleep ? 'asleep' : ''}`}
       onClick={() => {
         if (!editing) onShow()
       }}
     >
-      <div className="card-corner">
+      <div className="card-corner" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          className={`card-sleep ${account.asleep ? 'awake' : ''}`}
+          title={account.asleep ? t.wake : t.sleep}
+          aria-label={account.asleep ? t.wake : t.sleep}
+          onClick={onToggleSleep}
+        >
+          {account.asleep ? '☀' : '☾'}
+        </button>
         <span
-          className={`card-status-dot ${account.loggedIn ? 'on' : 'off'}`}
-          title={account.loggedIn ? t.statusLoggedIn : t.statusLoggedOut}
+          className={`card-status-dot ${account.asleep ? 'sleep' : account.loggedIn ? 'on' : 'off'}`}
+          title={
+            account.asleep
+              ? t.asleepStatus
+              : account.loggedIn
+                ? t.statusLoggedIn
+                : t.statusLoggedOut
+          }
         />
       </div>
 
@@ -124,7 +136,12 @@ export function AccountItem({
             </div>
           )}
           <div className="account-site">
-            {account.loggedIn ? t.loggedIn : t.loggedOut} · muse.ai
+            {account.asleep
+              ? t.asleepStatus
+              : account.loggedIn
+                ? t.loggedIn
+                : t.loggedOut}{' '}
+            · {account.lastUrl.startsWith('https://meta.ai') ? 'meta.ai' : 'muse.ai'}
           </div>
         </div>
       </div>

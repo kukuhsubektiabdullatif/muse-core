@@ -3,9 +3,8 @@
  *
  * The React UI was written against the Electron preload API; this module keeps
  * that surface and implements it with Tauri commands/events, so the components
- * did not need rewriting. Features the Rust core does not have yet (tabs/split
- * view, account sleep, notifications, auto-update, JSON export through a file
- * dialog) are stubbed and say so honestly instead of pretending to work.
+ * did not need rewriting. Pieces the Rust core does not have yet (auto-update)
+ * are stubbed and say so honestly instead of pretending to work.
  */
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
@@ -17,9 +16,12 @@ import type {
   ChangeProxyResult,
   ConnectResult,
   ProxyEntryView,
+  ProxyExportResult,
   ProxyImportResult,
+  ProxyJsonImportResult,
   ProxyPatch,
   ProxyProbeStatus,
+  NavAction,
   ProxyRemoveResult,
   TabsSnapshot,
   UpdateStatus
@@ -29,19 +31,11 @@ import type {
 // Bridge for pieces that are not ported yet
 // ---------------------------------------------------------------------------
 
-/**
- * Where the Muse views begin inside the main window (CSS px). Every account is
- * a separate window for now, so the content area shows a hint instead.
- */
-export const chromeWidth = { left: 260, top: 80 }
-
 /** Auto-update is OFF for this build (decided for the Tauri version). */
 const UPDATE_STATUS: UpdateStatus = {
   state: 'disabled',
   reason: 'Auto-update is off for the Tauri build.'
 }
-
-const EMPTY_TABS: TabsSnapshot = { tabs: [], panels: [], split: false }
 
 /** Listens with a clean unsubscribe, tolerating a missing event system. */
 function on<T>(event: string, cb: (payload: T) => void): () => void {
@@ -72,12 +66,18 @@ function noEvent<T>(): (cb: (payload: T) => void) => () => void {
   return () => () => undefined
 }
 
-/**
- * Navigation (back/forward/reload/site) belongs to the Muse view. Muse lives
- * in its own windows for now, so this acts on nothing inside the main window.
- */
-async function navigate(_action: string): Promise<void> {
-  // no-op: no Muse view in this window yet
+/** Runs `action` in a tab: the named one, else the active tab (`none` when no tab is open). */
+async function navigateTab(id: string | undefined, action: NavAction): Promise<void> {
+  if (!id) return
+  await invoke('tabs_navigate', { id, action }).catch((err) => console.error('tabs_navigate failed:', err))
+}
+
+/** The tab a header button acts on when it was not told which one:
+ *  split view → first panel; normal view → first (active) tab. */
+async function currentTab(named: string | undefined): Promise<string | undefined> {
+  if (named) return named
+  const snapshot = await invoke<TabsSnapshot>('tabs_list').catch(() => null)
+  return snapshot?.panels[0]?.tabId ?? snapshot?.tabs[0]?.id
 }
 
 const api = {
@@ -103,33 +103,27 @@ const api = {
     invoke<ChangeProxyResult>('accounts_change_proxy', { id, proxyId: proxyId, lock: !!lock }),
   updateAccount: (id: string, patch: Partial<Account>): Promise<Account | undefined> =>
     invoke<Account | null>('accounts_update', { id, patch }).then((a) => a ?? undefined),
-  /** Opens (or focuses) the account's Muse window. `active` is UI state only. */
-  showAccount: async (id: string): Promise<void> => {
-    await invoke('accounts_open', { id })
-    localStorage.setItem('musecore.active', id)
-  },
+  /** Shows the account in the main window: opens or focuses its tab. */
+  showAccount: (id: string): Promise<void> => invoke('accounts_show', { id }),
+  /** Standalone Muse window (header "open window", sidebar ⧉). */
   openInWindow: (id: string): Promise<void> => invoke('accounts_open_window', { id }),
-  getActive: (): Promise<string | null> => later(localStorage.getItem('musecore.active')),
+  getActive: (): Promise<string | null> => invoke<string | null>('accounts_active'),
   /**
-   * Sleep/wake belongs to the tab port (it freezes the Muse view). Not offered
-   * in the sidebar for now, so these only keep the type surface.
+   * Sleep closes the account's tabs and clears its unread count (its views and
+   * relay go away); wake only clears the flag. Same as the Electron build.
    */
-  sleepAccount: (id: string): Promise<Account | undefined> =>
-    invoke<Account | null>('accounts_update', { id, patch: { asleep: true } }).then((a) => a ?? undefined),
-  wakeAccount: (id: string): Promise<Account | undefined> =>
-    invoke<Account | null>('accounts_update', { id, patch: { asleep: false } }).then((a) => a ?? undefined),
+  sleepAccount: (id: string): Promise<void> => invoke('accounts_sleep', { id }),
+  wakeAccount: (id: string): Promise<void> => invoke('accounts_wake', { id }),
   getVersion: (): Promise<string> => getVersion(),
-  openExternal: async (url: string): Promise<void> => {
-    // The repository link is informational; opening a browser tab from here
-    // arrives with the tray/notifications step (Tauri opener plugin).
-    console.info('open external:', url)
-  },
+  /** Quit the app (the main window close only hides it to the tray). */
+  quit: (): Promise<void> => invoke('app_quit'),
+  openExternal: (url: string): Promise<void> => invoke('app_open_external', { url }),
 
-  // ---- Layout -------------------------------------------------------------
-  /** Only used by the Micro-chrome (split view), which is not ported yet. */
-  setChromeWidth: async (_extra: number): Promise<void> => undefined,
-  hideViews: async (_hidden: boolean): Promise<void> => undefined,
-  onViewsHidden: (_cb: (hidden: boolean) => void): (() => void) => () => undefined,
+  // ---- Split view ---------------------------------------------------------
+  setChromeWidth: async (extra: number): Promise<void> => invoke('tabs_set_chrome_width', { extra }),
+  hideViews: async (hidden: boolean): Promise<void> => invoke('tabs_hide_views', { hidden }),
+  onViewsHidden: (cb: (hidden: boolean) => void): (() => void) =>
+    on<boolean>('ui:views-hidden', cb),
 
   // ---- Proxy pool ---------------------------------------------------------
   listProxies: (): Promise<ProxyEntryView[]> => invoke<ProxyEntryView[]>('proxies_list'),
@@ -139,52 +133,83 @@ const api = {
     invoke<ProxyEntryView[]>('proxies_update', { id, patch }),
   /** Refused while an account holds or locks the entry (list comes back). */
   removeProxy: (id: string): Promise<ProxyRemoveResult> => invoke<ProxyRemoveResult>('proxies_remove', { id }),
-  /**
-   * JSON export/import through a Windows file dialog arrives with the probe
-   * step; until then the pool panel reports it as canceled.
-   */
-  exportProxiesJson: async (): Promise<{ ok: false; reason: 'canceled' }> => ({ ok: false, reason: 'canceled' }),
-  importProxiesJson: async (): Promise<{ ok: false; reason: 'canceled' | 'invalid-json' }> => ({
-    ok: false,
-    reason: 'canceled'
-  }),
+  /** Save the pool to a JSON file the user picks (passwords in plain text). */
+  exportProxiesJson: (): Promise<ProxyExportResult> => invoke<ProxyExportResult>('proxies_export_json'),
+  /** Load a JSON pool file and merge it (entries arrive free and unprobed). */
+  importProxiesJson: (): Promise<ProxyJsonImportResult> => invoke<ProxyJsonImportResult>('proxies_import_json'),
   probeProxy: (id: string): Promise<void> => invoke('proxies_probe_one', { id }),
   probeAllProxies: (): Promise<void> => invoke('proxies_probe_all'),
-  /** Probes run to completion once started: nothing to cancel yet. */
-  cancelProxyProbes: async (): Promise<void> => undefined,
-  /** Last bulk progress; `null` until the first probe finishes. */
-  getProxyProbeStatus: (): Promise<ProxyProbeStatus | null> => later(null),
+  cancelProxyProbes: (): Promise<void> => invoke('proxies_probe_cancel'),
+  getProxyProbeStatus: (): Promise<ProxyProbeStatus> => invoke<ProxyProbeStatus>('proxies_probe_status'),
   onProxyProbeProgress: (cb: (status: ProxyProbeStatus) => void): (() => void) =>
     on<ProxyProbeStatus>('pool:probe-progress', cb),
   onProxyChanged: (cb: (entry: ProxyEntryView) => void): (() => void) =>
     on<ProxyEntryView>('pool:entry-changed', cb),
 
-  // ---- Tabs (next step) ---------------------------------------------------
-  /** Empty snapshot: Muse lives in its own windows until the tab port. */
-  listTabs: (): Promise<TabsSnapshot> => later(EMPTY_TABS),
-  activateTab: async (_id: string): Promise<void> => undefined,
-  closeTab: async (_id: string): Promise<void> => undefined,
-  closeOtherTabs: async (_id: string): Promise<void> => undefined,
-  closeTabsToRight: async (_id: string): Promise<void> => undefined,
-  closePanel: async (_tabId: string): Promise<void> => undefined,
-  reorderTab: async (_id: string, _toIndex: number): Promise<void> => undefined,
-  reloadTab: async (_id: string): Promise<void> => undefined,
-  duplicateTab: async (_id: string): Promise<string | null> => null,
-  newTabFor: async (_accountId: string): Promise<string | null> => null,
-  toggleSplit: async (): Promise<boolean> => false,
-  onTabsChanged: noEvent<TabsSnapshot>(),
+  // ---- Tabs / split view --------------------------------------------------
+  listTabs: (): Promise<TabsSnapshot> => invoke<TabsSnapshot>('tabs_list'),
+  /** Opens (or focuses) the account's tab. */
+  openTab: (accountId: string): Promise<string> => invoke<string>('tabs_open', { id: accountId }),
+  /** "+" of the strip: one tab per account, so this focuses its tab. */
+  newTabFor: (accountId: string): Promise<string | null> => invoke<string>('tabs_new', { accountId }),
+  activateTab: (id: string): Promise<void> => invoke('tabs_activate', { id }),
+  closeTab: (id: string): Promise<void> => invoke('tabs_close', { id }),
+  closePanel: (tabId: string): Promise<void> => invoke('tabs_close_panel', { id: tabId }),
+  /** Drag and drop in the strip. */
+  reorderTab: (id: string, toIndex: number): Promise<void> => invoke('tabs_reorder', { id, toIndex }),
+  /** Right-click "Reload": the page of that tab, on screen or not. */
+  reloadTab: (id: string): Promise<void> => invoke('tabs_navigate', { id, action: 'reload' }),
+  /** Right-click "Close Other Tabs": close all except this one. */
+  closeOtherTabs: async (id: string): Promise<void> => {
+    const snap = await invoke<TabsSnapshot>('tabs_list')
+    // Sequential: each close updates the active tab and emits, like Electron's loop.
+    for (const t of snap.tabs.filter(t => t.id !== id)) await invoke('tabs_close', { id: t.id })
+  },
+  /** Right-click "Close Tabs to Right": close all tabs after this one in strip order. */
+  closeTabsToRight: async (id: string): Promise<void> => {
+    const snap = await invoke<TabsSnapshot>('tabs_list')
+    const idx = snap.tabs.findIndex(t => t.id === id)
+    if (idx >= 0) {
+      for (const t of snap.tabs.slice(idx + 1)) await invoke('tabs_close', { id: t.id })
+    }
+  },
+  toggleSplit: (): Promise<boolean> => invoke<boolean>('tabs_toggle_split'),
+  onTabsChanged: (cb: (snapshot: TabsSnapshot) => void): (() => void) => on<TabsSnapshot>('tabs:changed', cb),
 
-  // ---- Navigation inside a view (next step) -------------------------------
-  goBack: (): Promise<void> => navigate('back'),
-  goForward: (): Promise<void> => navigate('forward'),
-  reload: (): Promise<void> => navigate('reload'),
-  rescan: (): Promise<void> => navigate('rescan'),
-  toggleSite: (): Promise<void> => navigate('toggleSite'),
+  // ---- Tab context menu ---------------------------------------------------
+  /** A second view of the same account (same profile), on the tab's own URL. */
+  duplicateTab: (id: string): Promise<string | null> =>
+    invoke<string | null>('tabs_duplicate', { id }).catch((err) => {
+      console.error('tabs_duplicate failed:', err)
+      return null
+    }),
+
+  // ---- Navigation inside a view -------------------------------------------
+  /**
+   * Back, forward, reload, home and the muse.ai ⇄ meta.ai switch run inside the
+   * tab's own WebView2 (its session history, its login). The tab follows its
+   * view: the strip/header says which tab, the strip order says which is the
+   * content slot while split is off.
+   */
+  navigateTab: (id: string, action: NavAction): Promise<void> => navigateTab(id, action),
+  /**
+   * The tab a header button belongs to when it does not name one: the panel
+   * asked for it (split view), else the active tab of the strip.
+   */
+  goBack: (): Promise<void> => invoke('tabs_go_back'),
+  goForward: (): Promise<void> => invoke('tabs_go_forward'),
+  reload: (): Promise<void> => invoke('tabs_reload'),
+  toggleSite: (): Promise<void> => invoke('tabs_toggle_site'),
+  /** Load a specific URL in the focused entry (address bar). */
+  loadUrl: (url: string): Promise<void> => invoke('tabs_load_url', { url }),
 
   // ---- Events -------------------------------------------------------------
-  onActiveChanged: noEvent<string | null>(),
-  onAccountChanged: noEvent<Account>(),
-  onListChanged: noEvent<Account[]>(),
+  onActiveChanged: (cb: (id: string | null) => void): (() => void) =>
+    on<string | null>('accounts:active-changed', cb),
+  onAccountChanged: (cb: (account: Account) => void): (() => void) =>
+    on<Account>('accounts:changed', cb),
+  onListChanged: (cb: (accounts: Account[]) => void): (() => void) =>
+    on<Account[]>('accounts:list-changed', cb),
   /** Sidebar reloads the list itself; kept so the App wiring stays as it was. */
   refreshAccounts: (): Promise<Account[]> => invoke<Account[]>('accounts_list'),
 

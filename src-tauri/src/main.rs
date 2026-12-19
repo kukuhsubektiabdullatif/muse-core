@@ -1,26 +1,23 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! Musecore — Tauri + Rust.
 //!
-//! Features are ported one at a time from the Electron version (`muse-core-bak`).
-//! Done so far:
-//!   1. account persistence (`accounts.json`)
-//!   2. one Muse window per account, with its own WebView2 profile folder
-//!   3. proxy pool (`pool.json`) connected to accounts
-//!   3.5 React UI (`ui/`), pool panel, connection popups, settings
-//!
-//! Not ported yet: tabs / split view inside the main window (step 7), account
-//! sleep, notifications, tray, auto-update. The UI shows those as unavailable.
-//!
-//! Experiment mode (optional, needs the environment variables):
-//!   MUSE_PROXY_KIND=socks5|http, MUSE_PROXY_HOST, MUSE_PROXY_PORT,
-//!   MUSE_PROXY_USER, MUSE_PROXY_PASS, MUSE_CHECK_URL
-//! When those are set, an extra window opens through the local relay to prove
-//! proxy routing still works.
+//! Rust counterpart of the Electron app (`muse-core-bak`): account persistence
+//! (`accounts.json`), one Muse window per account with its own WebView2 profile
+//! folder, the proxy pool (`pool.json`) with relay + probe, tabs / split view,
+//! Muse profile discovery (login/avatar/name), unread + toast + background
+//! monitor, the system tray and the React UI (`ui/`). Auto-update is off.
 
 mod accounts;
+mod monitor;
+mod notifications;
+mod profile;
 mod proxies;
 mod proxy;
 mod relay;
 mod settings;
+mod tabs;
+mod tray;
 mod windows;
 
 use accounts::{Account, AccountInput, AccountPatch, AccountStore};
@@ -28,6 +25,7 @@ use proxies::{ProxyPatch, ProxyStore, ProxyView};
 use settings::{AppSettings, SettingsPatch, SettingsStore};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
+use serde::Serialize;
 use windows::{AccountWindows, WindowSpec};
 
 /// Account list + mutations, shared across IPC calls.
@@ -37,12 +35,31 @@ struct Accounts(Mutex<AccountStore>);
 struct Proxies(Mutex<ProxyStore>);
 
 /// App settings (theme, language, sidebar), shared across IPC calls.
-struct Settings(Mutex<SettingsStore>);
+pub struct Settings(Mutex<SettingsStore>);
 
-/// Entries being probed right now (drives the pool's probing state).
+/// Progress of the pool prober, same shape as Electron's `ProbeStatus`.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProbeStatus {
+    running: bool,
+    total: usize,
+    done: usize,
+    ok: usize,
+    /// Entries where the proxy did not answer at all.
+    failed: usize,
+    /// Alive, but bad tag or country not verifiable (not a failure).
+    warning: usize,
+    /// Entry currently being probed (for the progress line).
+    current: Option<String>,
+}
+
+/// Pool prober shared state (Electron `PoolProber`): streams progress and
+/// results, and can be cancelled at any point. Cancelling leaves the remaining
+/// entries untouched (they keep their previous status).
 #[derive(Default)]
 struct ProbeState {
-    running: Mutex<std::collections::HashSet<String>>,
+    status: Mutex<ProbeStatus>,
+    cancelled: std::sync::atomic::AtomicBool,
 }
 
 // ---------------------------------------------------------------------------
@@ -61,32 +78,149 @@ fn accounts_list(accounts: State<'_, Accounts>) -> Vec<Account> {
         .collect()
 }
 
+/// Lets the hidden monitor re-check which accounts need a background tab.
+fn refresh_monitor(app: &AppHandle) {
+    if let Some(monitor) = app.try_state::<monitor::Monitor>() {
+        let state = monitor.inner().clone();
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            state.start(&handle);
+        });
+    }
+}
+/// Pushes the visible account list to the sidebar and refreshes tab/panel
+/// headers (mirrors Electron's `notifyListChanged`).
+fn notify_list_changed(app: &AppHandle) {
+    let list: Vec<Account> = app
+        .try_state::<Accounts>()
+        .map(|accounts| {
+            accounts
+                .0
+                .lock()
+                .expect("account store poisoned")
+                .list()
+                .into_iter()
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let _ = app.emit("accounts:list-changed", list);
+    tabs::emit(app);
+    refresh_monitor(app);
+    tray::refresh(app);
+}
+
 #[tauri::command]
-fn accounts_add(accounts: State<'_, Accounts>, input: Option<AccountInput>) -> Result<Account, String> {
-    accounts
+fn accounts_add(app: AppHandle, accounts: State<'_, Accounts>, input: Option<AccountInput>) -> Result<Account, String> {
+    let account = accounts
         .0
         .lock()
         .expect("account store poisoned")
         .create(input.unwrap_or_default())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    notify_list_changed(&app);
+    Ok(account)
 }
 
 /// Updates an account. A label change from the UI is a manual rename, so it
 /// stops the profile name from overwriting it later (same rule as Electron).
 #[tauri::command]
-fn accounts_update(accounts: State<'_, Accounts>, id: String, patch: AccountPatch) -> Result<Option<Account>, String> {
+fn accounts_update(app: AppHandle, accounts: State<'_, Accounts>, id: String, patch: AccountPatch) -> Result<Option<Account>, String> {
     let mut patch = patch;
     if patch.label.is_some() {
         patch.name_edited = Some(true);
     }
-    accounts
+    let updated = accounts
         .0
         .lock()
         .expect("account store poisoned")
         .update(&id, patch)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Some(ref acc) = updated {
+        let _ = app.emit("accounts:changed", acc);
+    }
+    Ok(updated)
 }
 
+/// Sleep: close the account's tabs and mark it asleep with no unread badge
+/// (mirrors Electron `accounts:sleep`).
+#[tauri::command]
+async fn accounts_sleep(app: AppHandle, id: String) -> Result<(), String> {
+    let exists = {
+        let accounts = app.state::<Accounts>();
+        let store = accounts.0.lock().expect("account store poisoned");
+        let found = store.get(&id).is_some();
+        found
+    };
+    if !exists {
+        return Ok(());
+    }
+    tabs::close_for_account(&app, &id);
+    let updated = {
+        let accounts = app.state::<Accounts>();
+        let mut store = accounts.0.lock().expect("account store poisoned");
+        let result = store
+            .update(&id, AccountPatch { asleep: Some(true), unread: Some(0), ..Default::default() })
+            .map_err(|e| e.to_string())?;
+        result
+    };
+    if let Some(ref acc) = updated {
+        let _ = app.emit("accounts:changed", acc.clone());
+    }
+    // Electron: tabManager.announce + notifyActive (tabs:changed, active-changed, unread).
+    tabs::emit(&app);
+    let active = app
+        .try_state::<tabs::Tabs>()
+        .and_then(|tabs| tabs.active_account_id());
+    let _ = app.emit("accounts:active-changed", active);
+    refresh_monitor(&app);
+    Ok(())
+}
+
+/// Wake: only clear the asleep flag (its tabs reopen when shown).
+#[tauri::command]
+fn accounts_wake(app: AppHandle, id: String) -> Result<(), String> {
+    let exists = {
+        let accounts = app.state::<Accounts>();
+        let store = accounts.0.lock().expect("account store poisoned");
+        let found = store.get(&id).is_some();
+        found
+    };
+    if !exists {
+        return Ok(());
+    }
+    let updated = {
+        let accounts = app.state::<Accounts>();
+        let mut store = accounts.0.lock().expect("account store poisoned");
+        let result = store
+            .update(&id, AccountPatch { asleep: Some(false), ..Default::default() })
+            .map_err(|e| e.to_string())?;
+        result
+    };
+    if let Some(ref acc) = updated {
+        let _ = app.emit("accounts:changed", acc.clone());
+    }
+    refresh_monitor(&app);
+    Ok(())
+}
+/// Opens an http(s) link in the system browser (Electron `app:openExternal`).
+#[tauri::command]
+fn app_open_external(url: String) -> Result<(), String> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+    }
+    Ok(())
+}
 /// Deletes an account without leaving a trace.
 ///
 /// Order matters: windows are closed and their profile released *before* the
@@ -104,6 +238,7 @@ async fn accounts_remove(app: AppHandle, id: String) -> Result<(), String> {
     };
 
     close_account_windows(&app, &id).await;
+    tabs::close_for_account(&app, &id);
     let windows = app.state::<AccountWindows>();
     windows.wait_profile_released(&account.partition, 5000).await;
 
@@ -133,6 +268,20 @@ async fn accounts_remove(app: AppHandle, id: String) -> Result<(), String> {
             eprintln!("[musecore] profil akun tidak bisa dihapus: {}", account.partition);
         }
     }
+    notify_list_changed(&app);
+    // Electron: show the first remaining account, else tell the UI there is no
+    // active account.
+    let remaining = {
+        let accounts = app.state::<Accounts>();
+        let store = accounts.0.lock().expect("account store poisoned");
+        let first = store.list().first().map(|acc| acc.id.clone());
+        first
+    };
+    if let Some(next) = remaining {
+        let _ = accounts_show(app.clone(), next).await;
+    } else {
+        let _ = app.emit("accounts:active-changed", Option::<String>::None);
+    }
     Ok(())
 }
 
@@ -152,11 +301,53 @@ async fn close_account_windows(app: &AppHandle, id: &str) -> usize {
     closed
 }
 
-/// Opens (or focuses) the Muse window of one account.
+/// Accounts account whose Muse is shown in the main window's tab.
 ///
-/// The window uses the account's own profile folder, so logins are isolated,
-/// and it exits through the account's proxy when one is set.
-/// A second call while it is open just brings the existing window forward.
+/// The tab stores its own view (profile folder + relay), so viewing starts the
+/// tab; the account's standalone window is untouched. A second call focuses.
+#[tauri::command]
+async fn accounts_show(app: AppHandle, id: String) -> Result<String, String> {
+    let account = {
+        let accounts = app.state::<Accounts>();
+        let found = accounts.0.lock().expect("account store poisoned").get(&id).cloned();
+        found
+    };
+    let Some(account) = account else {
+        return Err("akun tidak ditemukan".into());
+    };
+    // Not confirmed yet: it has no connection and must not reach Muse.
+    if !account.siap {
+        return Err("akun belum siap".into());
+    }
+    // Electron showAccount: bring the main window forward (from the tray too).
+    if let Some(window) = app.get_window("main") {
+        if window.is_minimized().unwrap_or(false) {
+            let _ = window.unminimize();
+        }
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    // Viewing a sleeping account wakes it so its tab can open.
+    if account.asleep {
+        let updated = {
+            let accounts = app.state::<Accounts>();
+            let result = accounts
+                .0
+                .lock()
+                .expect("account store poisoned")
+                .update(&id, AccountPatch { asleep: Some(false), ..Default::default() })
+                .map_err(|e| e.to_string())?;
+            result
+        };
+        if let Some(ref acc) = updated {
+            let _ = app.emit("accounts:changed", acc);
+        }
+    }
+    // `tabs::open` pushes tabs:changed + accounts:active-changed and clears unread.
+    tabs::open(&app, &id).await
+}
+
+/// Header "Open in a new window" / sidebar: the standalone Muse window.
 #[tauri::command]
 async fn accounts_open(app: AppHandle, id: String) -> Result<String, String> {
     let account = {
@@ -193,6 +384,12 @@ async fn accounts_open(app: AppHandle, id: String) -> Result<String, String> {
         data_dir: None,
     };
     windows.open(&app, spec).await
+}
+
+/// Account shown in the focused tab (Electron `accounts:active`).
+#[tauri::command]
+fn accounts_active(app: AppHandle) -> Option<String> {
+    app.try_state::<tabs::Tabs>().and_then(|tabs| tabs.active_account_id())
 }
 
 /// Labels of the Muse windows currently open for an account.
@@ -263,16 +460,16 @@ async fn accounts_connect(
         for view in app.state::<Proxies>().0.lock().expect("proxy store poisoned").list_view() {
             let _ = app.emit("pool:entry-changed", view);
         }
+        notify_list_changed(&app);
         return Ok(serde_json::json!({ "ok": true, "account": account }));
     }
     {
         let proxies = app.state::<Proxies>();
-        proxies
-            .0
-            .lock()
-            .expect("proxy store poisoned")
-            .release_account(&id)
-            .map_err(|e| e.to_string())?;
+        let mut pool = proxies.0.lock().expect("proxy store poisoned");
+        pool.release_account(&id).map_err(|e| e.to_string())?;
+        for view in pool.list_view() {
+            let _ = app.emit("pool:entry-changed", view);
+        }
     }
     let account = {
         let accounts = app.state::<Accounts>();
@@ -285,6 +482,7 @@ async fn accounts_connect(
         let found = accounts.0.lock().expect("account store poisoned").get(&id).cloned();
         found
     };
+    notify_list_changed(&app);
     Ok(serde_json::json!({ "ok": true, "account": account }))
 }
 
@@ -305,6 +503,7 @@ async fn accounts_cancel(app: AppHandle, id: String) -> Result<(), String> {
         return Ok(());
     }
     close_account_windows(&app, &id).await;
+    tabs::close_for_account(&app, &id);
     {
         let accounts = app.state::<Accounts>();
         accounts
@@ -317,6 +516,7 @@ async fn accounts_cancel(app: AppHandle, id: String) -> Result<(), String> {
     let windows = app.state::<AccountWindows>();
     windows.wait_profile_released(&account.partition, 3000).await;
     let _ = windows::wipe_profile(windows.sessions_dir(), &account.partition);
+    notify_list_changed(&app);
     Ok(())
 }
 
@@ -395,6 +595,7 @@ async fn accounts_change_proxy(
             let store = accounts.0.lock().expect("account store poisoned");
             store.get(&id).cloned()
         };
+        notify_list_changed(&app);
         return Ok(serde_json::json!({ "ok": true, "account": account }));
     }
 
@@ -433,6 +634,7 @@ async fn accounts_change_proxy(
             .update(&id, AccountPatch { proxy_id: Some(proxy_id.clone()), ..Default::default() })
             .map_err(|e| e.to_string())?;
     }
+    notify_list_changed(&app);
 
     if let Some(proxy) = proxy_id.as_deref() {
         let upstream = {
@@ -441,7 +643,7 @@ async fn accounts_change_proxy(
             pool.upstream(proxy)
         };
         let reachable = match upstream {
-            Some(upstream) => proxies::probe(&upstream).await.is_ok(),
+            Some(upstream) => proxies::probe(&upstream).await.ok,
             None => false,
         };
         if !reachable {
@@ -463,13 +665,14 @@ async fn accounts_change_proxy(
                 .lock()
                 .expect("account store poisoned")
                 .update(&id, AccountPatch { proxy_id: Some(previous), ..Default::default() });
+            notify_list_changed(&app);
             return Ok(serde_json::json!({ "ok": false, "reason": "unreachable" }));
         }
     }
 
     reopen_on_new_route(&app, &id).await?;
     if let Some(proxy) = proxy_id.as_deref() {
-        probe_entry(&app, proxy).await;
+        let _ = run_probe_entry(&app, proxy).await;
     }
     let account = {
         let accounts = app.state::<Accounts>();
@@ -482,11 +685,17 @@ async fn accounts_change_proxy(
 /// Reopens the account's open windows on its (new) route, if it had any.
 async fn reopen_on_new_route(app: &AppHandle, id: &str) -> Result<Option<String>, String> {
     let had_windows = !accounts_open_windows(app.clone(), id.to_string()).is_empty();
+    let had_tab = app.try_state::<tabs::Tabs>().is_some_and(|tabs| tabs.tab_for(id).is_some());
     close_account_windows(app, id).await;
-    // The old relay pointed at the old proxy; the next window gets a new one.
+    // The old relay pointed at the old proxy; the next view gets a new one.
     app.state::<AccountWindows>().stop_relay(id);
-    if !had_windows {
+    if !had_windows && !had_tab {
         return Ok(None);
+    }
+    if had_tab {
+        // Close the tab views first: the profile folder must be released
+        // before it can be used again on the new route.
+        tabs::close_views_for_account(app, id).await;
     }
     // WebView2 keeps the profile locked for a moment after its window closes;
     // reopening too early fails with 0x8007139F.
@@ -501,7 +710,33 @@ async fn reopen_on_new_route(app: &AppHandle, id: &str) -> Result<Option<String>
             return Err("profil akun masih terkunci, coba lagi sebentar".into());
         }
     }
-    accounts_open(app.clone(), id.to_string()).await.map(Some)
+    if had_tab {
+        // Electron reloadAccount: keep tab order and split panel slots. The
+        // old views are bound to the closed relay, so they are recreated under
+        // the same tab id on the new route (with the new relay args).
+        let account = {
+            let accounts = app.state::<Accounts>();
+            let found = accounts.0.lock().expect("account store poisoned").get(id).cloned();
+            found
+        };
+        if let Some(account) = account {
+            let upstream = account.proxy_id.as_deref().and_then(|pid| {
+                let proxies = app.state::<Proxies>();
+                let pool = proxies.0.lock().expect("proxy store poisoned");
+                pool.upstream(pid)
+            });
+            let args = app.state::<AccountWindows>().proxy_args(&account.id, upstream).await?;
+            tabs::recreate_views(app, id, args);
+        }
+        if let Some(monitor) = app.try_state::<monitor::Monitor>() {
+            monitor.inner().reload_account(app, id);
+        }
+    }
+    if had_windows {
+        accounts_open(app.clone(), id.to_string()).await.map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 /// Opens the account in a standalone Muse window ("open window" icon).
@@ -593,82 +828,299 @@ fn proxies_remove(proxies: State<'_, Proxies>, id: String) -> Result<serde_json:
     })
 }
 
-/// Probes entries one at a time, in order, announcing progress.
-async fn probe_many(app: AppHandle, ids: Vec<String>) {
-    let total = ids.len();
-    let (mut ok, mut failed, mut warning) = (0usize, 0usize, 0usize);
-    for (index, id) in ids.into_iter().enumerate() {
-        app.state::<ProbeState>()
-            .running
-            .lock()
-            .expect("probe state poisoned")
-            .insert(id.clone());
-        emit_progress(&app, true, index, total, ok, failed, warning);
-        match probe_entry(&app, &id).await {
-            Some(true) => {
-                ok += 1;
-                let bad_tag = {
-                    let proxies = app.state::<Proxies>();
-                    let pool = proxies.0.lock().expect("proxy store poisoned");
-                    pool.view(&id).is_some_and(|v| v.status == proxies::Status::TagSalah)
-                };
-                if bad_tag {
-                    warning += 1;
-                }
-            }
-            Some(false) => failed += 1,
-            None => {}
-        }
-        emit_progress(&app, true, index + 1, total, ok, failed, warning);
+/// Emits the current prober status on `pool:probe-progress`.
+fn emit_probe_progress(app: &AppHandle, status: &ProbeStatus) {
+    let _ = app.emit("pool:probe-progress", status.clone());
+}
+
+fn probe_status(app: &AppHandle) -> ProbeStatus {
+    app.state::<ProbeState>().status.lock().expect("probe state poisoned").clone()
+}
+
+fn set_probe_status<F: FnOnce(&mut ProbeStatus)>(app: &AppHandle, update: F) -> ProbeStatus {
+    let state = app.state::<ProbeState>();
+    let mut guard = state.status.lock().expect("probe state poisoned");
+    update(&mut guard);
+    guard.clone()
+}
+
+fn probe_cancelled(app: &AppHandle) -> bool {
+    app.state::<ProbeState>().cancelled.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn upstream_of(app: &AppHandle, id: &str) -> Option<proxy::Upstream> {
+    let proxies = app.state::<Proxies>();
+    let pool = proxies.0.lock().expect("proxy store poisoned");
+    pool.upstream(id)
+}
+
+/// Runs the lookups for one entry and records the outcome like Electron's
+/// `PoolProber.runEntry`: probe through the entry; if the outcome says the
+/// proxy is not usable, an alive check decides whether it is a bad tag
+/// (alive, warning) or actually dead. Returns `(ok, warning, failed)`.
+async fn run_probe_entry(app: &AppHandle, id: &str) -> (usize, usize, usize) {
+    let Some(upstream) = upstream_of(app, id) else { return (0, 0, 0) };
+    if probe_cancelled(app) {
+        return (0, 0, 0);
     }
-    app.state::<ProbeState>().running.lock().expect("probe state poisoned").clear();
-    emit_progress(&app, false, total, total, ok, failed, warning);
-}
-
-fn emit_progress(app: &AppHandle, running: bool, done: usize, total: usize, ok: usize, failed: usize, warning: usize) {
-    let _ = app.emit(
-        "pool:probe-progress",
-        serde_json::json!({
-            "running": running, "done": done, "total": total,
-            "ok": ok, "failed": failed, "warning": warning
-        }),
-    );
-}
-
-/// Probes one entry and records the outcome. `Some(ok)`; `None` when gone.
-async fn probe_entry(app: &AppHandle, id: &str) -> Option<bool> {
-    let upstream = {
-        let proxies = app.state::<Proxies>();
-        let pool = proxies.0.lock().expect("proxy store poisoned");
-        pool.upstream(id)?
-    };
-    let result = proxies::probe(&upstream).await;
-    let view = {
+    let outcome = proxies::probe(&upstream).await;
+    if probe_cancelled(app) {
+        return (0, 0, 0);
+    }
+    let updated = {
         let proxies = app.state::<Proxies>();
         let mut pool = proxies.0.lock().expect("proxy store poisoned");
-        match &result {
-            Ok((ip, country, latency)) => pool.record_alive(id, ip, country, *latency),
-            Err(cause) => pool.record_failure(id, cause),
-        }
-        pool.view(id)
+        pool.record_probe(id, &outcome)
     };
-    app.state::<ProbeState>()
-        .running
-        .lock()
-        .expect("probe state poisoned")
-        .remove(id);
-    if let Some(view) = view {
-        let _ = app.emit("pool:entry-changed", view);
+    let Some(view) = updated else { return (0, 0, 0) };
+    let _ = app.emit("pool:entry-changed", view.clone());
+
+    // Fallback alive check: a working proxy may simply not give a country, or
+    // the lookup service may have failed; a tag mismatch is a warning, only a
+    // proxy that does not answer at all counts as failed.
+    if view.status != proxies::Status::Bebas && view.status != proxies::Status::Dipegang {
+        let Some(second) = upstream_of(app, id) else { return (0, 0, 0) };
+        let alive = proxies::exit_info_through(&second, true).await;
+        if probe_cancelled(app) {
+            return (0, 0, 0);
+        }
+        if let Some(info) = alive {
+            let next = {
+                let proxies = app.state::<Proxies>();
+                let mut pool = proxies.0.lock().expect("proxy store poisoned");
+                pool.record_alive_outcome(id, info, outcome.latency_ms)
+            };
+            if let Some(next) = next {
+                let bad_tag = next.status == proxies::Status::TagSalah;
+                let _ = app.emit("pool:entry-changed", next);
+                return if bad_tag { (0, 1, 0) } else { (1, 0, 0) };
+            }
+        }
     }
-    Some(result.is_ok())
+
+    if !outcome.ok {
+        return (0, 0, 1);
+    }
+    if view.status == proxies::Status::TagSalah {
+        return (0, 1, 0);
+    }
+    (1, 0, 0)
+}
+/// Probes one entry and reports it like a one-item batch (Electron `probeOne`).
+async fn probe_one(app: &AppHandle, id: String) {
+    let label = {
+        let proxies = app.state::<Proxies>();
+        let pool = proxies.0.lock().expect("proxy store poisoned");
+        pool.view(&id).map(|v| format!("{}:{}", v.host, v.port))
+    };
+    let Some(label) = label else { return };
+    {
+        let state = app.state::<ProbeState>();
+        state.cancelled.store(false, std::sync::atomic::Ordering::SeqCst);
+        let status = set_probe_status(app, |s| {
+            *s = ProbeStatus {
+                running: true,
+                total: 1,
+                done: 0,
+                ok: 0,
+                failed: 0,
+                warning: 0,
+                current: Some(label),
+            };
+        });
+        emit_probe_progress(app, &status);
+    }
+    let (ok, warning, failed) = run_probe_entry(app, &id).await;
+    let status = set_probe_status(app, |s| {
+        s.running = false;
+        s.done = 1;
+        s.ok = ok;
+        s.warning = warning;
+        s.failed = failed;
+        s.current = None;
+    });
+    emit_probe_progress(app, &status);
 }
 
-#[tauri::command]
-fn proxies_probe_one(app: AppHandle, id: String) {
-    // Fire and forget: the result arrives through `pool:entry-changed`.
-    tauri::async_runtime::spawn(async move {
-        probe_entry(&app, &id).await;
+/// Probes every entry (or only the given ids). No-op while a batch runs
+/// (Electron `probeMany`: concurrency 5 workers sharing one status).
+async fn probe_many(app: &AppHandle, ids: Vec<String>) {
+    if probe_status(app).running {
+        return;
+    }
+    app.state::<ProbeState>().cancelled.store(false, std::sync::atomic::Ordering::SeqCst);
+    let total = ids.len();
+    let status = set_probe_status(app, |s| {
+        *s = ProbeStatus {
+            running: true,
+            total,
+            done: 0,
+            ok: 0,
+            failed: 0,
+            warning: 0,
+            current: None,
+        };
     });
+    emit_probe_progress(app, &status);
+    if ids.is_empty() {
+        let status = set_probe_status(app, |s| s.running = false);
+        emit_probe_progress(app, &status);
+        return;
+    }
+    let queue = std::sync::Arc::new(std::sync::Mutex::new(ids.into_iter()));
+    let concurrency = 5usize.min(total);
+    let mut handles = Vec::new();
+    for _ in 0..concurrency {
+        let app = app.clone();
+        let queue = queue.clone();
+        handles.push(tauri::async_runtime::spawn(async move {
+            loop {
+                if app.state::<ProbeState>().cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                let next = queue.lock().expect("probe queue poisoned").next();
+                let Some(id) = next else { break };
+                let label = {
+                    let proxies = app.state::<Proxies>();
+                    let pool = proxies.0.lock().expect("proxy store poisoned");
+                    pool.view(&id).map(|v| format!("{}:{}", v.host, v.port))
+                };
+                let status = set_probe_status(&app, |s| s.current = label);
+                emit_probe_progress(&app, &status);
+                let (ok, warning, failed) = run_probe_entry(&app, &id).await;
+                if app.state::<ProbeState>().cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                let status = set_probe_status(&app, |s| {
+                    s.done += 1;
+                    s.ok += ok;
+                    s.warning += warning;
+                    s.failed += failed;
+                });
+                emit_probe_progress(&app, &status);
+            }
+        }));
+    }
+    for handle in handles {
+        let _ = handle.await;
+    }
+    let status = set_probe_status(app, |s| {
+        s.running = false;
+        s.current = None;
+    });
+    emit_probe_progress(app, &status);
+}
+
+/// Picks a file with the native Windows dialog (Electron `dialog.showSaveDialog`
+/// / `showOpenDialog` replacement). `None` = canceled.
+#[cfg(windows)]
+fn pick_file(app: &AppHandle, title: &str, filter: &str, default_name: &str, save: bool) -> Option<String> {
+    use ::windows::core::{PCWSTR, PWSTR};
+    use ::windows::Win32::UI::Controls::Dialogs::{
+        CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST,
+        OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+    // Plain `Window` handle: `get_webview_window("main")` is None once the
+    // main window owns child tab views.
+    let owner = app
+        .get_window("main")
+        .and_then(|w| w.hwnd().ok())
+        .unwrap_or_default();
+    let wide = |value: &str| -> Vec<u16> { value.encode_utf16().chain(std::iter::once(0)).collect() };
+    let title_w = wide(title);
+    let filter_w = wide(filter);
+    let default_w = wide(default_name);
+    let ext_w = wide("json");
+    let mut file_buf: Vec<u16> = default_w.clone();
+    file_buf.resize(1024, 0);
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrTitle: PCWSTR(title_w.as_ptr()),
+        lpstrFilter: PCWSTR(filter_w.as_ptr()),
+        nFilterIndex: 1,
+        lpstrFile: PWSTR(file_buf.as_mut_ptr()),
+        nMaxFile: file_buf.len() as u32,
+        lpstrDefExt: PCWSTR(ext_w.as_ptr()),
+        Flags: OFN_EXPLORER
+            | OFN_NOCHANGEDIR
+            | OFN_PATHMUSTEXIST
+            | if save { OFN_OVERWRITEPROMPT } else { OFN_FILEMUSTEXIST },
+        ..Default::default()
+    };
+    let ok = unsafe {
+        if save {
+            GetSaveFileNameW(&mut ofn).as_bool()
+        } else {
+            GetOpenFileNameW(&mut ofn).as_bool()
+        }
+    };
+    if !ok {
+        let _ = unsafe { CommDlgExtendedError() };
+        return None;
+    }
+    let len = file_buf.iter().position(|c| *c == 0).unwrap_or(file_buf.len());
+    Some(String::from_utf16_lossy(&file_buf[..len]))
+}
+
+#[cfg(not(windows))]
+fn pick_file(_app: &AppHandle, _title: &str, _filter: &str, _default_name: &str, _save: bool) -> Option<String> {
+    None
+}
+
+/// JSON export: writes the pool (passwords in plain text) to a file the user
+/// picks. Account references are not part of the file.
+#[tauri::command]
+async fn proxies_export_json(app: AppHandle) -> serde_json::Value {
+    let today = proxies::now_iso().chars().take(10).collect::<String>();
+    let default_name = format!("musecore-pool-{today}.json");
+    let filter = "JSON\0*.json\0\0";
+    let Some(path) = pick_file(&app, "Export proxy pool (JSON)", filter, &default_name, true) else {
+        return serde_json::json!({ "ok": false, "reason": "canceled" });
+    };
+    let data = {
+        let proxies = app.state::<Proxies>();
+        let pool = proxies.0.lock().expect("proxy store poisoned");
+        pool.export_json()
+    };
+    let count = data.proxies.len();
+    match std::fs::write(&path, serde_json::to_string_pretty(&data).unwrap_or_default()) {
+        Ok(()) => serde_json::json!({ "ok": true, "path": path, "count": count }),
+        Err(err) => {
+            eprintln!("[musecore] export JSON gagal: {err}");
+            serde_json::json!({ "ok": false, "reason": "canceled" })
+        }
+    }
+}
+
+/// JSON import: merged into the pool, entries arrive free and unprobed.
+#[tauri::command]
+async fn proxies_import_json(app: AppHandle) -> serde_json::Value {
+    let filter = "JSON\0*.json\0\0";
+    let Some(path) = pick_file(&app, "Import proxy pool (JSON)", filter, "", false) else {
+        return serde_json::json!({ "ok": false, "reason": "canceled" });
+    };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(_) => return serde_json::json!({ "ok": false, "reason": "invalid-json" }),
+    };
+    let parsed: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(_) => return serde_json::json!({ "ok": false, "reason": "invalid-json" }),
+    };
+    let result = {
+        let proxies = app.state::<Proxies>();
+        let mut pool = proxies.0.lock().expect("proxy store poisoned");
+        match pool.import_json(&parsed) {
+            Ok(report) => report,
+            Err(err) => return serde_json::json!({ "ok": false, "reason": err.to_string() }),
+        }
+    };
+    serde_json::json!({ "ok": true, "path": path, "result": result })
+}
+#[tauri::command]
+async fn proxies_probe_one(app: AppHandle, id: String) {
+    probe_one(&app, id).await;
 }
 
 #[tauri::command]
@@ -678,9 +1130,19 @@ async fn proxies_probe_all(app: AppHandle) {
         let pool = proxies.0.lock().expect("proxy store poisoned");
         pool.list_view().into_iter().map(|v| v.id).collect()
     };
-    probe_many(app, ids).await;
+    probe_many(&app, ids).await;
 }
 
+/// Cancels a running probe batch (remaining entries keep their status).
+#[tauri::command]
+fn proxies_probe_cancel(app: AppHandle) {
+    app.state::<ProbeState>().cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn proxies_probe_status(app: AppHandle) -> ProbeStatus {
+    probe_status(&app)
+}
 // ---------------------------------------------------------------------------
 // Settings, app
 // ---------------------------------------------------------------------------
@@ -699,6 +1161,12 @@ fn settings_set(app: AppHandle, patch: SettingsPatch) -> Result<AppSettings, Str
         .expect("settings poisoned")
         .update(patch)
         .map_err(|e| e.to_string())?;
+    // Mirror Electron: sidebarHidden change triggers setSidebarVisible before
+    // the renderer hears about the settings.
+    if let Some(tabs) = app.try_state::<tabs::Tabs>() {
+        tabs.set_sidebar_width(&app, !next.sidebar_hidden);
+    }
+    tray::refresh(&app);
     let _ = app.emit("settings:changed", next.clone());
     Ok(next)
 }
@@ -708,13 +1176,43 @@ fn app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+/// Quits the app (Electron `app:quit`); closing the main window only hides it
+/// to the tray unless this ran first.
+#[tauri::command]
+fn app_quit(app: AppHandle) {
+    tray::quit(&app);
+}
+
+/// Deletes profile folders of accounts that are no longer visible (Electron
+/// startup `sweepOrphanPartitions`): nothing holds them at startup.
+fn sweep_orphan_profiles(data_dir: &std::path::Path, keep: &[String]) {
+    let sessions = data_dir.join("sessions");
+    let Ok(entries) = std::fs::read_dir(&sessions) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if keep.iter().any(|p| p == &name) {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             accounts_list,
             accounts_add,
             accounts_update,
+            accounts_sleep,
+            accounts_wake,
             accounts_remove,
+            accounts_show,
+            accounts_active,
             accounts_open,
             accounts_open_windows,
             accounts_close,
@@ -730,17 +1228,60 @@ fn main() {
             proxies_remove,
             proxies_probe_one,
             proxies_probe_all,
+            proxies_probe_cancel,
+            proxies_probe_status,
+            proxies_export_json,
+            proxies_import_json,
             settings_get,
             settings_set,
             app_version,
+            app_quit,
+            app_open_external,
+            tabs::tabs_open,
+            tabs::tabs_new,
+            tabs::tabs_activate,
+            tabs::tabs_close,
+            tabs::tabs_close_panel,
+            tabs::tabs_close_account,
+            tabs::tabs_duplicate,
+            tabs::tabs_toggle_split,
+            tabs::tabs_reorder,
+            tabs::tabs_list,
+            tabs::tabs_navigate,
+            tabs::tabs_hide_views,
+            tabs::tabs_set_chrome_width,
+            tabs::tabs_go_back,
+            tabs::tabs_go_forward,
+            tabs::tabs_reload,
+            tabs::tabs_toggle_site,
+            tabs::tabs_load_url,
         ])
-        .setup(|app| {
+        .setup(move |app| {
             let data_dir = app.path().app_data_dir()?;
             println!("[musecore] data dir: {}", data_dir.display());
-            app.manage(Accounts(Mutex::new(AccountStore::load(&data_dir))));
-            app.manage(Proxies(Mutex::new(ProxyStore::load(&data_dir))));
-            app.manage(Settings(Mutex::new(SettingsStore::load(&data_dir))));
+            // The main window exists from the config and can load (and fire
+            // page events) before this runs, so the state is registered up
+            // front: the page can beat `setup`.
+            let accounts_store = AccountStore::load(&data_dir);
+            let mut proxies_store = ProxyStore::load(&data_dir);
+            // Prune holds/locks pointing at accounts that no longer exist (or
+            // are hidden unconfirmed leftovers), so freed proxies are offered.
+            let live_ids: Vec<String> = accounts_store.list().into_iter().map(|a| a.id.clone()).collect();
+            let _ = proxies_store.retain_accounts(&live_ids);
+            let settings_store = SettingsStore::load(&data_dir);
+            let sidebar_visible = !settings_store.get().sidebar_hidden;
+            
+            app.manage(Accounts(Mutex::new(accounts_store)));
+            app.manage(Proxies(Mutex::new(proxies_store)));
+            app.manage(Settings(Mutex::new(settings_store)));
             app.manage(ProbeState::default());
+            app.manage(monitor::Monitor::default());
+            app.manage(tray::TrayState::default());
+            // `tabs.rs` looks the state up as `Tabs` (`try_state::<Tabs>`), the
+            // same type must be registered here, not the wrapper struct.
+            let tabs_state = tabs::Tabs::new();
+            tabs_state.set_sidebar_width(app.handle(), sidebar_visible);
+            app.manage(tabs_state);
 
             let sessions = data_dir.join("sessions");
             std::fs::create_dir_all(&sessions)?;
@@ -754,36 +1295,61 @@ fn main() {
             if let Some(main) = app.get_webview_window("main") {
                 println!("[musecore] main window: {}", main.url()?);
             }
-
-            // Optional experiment: a second window through the local proxy relay.
-            // (In a debug build the main window is up by now, so its WebView2
-            // environment exists; building both at the same instant fails with
-            // 0x8007139F.)
-            if let Some(upstream) = proxy::upstream_from_env() {
-                let (tx, rx) = tokio::sync::watch::channel(false);
-                let port = tauri::async_runtime::block_on(relay::start(upstream.clone(), rx))?;
-                println!("[experiment] relay listening on 127.0.0.1:{port}");
-
-                let check = std::env::var("MUSE_CHECK_URL")
-                    .unwrap_or_else(|_| "https://ipwho.is/".into());
-                let proxy_arg = format!(
-                    "--proxy-server=socks5://127.0.0.1:{port} --proxy-bypass-list=<-loopback>"
-                );
-                tauri::webview::WebviewWindowBuilder::new(app, "muse", tauri::WebviewUrl::External(check.parse()?))
-                    .title("Musecore — proxy experiment")
-                    .inner_size(960.0, 700.0)
-                    .additional_browser_args(&proxy_arg)
-                    .build()?;
-                std::mem::forget(tx);
+            // Background monitor: hidden tabs for logged-in accounts not open.
+            if let Some(monitor) = app.try_state::<monitor::Monitor>() {
+                let state = monitor.inner().clone();
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    state.start(&handle);
+                });
             }
+            tray::init(app.handle());
+            // Remove profile folders of accounts that are gone (deleted or
+            // still-unconfirmed leftovers) before anything opens them.
+            let keep: Vec<String> = app
+                .state::<Accounts>()
+                .0
+                .lock()
+                .expect("account store poisoned")
+                .list()
+                .into_iter()
+                .map(|a| a.partition.clone())
+                .collect();
+            sweep_orphan_profiles(&data_dir, &keep);
+
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Main window close hides to the tray instead (Electron win.on('close')).
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && !tray::QUITTING.load(std::sync::atomic::Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    tray::refresh(&window.app_handle());
+                }
+            }
             // A closed account window must also stop its relay once it was the
             // account's last one.
             if let tauri::WindowEvent::Destroyed = event {
                 if let Some(windows) = window.try_state::<AccountWindows>() {
                     windows.forget(window.label());
+                }
+                if window.label() == "main" {
+                    if let Some(monitor) = window.try_state::<monitor::Monitor>() {
+                        monitor.destroy_all(&window.app_handle());
+                    }
+                }
+            }
+            // Mirror Electron `win.on('resize')`: always relayout (normal mode
+            // places the active tab; split mode computes panel geometry), and
+            // refresh headers on resize while split.
+            if let tauri::WindowEvent::Resized(_) = event {
+                if window.label() == "main" && window.try_state::<tabs::Tabs>().is_some() {
+                    tabs::place(&window.app_handle());
+                    if window.try_state::<tabs::Tabs>().is_some_and(|t| t.is_split()) {
+                        tabs::emit(&window.app_handle());
+                    }
+                    tray::refresh(&window.app_handle());
                 }
             }
         })

@@ -10,9 +10,5 @@ ui/assets/
 ui/*.js
 ui/*.css.map
 
-# Local experiment secrets (proxy credentials)
-.env
-.env.local
-
 # Installed bundle
 src-tauri/gen/

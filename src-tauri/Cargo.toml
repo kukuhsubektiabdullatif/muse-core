@@ -9,12 +9,19 @@ rust-version = "1.77"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["unstable", "tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macros", "sync", "time"] }
 thiserror = "2"
+
+# Moving a parked Muse view: a child WebView2 window belongs to the main
+# window, and only the Win32 call moves it (neither `Webview::set_position` nor
+# `hide` does; `hide` also drops the main window's taskbar button).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Foundation", "Data_Xml_Dom", "UI_Notifications", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_System_WinRT", "Win32_Security_Cryptography", "Win32_System_Memory"] }
+webview2-com = "0.39"
 
 [profile.release]
 opt-level = "s"

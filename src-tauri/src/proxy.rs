@@ -135,25 +135,6 @@ impl Upstream {
     }
 }
 
-/// Reads the upstream proxy from the environment. Returns `None` when no proxy
-/// host is configured (normal app mode); the experiment harness uses this.
-pub fn upstream_from_env() -> Option<Upstream> {
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let host = env("MUSE_PROXY_HOST")?;
-    let port = env("MUSE_PROXY_PORT")?.parse().ok()?;
-    let kind = match env("MUSE_PROXY_KIND").unwrap_or_else(|| "socks5".into()).as_str() {
-        "http" => Kind::Http,
-        _ => Kind::Socks5,
-    };
-    Some(Upstream {
-        kind,
-        host,
-        port,
-        username: env("MUSE_PROXY_USER"),
-        password: env("MUSE_PROXY_PASS"),
-    })
-}
-
 /// Small base64 for the `Proxy-Authorization` header (no extra crate needed).
 fn base64(input: &str) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

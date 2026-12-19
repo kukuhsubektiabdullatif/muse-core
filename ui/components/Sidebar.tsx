@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Account } from '../types'
+import type { Account, UpdateStatus } from '../types'
 import { AccountItem } from './AccountItem'
 import { useI18n } from '../I18nContext'
 
@@ -16,15 +16,10 @@ type Props = {
   onCommitEdit: (id: string, label: string) => void
   onOpenWindow: (id: string) => void
   onOpenSettings: () => void
+  onToggleSleep: (id: string) => void
   onOpenProxyPool: () => void
 }
 
-/**
- * Left sidebar: app menu, accounts, "+ Add account" and the proxy pool.
- *
- * Auto-update is OFF for this build, so the update badge that used to sit at
- * the bottom is gone instead of showing a dead "checking" state.
- */
 export function Sidebar({
   accounts,
   activeId,
@@ -38,6 +33,7 @@ export function Sidebar({
   onCommitEdit,
   onOpenWindow,
   onOpenSettings,
+  onToggleSleep,
   onOpenProxyPool
 }: Props): JSX.Element {
   const { t } = useI18n()
@@ -60,6 +56,7 @@ export function Sidebar({
             onCancelEdit={onCancelEdit}
             onCommitEdit={(label) => onCommitEdit(account.id, label)}
             onOpenWindow={() => onOpenWindow(account.id)}
+            onToggleSleep={() => onToggleSleep(account.id)}
           />
         ))}
 
@@ -79,6 +76,8 @@ export function Sidebar({
         </svg>
         {t.proxyPool}
       </button>
+
+      <UpdateBadge />
     </aside>
   )
 }
@@ -146,4 +145,30 @@ function SidebarMenu({ onOpenSettings }: { onOpenSettings: () => void }): JSX.El
       )}
     </div>
   )
+}
+
+/** Small, non-intrusive update indicator at the bottom of the sidebar. */
+function UpdateBadge(): JSX.Element | null {
+  const { t } = useI18n()
+  const [status, setStatus] = useState<UpdateStatus>({ state: 'idle' })
+
+  useEffect(() => {
+    window.muse.getUpdateStatus().then(setStatus)
+    return window.muse.onUpdateStatus(setStatus)
+  }, [])
+
+  if (status.state === 'ready') {
+    return (
+      <button type="button" className="update-badge ready" onClick={() => window.muse.installUpdate()}>
+        {t.updateReady(status.version)}
+      </button>
+    )
+  }
+  if (status.state === 'downloading') {
+    return <div className="update-badge">{t.updateDownloading(status.percent)}</div>
+  }
+  if (status.state === 'available') {
+    return <div className="update-badge">{t.updateAvailable(status.version)}</div>
+  }
+  return null
 }
