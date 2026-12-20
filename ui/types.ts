@@ -306,6 +306,8 @@ export type VpsProfileView = {
   lockWaktu: string | null
   /** ISO country of the VPS exit (empty = unknown): default timezone of its accounts. */
   negara: string
+  /** `negara` was auto-detected from the exit IP (not typed by the user). */
+  negaraOtomatis: boolean
   /** Accounts currently using this VPS (an unlocked one may be shared). */
   dipakaiOleh: string[]
   /** Latest/primary account using it. */

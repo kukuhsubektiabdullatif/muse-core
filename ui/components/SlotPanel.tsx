@@ -963,6 +963,13 @@ export function SlotPanel({
                   id="slot-timezone"
                   value={selected.timezone || ''}
                   autoZone={tzAuto[selected.id] ?? null}
+                  source={
+                    selected.vpsId
+                      ? `${t.tzSourceVps}: ${profileName(selected.vpsId)}`
+                      : selected.proxyId
+                        ? t.tzSourceProxy
+                        : null
+                  }
                   onChange={(next) => void apply(selected.id, { timezone: next }, t.tzSaved)}
                   disabled={busy}
                   options={tzOptions}

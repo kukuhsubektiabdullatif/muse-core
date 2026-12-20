@@ -3346,3 +3346,21 @@ html.views-hidden .slot-panel {
   letter-spacing: 0.06em;
   font-weight: 600;
 }
+
+.tz-source {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--accent);
+  margin: -1px 0 3px;
+}
+.vps-country-auto {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  background: var(--accent-soft);
+  color: var(--accent);
+  vertical-align: middle;
+}

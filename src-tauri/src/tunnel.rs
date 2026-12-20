@@ -850,6 +850,7 @@ async fn connect_relay(
             };
             runner.had_online.store(true, Ordering::SeqCst);
             runner.set_status(app, status.clone());
+            spawn_country_detect(app, &profile.id, port);
             status
         }
         Err(err) => {
@@ -1037,6 +1038,7 @@ async fn connect_ssh(
     };
     runner.had_online.store(true, Ordering::SeqCst);
     runner.set_status(app, status.clone());
+    spawn_country_detect(app, &profile.id, local_port);
     // Host-key questions only happen during the handshake; stop watching now.
     stop_prompt.store(true, Ordering::SeqCst);
 
@@ -1272,8 +1274,33 @@ pub struct ExitIpResult {
     pub error: Option<String>,
 }
 
+/// Once the tunnel is online, reads the exit country and fills the profile's
+/// country when it is unknown or auto-detected (a manual country wins). That
+/// country is the default "world time" timezone of the profile's accounts.
+pub fn spawn_country_detect(app: &AppHandle, profile_id: &str, port: u16) {
+    let app = app.clone();
+    let profile_id = profile_id.to_string();
+    tauri::async_runtime::spawn(async move {
+        let result = test_exit_ip(port).await;
+        let Some(country) = result.country.filter(|c| !c.is_empty()) else {
+            return;
+        };
+        let updated = {
+            let Some(state) = app.try_state::<crate::Vps>() else {
+                return;
+            };
+            let mut store = state.0.lock().expect("vps store poisoned");
+            store.set_detected_country(&profile_id, &country)
+        };
+        if let Ok(Some(view)) = updated {
+            let _ = app.emit("vps:state-changed", &view);
+            crate::timezone::apply_accounts_for_vps(&app, &profile_id);
+        }
+    });
+}
+
 /// Reads the exit IP + country through the local SOCKS port (ipwho.is, plain
-/// HTTP like the pool probe — no TLS stack in the core).
+/// HTTP like the pool probe - no TLS stack in the core).
 pub async fn test_exit_ip(port: u16) -> ExitIpResult {
     let upstream = Upstream {
         kind: Kind::Socks5,

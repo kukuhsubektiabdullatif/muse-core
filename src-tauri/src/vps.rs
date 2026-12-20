@@ -94,6 +94,9 @@ pub struct VpsProfile {
     /// ISO country of the VPS exit (e.g. `SG`): the default timezone of
     /// accounts routed through it. Empty = unknown.
     pub negara: String,
+    /// True when `negara` was filled from the exit IP (tunnel online / exit IP
+    /// test), so a later detection may update it. False = typed by the user.
+    pub negara_otomatis: bool,
 }
 
 impl Default for VpsProfile {
@@ -114,6 +117,7 @@ impl Default for VpsProfile {
             dipakai_oleh: Vec::new(),
             dipakai: None,
             negara: String::new(),
+            negara_otomatis: false,
         }
     }
 }
@@ -139,6 +143,8 @@ pub struct VpsProfileView {
     pub dipakai: Option<String>,
     /// ISO country of the VPS exit (empty = unknown): default timezone.
     pub negara: String,
+    /// `negara` was auto-detected from the exit IP (not typed by the user).
+    pub negara_otomatis: bool,
 }
 
 /// Whole persisted state, and the shape the UI receives.
@@ -284,6 +290,7 @@ fn view(profile: &VpsProfile) -> VpsProfileView {
         dipakai_oleh: profile.dipakai_oleh.clone(),
         dipakai: profile.dipakai.clone(),
         negara: profile.negara.clone(),
+        negara_otomatis: profile.negara_otomatis,
     }
 }
 
@@ -364,6 +371,28 @@ impl VpsStore {
         self.state.profiles.iter().find(|p| p.id == id)
     }
 
+    /// Records the country detected from the profile's exit IP (`country` is
+    /// an ISO 3166-1 alpha-2 code). An unknown country is filled; an
+    /// auto-detected one follows the new value; a country typed by the user is
+    /// never overwritten. Returns the new state when something changed.
+    pub fn set_detected_country(&mut self, id: &str, country: &str) -> Result<Option<VpsStateView>, String> {
+        let code = country.trim().to_uppercase();
+        if code.len() != 2 || !code.chars().all(|c| c.is_ascii_alphabetic()) {
+            return Err("kode negara harus 2 huruf".into());
+        }
+        let Some(profile) = self.state.profiles.iter_mut().find(|p| p.id == id) else {
+            return Ok(None);
+        };
+        let manual = !profile.negara.is_empty() && !profile.negara_otomatis;
+        if manual || (profile.negara == code && profile.negara_otomatis) {
+            return Ok(None);
+        }
+        profile.negara = code;
+        profile.negara_otomatis = true;
+        self.save().map_err(|e| e.to_string())?;
+        Ok(Some(self.view()))
+    }
+
     /// ISO country of a VPS profile (`None` when unknown / no profile).
     pub fn country_of(&self, profile_id: &str) -> Option<String> {
         self.get(profile_id)
@@ -434,7 +463,12 @@ impl VpsStore {
                 profile.auth = clean.auth;
                 profile.key_path = clean.key_path;
                 profile.local_port = clean.local_port;
-                profile.negara = clean.negara;
+                // A country the user actually changed becomes manual; leaving
+                // the (auto-filled) value as it is keeps it auto.
+                if clean.negara != profile.negara {
+                    profile.negara = clean.negara;
+                    profile.negara_otomatis = false;
+                }
                 if sealed.is_some() {
                     profile.secret_enc = sealed;
                 }
@@ -825,6 +859,36 @@ mod tests {
         assert!(profile.dipakai_oleh.is_empty());
         assert!(store.delete(&id).is_ok());
         let _ = dir;
+    }
+
+    #[test]
+    fn exit_country_is_detected_without_overwriting_manual() {
+        let dir = temp_dir("detect-country");
+        let mut store = VpsStore::load(&dir);
+        let id = store.save_profile(&ssh_input("Tokyo"), None).unwrap().profiles[0].id.clone();
+        // Empty -> filled as auto.
+        let view = store.set_detected_country(&id, "jp").unwrap().unwrap();
+        let p = &view.profiles[0];
+        assert_eq!((p.negara.as_str(), p.negara_otomatis), ("JP", true));
+        // Same detected value -> nothing to save.
+        assert!(store.set_detected_country(&id, "JP").unwrap().is_none());
+        // A new detected value updates an auto-filled country.
+        let view = store.set_detected_country(&id, "SG").unwrap().unwrap();
+        assert_eq!((view.profiles[0].negara.as_str(), view.profiles[0].negara_otomatis), ("SG", true));
+        // A country typed by the user wins over detection.
+        let mut input = ssh_input("Tokyo");
+        input.id = Some(id.clone());
+        input.negara = "US".into();
+        let view = store.save_profile(&input, None).unwrap();
+        assert_eq!((view.profiles[0].negara.as_str(), view.profiles[0].negara_otomatis), ("US", false));
+        assert!(store.set_detected_country(&id, "SG").unwrap().is_none());
+        assert_eq!(store.view().profiles[0].negara, "US");
+        // Re-saving the same manual country keeps it manual.
+        let view = store.save_profile(&input, None).unwrap();
+        assert!(!view.profiles[0].negara_otomatis);
+        // Invalid codes are refused.
+        assert!(store.set_detected_country(&id, "SGP").is_err());
+        assert!(store.set_detected_country("tidak-ada", "SG").unwrap().is_none());
     }
 
     #[test]

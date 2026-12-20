@@ -588,7 +588,16 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
                       {p.host}
                     </td>
                     <td>{p.port}</td>
-                    <td>{p.negara || <span className="dim">-</span>}</td>
+                    <td title={p.negaraOtomatis ? t.vpsCountryAutoHint : undefined}>
+                      {p.negara ? (
+                        <>
+                          {p.negara}
+                          {p.negaraOtomatis ? <span className="vps-country-auto">{t.tzAutoShort}</span> : null}
+                        </>
+                      ) : (
+                        <span className="dim">-</span>
+                      )}
+                    </td>
                     <td className="vps-user-cell" title={p.user}>
                       {p.user || <span className="dim">-</span>}
                     </td>

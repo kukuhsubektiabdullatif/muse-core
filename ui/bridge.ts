@@ -213,6 +213,9 @@ const api = {
     invoke<VpsHostkeyPrompt[]>('vps_pending_hostkeys'),
   onVpsStatus: (cb: (status: VpsTunnelStatus) => void): (() => void) =>
     on<VpsTunnelStatus>('vps:status-changed', cb),
+  /** VPS profiles changed outside a command (exit country auto-detected). */
+  onVpsState: (cb: (state: VpsState) => void): (() => void) =>
+    on<VpsState>('vps:state-changed', cb),
   onVpsHostkeyPrompt: (cb: (prompt: VpsHostkeyPrompt | null) => void): (() => void) =>
     on<VpsHostkeyPrompt | null>('vps:hostkey-prompt', cb),
 

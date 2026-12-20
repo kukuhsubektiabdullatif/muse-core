@@ -495,3 +495,18 @@ Popup Tambah akun (juga Change IP + detail slot) punya dropdown **zona waktu
   SG, jam live ikut berubah), Change IP, detail slot (jam + pick), kolom Negara
   di tabel VPS + field di form VPS; data uji `vps.json` dihapus dan
   `accounts.json` dipulihkan.
+- **Auto-deteksi negara VPS + penempatan dropdown (permintaan user)**: saat
+  tunnel sebuah profil online (dan saat tombol **Tes IP keluar**), negara IP
+  keluar dibaca lewat port SOCKS profil lalu disimpan sebagai `negara`
+  (`negaraOtomatis: true`, event `vps:state-changed`) - negara yang diisi
+  manual user tidak pernah ditimpa, negara kosong/otomatis ikut terdeteksi
+  ulang; tabel VPS menandai negara otomatis dengan badge kecil. Di popup
+  Tambah akun / Change IP, dropdown **Zona waktu** dipindah ke bawah blok VPS
+  + baris sumber ("Otomatis dari VPS: Auto SG (SG)" / "Otomatis dari proxy:
+  host:port (SG)" / "ikut jam PC"), jadi jelas zona mengikuti VPS maupun proxy.
+  ✓ `cargo test` (91 lulus: tes `exit_country_is_detected_without_overwriting_manual`)
+  · `npm run build` · smoke CDP dengan SOCKS5 lokal (profil tanpa negara ->
+  deteksi `SG` lalu zona akun `Asia/Singapore`, edit manual `US` menang saat
+  reconnect, profil JP terdeteksi `JP`, sumber + urutan dropdown di popup dan
+  detail slot, pick manual lewat Change IP); `vps.json` uji dihapus,
+  `accounts.json`/`pool.json` dipulihkan.

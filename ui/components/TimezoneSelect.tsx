@@ -17,6 +17,8 @@ type Props = {
   disabled?: boolean
   /** Options already loaded by the parent (saves an IPC when given). */
   options?: TimezoneOption[]
+  /** What decides the automatic zone right now (e.g. "VPS: Singapore (SG)"). */
+  source?: string | null
 }
 
 /**
@@ -24,7 +26,7 @@ type Props = {
  * (`Intl` / `Date`), defaulting to the exit country of the proxy/VPS so the
  * site sees local time there. Shows a live clock of the effective zone.
  */
-export function TimezoneSelect({ id, value, autoZone, onChange, disabled, options: given }: Props): JSX.Element {
+export function TimezoneSelect({ id, value, autoZone, onChange, disabled, options: given, source }: Props): JSX.Element {
   const { t } = useI18n()
   const [loaded, setLoaded] = useState<TimezoneOption[]>([])
   const [now, setNow] = useState(() => new Date())
@@ -94,6 +96,7 @@ export function TimezoneSelect({ id, value, autoZone, onChange, disabled, option
           </option>
         ))}
       </select>
+      {source && !value ? <div className="tz-source">{source}</div> : null}
       <div className="modal-hint">{t.tzHint}</div>
     </div>
   )

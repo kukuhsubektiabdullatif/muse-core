@@ -125,21 +125,32 @@ export function ChangeProxyModal({
   }, [proxyId])
 
   // Auto timezone preview: the VPS profile / proxy about to be applied, or
-  // the current route's automatic zone.
-  const previewAuto = useMemo(() => {
-    const vpsCountry = vpsPick ? vps.profiles.find((p) => p.id === vpsPick)?.negara : ''
-    if (!vpsPick && currentVpsId) {
+  // the current route's automatic zone, plus what decides it.
+  const preview = useMemo((): { zone: string | null; source: string } => {
+    const prof = vpsPick ? vps.profiles.find((p) => p.id === vpsPick) ?? null : null
+    if (prof) {
+      const zone = countryZone(tzOptions, prof.negara)
+      if (zone) {
+        return {
+          zone,
+          source: `${t.tzSourceVps}: ${prof.name}${prof.negara ? ` (${prof.negara})` : ''}`
+        }
+      }
+      return { zone: tzAuto, source: `${t.tzSourceVps}: ${prof.name} — ${t.tzSourceNoCountry}` }
+    }
+    if (!currentVpsId) {
       // Releasing the VPS: pool proxy (or direct) decides the automatic zone.
-      const proxyZone = chosen ? countryZone(tzOptions, chosen.negaraLokasi || chosen.negara) : null
-      return proxyZone ?? tzAuto
+      if (chosen) {
+        const code = chosen.negaraLokasi || chosen.negara
+        return {
+          zone: countryZone(tzOptions, code) ?? tzAuto,
+          source: `${t.tzSourceProxy}: ${chosen.host}:${chosen.port}${code ? ` (${code})` : ''}`
+        }
+      }
+      return { zone: tzAuto, source: tzAuto ? t.tzSourceCurrent : t.tzSourcePc }
     }
-    if (vpsPick) {
-      const zone = countryZone(tzOptions, vpsCountry)
-      if (zone) return zone
-    }
-    if (chosen) return countryZone(tzOptions, chosen.negaraLokasi || chosen.negara) ?? tzAuto
-    return tzAuto
-  }, [chosen, tzOptions, tzAuto, vpsPick, vps.profiles, currentVpsId])
+    return { zone: tzAuto, source: tzAuto ? t.tzSourceCurrent : t.tzSourcePc }
+  }, [chosen, tzOptions, tzAuto, vpsPick, vps.profiles, currentVpsId, t])
 
   const run = async (nextId: string | null, nextLock: boolean): Promise<void> => {
     if (busy) return
@@ -217,15 +228,6 @@ export function ChangeProxyModal({
           </div>
         ) : null}
 
-        <TimezoneSelect
-          id="change-timezone"
-          value={tz}
-          autoZone={previewAuto}
-          onChange={(next) => void saveTimezone(next)}
-          disabled={busy}
-          options={tzOptions}
-        />
-
         {error ? <div className="modal-hint modal-error">{error}</div> : null}
 
         <div className="modal-actions">
@@ -258,6 +260,16 @@ export function ChangeProxyModal({
           onStatuses={onStatuses}
           onAssigned={onAssigned}
           onPick={onVpsPick}
+        />
+
+        <TimezoneSelect
+          id="change-timezone"
+          value={tz}
+          autoZone={preview.zone}
+          source={preview.source}
+          onChange={(next) => void saveTimezone(next)}
+          disabled={busy}
+          options={tzOptions}
         />
       </div>
     </div>

@@ -139,6 +139,12 @@ export type Dict = {
   vpsCountryHint: string
   vpsCountryShort: string
   tzSaved: string
+  tzSourceVps: string
+  tzSourceProxy: string
+  tzSourcePc: string
+  tzSourceCurrent: string
+  tzSourceNoCountry: string
+  vpsCountryAutoHint: string
   // Account card
   statusLoggedIn: string
   statusLoggedOut: string
@@ -649,6 +655,12 @@ const id: Dict = {
   vpsCountryHint: 'Kode ISO 2 huruf negara IP keluar VPS ini. Jadi zona waktu default (world time) akun yang lewat profil ini.',
   vpsCountryShort: 'Negara',
   tzSaved: 'Zona waktu diperbarui.',
+  tzSourceVps: 'Otomatis dari VPS',
+  tzSourceProxy: 'Otomatis dari proxy',
+  tzSourcePc: 'Otomatis: belum ada negara VPS/proxy - ikut jam PC',
+  tzSourceCurrent: 'Otomatis dari rute akun saat ini',
+  tzSourceNoCountry: 'negara VPS belum terdeteksi',
+  vpsCountryAutoHint: 'Terdeteksi otomatis dari IP keluar VPS. Isi manual untuk mengunci negaranya.',
   slotTitle: 'Akun',
   navDashboard: 'Dashboard',
   accountList: 'Account',
@@ -1013,6 +1025,12 @@ const en: Dict = {
   vpsCountryHint: '2-letter ISO code of the VPS exit country. Used as the default timezone (world time) of accounts routed through this profile.',
   vpsCountryShort: 'Country',
   tzSaved: 'Timezone updated.',
+  tzSourceVps: 'Automatic from VPS',
+  tzSourceProxy: 'Automatic from proxy',
+  tzSourcePc: 'Automatic: no VPS/proxy country yet - follows the PC clock',
+  tzSourceCurrent: 'Automatic from the account\'s current route',
+  tzSourceNoCountry: 'VPS country not detected yet',
+  vpsCountryAutoHint: 'Detected automatically from the VPS exit IP. Type a value to pin the country.',
   slotTitle: 'Akun',
   navDashboard: 'Dashboard',
   accountList: 'Account',

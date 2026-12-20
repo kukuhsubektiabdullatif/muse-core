@@ -1670,7 +1670,22 @@ async fn vps_test_exit_ip(app: AppHandle, id: Option<String>, vps: State<'_, Vps
         }
     };
     let port = status.socks_port().ok_or_else(|| "tunnel VPS belum tersambung".to_string())?;
-    Ok(tunnel::test_exit_ip(port).await)
+    let result = tunnel::test_exit_ip(port).await;
+    // "Tes IP keluar" also fills the profile country that drives the default
+    // "world time" timezone of the accounts routed through it.
+    if result.ok {
+        if let (Some(profile_id), Some(country)) = (status.profile_id.as_deref(), result.country.as_deref()) {
+            let updated = {
+                let mut store = vps.0.lock().expect("vps store poisoned");
+                store.set_detected_country(profile_id, country)
+            };
+            if let Ok(Some(view)) = updated {
+                let _ = app.emit("vps:state-changed", &view);
+                timezone::apply_accounts_for_vps(&app, profile_id);
+            }
+        }
+    }
+    Ok(result)
 }
 
 /// Answers a pending SSH host-key prompt (`accept` = Masuk / Percaya).

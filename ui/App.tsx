@@ -156,9 +156,16 @@ export function App(): JSX.Element {
       refreshTimezones()
     })
     const offPrompt = window.muse.onVpsHostkeyPrompt((prompt) => setVpsHostkey(prompt))
+    // Exit country auto-detected once a tunnel is online: refresh profiles and
+    // the accounts' automatic timezone.
+    const offState = window.muse.onVpsState((state) => {
+      setVps(state)
+      refreshTimezones()
+    })
     return () => {
       offStatus()
       offPrompt()
+      offState()
     }
   }, [refreshVpsStatuses])
 

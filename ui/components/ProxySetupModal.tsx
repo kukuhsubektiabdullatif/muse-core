@@ -87,17 +87,29 @@ export function ProxySetupModal({
   // Auto timezone follows the chosen proxy's exit country (the VPS block below
   // is applied later through VpsQuickSection; the account's effective zone
   // refreshes from the core after either change).
-  const previewAuto = useMemo(() => {
+  const preview = useMemo((): { zone: string | null; source: string } => {
     // Draft VPS profile first (it wins over the pool once applied), then the
-    // chosen proxy's exit country.
-    const vpsCountry = vpsPick ? vps.profiles.find((p) => p.id === vpsPick)?.negara : ''
-    if (vpsCountry) {
-      const zone = countryZone(tzOptions, vpsCountry)
-      if (zone) return zone
+    // chosen proxy's exit country, then the current route's automatic zone.
+    const prof = vpsPick ? vps.profiles.find((p) => p.id === vpsPick) ?? null : null
+    if (prof) {
+      const zone = countryZone(tzOptions, prof.negara)
+      if (zone) {
+        return {
+          zone,
+          source: `${t.tzSourceVps}: ${prof.name}${prof.negara ? ` (${prof.negara})` : ''}`
+        }
+      }
+      return { zone: tzAuto, source: `${t.tzSourceVps}: ${prof.name}` }
     }
-    if (chosen) return countryZone(tzOptions, chosen.negaraLokasi || chosen.negara) ?? tzAuto
-    return tzAuto
-  }, [chosen, tzOptions, tzAuto, vpsPick, vps.profiles])
+    if (chosen) {
+      const code = chosen.negaraLokasi || chosen.negara
+      return {
+        zone: countryZone(tzOptions, code) ?? tzAuto,
+        source: `${t.tzSourceProxy}: ${chosen.host}:${chosen.port}${code ? ` (${code})` : ''}`
+      }
+    }
+    return { zone: tzAuto, source: tzAuto ? t.tzSourceCurrent : t.tzSourcePc }
+  }, [chosen, tzOptions, tzAuto, vpsPick, vps.profiles, t])
 
   const saveTimezone = async (next: string): Promise<void> => {
     setTz(next)
@@ -170,15 +182,6 @@ export function ProxySetupModal({
           <div className="modal-hint">{t.popupPickHint}</div>
         ) : null}
 
-        <TimezoneSelect
-          id="popup-timezone"
-          value={tz}
-          autoZone={previewAuto}
-          onChange={(next) => void saveTimezone(next)}
-          disabled={busy}
-          options={tzOptions}
-        />
-
         {chosen ? (
           <>
             <label className="modal-field-label">{t.popupCountry}</label>
@@ -248,6 +251,16 @@ export function ProxySetupModal({
           onStatuses={onStatuses}
           onAssigned={onAssigned}
           onPick={onVpsPick}
+        />
+
+        <TimezoneSelect
+          id="popup-timezone"
+          value={tz}
+          autoZone={preview.zone}
+          source={preview.source}
+          onChange={(next) => void saveTimezone(next)}
+          disabled={busy}
+          options={tzOptions}
         />
       </div>
     </div>
