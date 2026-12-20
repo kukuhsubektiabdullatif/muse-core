@@ -13,6 +13,7 @@ import type {
   Account,
   AccountInput,
   AppSettings,
+  AssignVpsResult,
   ChangeProxyResult,
   ConnectResult,
   ProxyEntryView,
@@ -185,13 +186,28 @@ const api = {
    */
   importVpsWebshare: (apiKey: string, country?: string): Promise<VpsState> =>
     invoke<VpsState>('vps_import_webshare', { apiKey, country: country || null }),
-  disconnectVps: (): Promise<void> => invoke('vps_disconnect'),
-  getVpsStatus: (): Promise<VpsTunnelStatus> => invoke<VpsTunnelStatus>('vps_status'),
-  testVpsExitIp: (): Promise<VpsExitIpResult> => invoke<VpsExitIpResult>('vps_test_exit_ip'),
-  answerVpsHostkey: (accept: boolean): Promise<void> =>
-    invoke('vps_answer_hostkey', { accept }),
+  disconnectVps: (id?: string): Promise<void> =>
+    invoke('vps_disconnect', { id: id ?? null }),
+  /** Disconnects one profile's tunnel (all when omitted). */
+  disconnectVpsProfile: (id: string): Promise<void> => invoke('vps_disconnect', { id }),
+  getVpsStatus: (id?: string): Promise<VpsTunnelStatus> =>
+    invoke<VpsTunnelStatus>('vps_status', { id: id ?? null }),
+  /** Live statuses of every VPS profile that has a runner. */
+  getVpsStatuses: (): Promise<VpsTunnelStatus[]> => invoke<VpsTunnelStatus[]>('vps_statuses'),
+  testVpsExitIp: (id?: string): Promise<VpsExitIpResult> =>
+    invoke<VpsExitIpResult>('vps_test_exit_ip', { id: id ?? null }),
+  /** Locks/unlocks a VPS profile like a pool entry; returns the new VPS state. */
+  setVpsLock: (id: string, lock: boolean): Promise<VpsState> =>
+    invoke<VpsState>('vps_set_lock', { id, lock }),
+  /** Assigns a VPS profile to an account (or clears it with null). */
+  assignAccountVps: (id: string, vpsId: string | null, lock: boolean): Promise<AssignVpsResult> =>
+    invoke<AssignVpsResult>('accounts_assign_vps', { id, vpsId, lock }),
+  answerVpsHostkey: (accept: boolean, profileId?: string): Promise<void> =>
+    invoke('vps_answer_hostkey', { accept, profileId: profileId ?? null }),
   getPendingVpsHostkey: (): Promise<VpsHostkeyPrompt | null> =>
     invoke<VpsHostkeyPrompt | null>('vps_pending_hostkey'),
+  getPendingVpsHostkeys: (): Promise<VpsHostkeyPrompt[]> =>
+    invoke<VpsHostkeyPrompt[]>('vps_pending_hostkeys'),
   onVpsStatus: (cb: (status: VpsTunnelStatus) => void): (() => void) =>
     on<VpsTunnelStatus>('vps:status-changed', cb),
   onVpsHostkeyPrompt: (cb: (prompt: VpsHostkeyPrompt | null) => void): (() => void) =>

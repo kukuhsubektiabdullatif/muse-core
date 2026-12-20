@@ -16,6 +16,7 @@ use crate::proxy::{Kind, Upstream};
 use crate::relay;
 use crate::vps::{VpsAuth, VpsMode, VpsProfile};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -160,6 +161,17 @@ impl TunnelStatus {
     pub fn socks_port(&self) -> Option<u16> {
         self.is_online().then_some(self.port).flatten()
     }
+
+    /// Status of a profile that has no runner yet (or was stopped).
+    pub fn off(profile_id: &str) -> Self {
+        Self {
+            state: State::Off,
+            profile_id: Some(profile_id.to_string()),
+            host: None,
+            port: None,
+            error: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -222,11 +234,11 @@ fn profile_auto_connect(app: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-/// Selected VPS profile + decrypted secret + the profile's autoConnect flag.
-fn selected_target(app: &AppHandle) -> Option<(VpsProfile, Option<String>, bool)> {
+/// Profile id + decrypted secret + the profile's autoConnect flag.
+fn profile_target(app: &AppHandle, profile_id: &str) -> Option<(VpsProfile, Option<String>, bool)> {
     let state = app.try_state::<crate::Vps>()?;
     let store = state.0.lock().expect("vps store poisoned");
-    let profile = store.selected_profile()?.clone();
+    let profile = store.get(profile_id)?.clone();
     let secret = store.secret(&profile.id);
     let auto = store.auto_connect();
     Some((profile, secret, auto))
@@ -281,7 +293,7 @@ impl Runner {
     pub fn set_status(&self, app: &AppHandle, status: TunnelStatus) {
         *self.status.lock().expect("tunnel status poisoned") = status.clone();
         let _ = app.emit("vps:status-changed", &status);
-        // Online ⇄ offline flips reopen every view on the new route.
+        // Online ? offline flips reopen the accounts assigned to this profile.
         crate::route::sync_route(app, &status);
     }
 
@@ -353,13 +365,63 @@ impl Runner {
     }
 }
 
-/// Shared runner state inside Tauri: `app.state::<Tunnel>()`.
-pub struct Tunnel(pub Arc<Runner>);
+/// Every tunnel runner, one per VPS profile (`profileId -> Runner`).
+///
+/// Each profile owns its own `ssh.exe`/relay child and local SOCKS port, so an
+/// unlocked VPS can be shared by any number of accounts and an account can be
+/// bound to a specific profile. A profile gets a runner the first time it is
+/// connected and keeps it (status `off` when stopped).
+pub struct Tunnel(pub Arc<Tunnels>);
 
 impl Default for Tunnel {
     fn default() -> Self {
-        Self(Arc::new(Runner::default()))
+        Self(Arc::new(Tunnels::default()))
     }
+}
+
+#[derive(Default)]
+pub struct Tunnels {
+    runners: Mutex<HashMap<String, Arc<Runner>>>,
+}
+
+impl Tunnels {
+    pub fn get_or_create(&self, profile_id: &str) -> Arc<Runner> {
+        let mut runners = self.runners.lock().expect("tunnels poisoned");
+        runners
+            .entry(profile_id.to_string())
+            .or_insert_with(|| Arc::new(Runner::default()))
+            .clone()
+    }
+
+    pub fn get(&self, profile_id: &str) -> Option<Arc<Runner>> {
+        self.runners.lock().expect("tunnels poisoned").get(profile_id).cloned()
+    }
+
+    pub fn status_of(&self, profile_id: &str) -> TunnelStatus {
+        self.get(profile_id)
+            .map(|r| r.status())
+            .unwrap_or_else(|| TunnelStatus::off(profile_id))
+    }
+
+    pub fn all(&self) -> Vec<(String, Arc<Runner>)> {
+        self.runners
+            .lock()
+            .expect("tunnels poisoned")
+            .iter()
+            .map(|(id, r)| (id.clone(), r.clone()))
+            .collect()
+    }
+
+    /// Latest statuses of every profile that ever started a runner.
+    pub fn statuses(&self) -> Vec<TunnelStatus> {
+        self.runners
+            .lock()
+            .expect("tunnels poisoned")
+            .values()
+            .map(|r| r.status())
+            .collect()
+    }
+
 }
 
 // ---------------------------------------------------------------------------
@@ -492,9 +554,12 @@ fn ssh_args(profile: &VpsProfile, local_port: u16, known_hosts: &Path) -> Vec<St
 // Connect / disconnect
 // ---------------------------------------------------------------------------
 
-/// Data dir for askpass prompt/answer files, per generation.
-fn askpass_dir(data_dir: &Path, generation: u64) -> PathBuf {
-    let dir = data_dir.join("vps-askpass").join(generation.to_string());
+/// Data dir for askpass prompt/answer files, per profile + generation.
+fn askpass_dir(data_dir: &Path, profile_id: &str, generation: u64) -> PathBuf {
+    let dir = data_dir
+        .join("vps-askpass")
+        .join(profile_id)
+        .join(generation.to_string());
     let _ = fs::create_dir_all(&dir);
     dir
 }
@@ -504,10 +569,10 @@ fn askpass_dir(data_dir: &Path, generation: u64) -> PathBuf {
 /// (online on success, error with a message otherwise). Never panics; a failed
 /// start cleans up.
 pub async fn connect(app: &AppHandle, profile: &VpsProfile, secret: Option<String>) -> TunnelStatus {
-    let runner = app.state::<Tunnel>().0.clone();
-    // Cancel any previous tunnel and stale watcher first (`stop_backend`
-    // bumps the generation, so capture the fresh value afterwards).
-    stop_backend(app).await;
+    let runner = app.state::<Tunnel>().0.get_or_create(&profile.id);
+    // Cancel any previous tunnel of this profile and stale watcher first
+    // (`stop_backend` bumps the generation, so capture the fresh value after).
+    stop_backend(app, &runner).await;
     let generation = runner.generation.load(Ordering::SeqCst);
     {
         // Drop any pending host-key question from the previous attempt.
@@ -558,7 +623,7 @@ pub async fn connect(app: &AppHandle, profile: &VpsProfile, secret: Option<Strin
 /// User-initiated connect (`vps_connect` button / Save & Connect / banner):
 /// marks the tunnel desired and starts a fresh retry series.
 pub async fn connect_manual(app: &AppHandle, profile: &VpsProfile, secret: Option<String>) -> TunnelStatus {
-    let runner = app.state::<Tunnel>().0.clone();
+    let runner = app.state::<Tunnel>().0.get_or_create(&profile.id);
     runner.note_connect_intent(profile_auto_connect(app));
     let status = {
         let _guard = runner.connect_lock.lock().await;
@@ -574,13 +639,16 @@ pub async fn connect_manual(app: &AppHandle, profile: &VpsProfile, secret: Optio
     status
 }
 
-/// Automatic connect (startup / retry / health check): only runs when the
-/// user has not disconnected meanwhile.
-pub async fn connect_auto(app: &AppHandle) -> TunnelStatus {
-    let Some((profile, secret, auto)) = selected_target(app) else {
-        return app.state::<Tunnel>().0.status();
+/// Automatic connect (startup / retry / health check) for one profile: only
+/// runs when the user has not disconnected meanwhile.
+pub async fn connect_auto(app: &AppHandle, profile_id: &str) -> TunnelStatus {
+    let Some((profile, secret, auto)) = profile_target(app, profile_id) else {
+        return app
+            .try_state::<Tunnel>()
+            .map(|t| t.0.status_of(profile_id))
+            .unwrap_or_else(|| TunnelStatus::off(profile_id));
     };
-    let runner = app.state::<Tunnel>().0.clone();
+    let runner = app.state::<Tunnel>().0.get_or_create(profile_id);
     {
         let _guard = runner.connect_lock.lock().await;
         // Re-check under the lock: a manual connect that held the lock may
@@ -599,53 +667,59 @@ pub async fn connect_auto(app: &AppHandle) -> TunnelStatus {
     }
 }
 
-/// Called once at startup: if `autoConnect` is on and a profile is selected,
-/// connect it in the background (failures stay quiet; the supervisor retries).
+/// Called once at startup: when "autoConnect" is on, every VPS profile that is
+/// bound to at least one account is connected in the background (failures stay
+/// quiet; the supervisor retries).
 pub fn auto_connect_on_start(app: &AppHandle) {
-    let Some((_, _, auto)) = selected_target(app) else {
+    let Some(state) = app.try_state::<crate::Vps>() else {
         return;
     };
-    if !auto {
-        return;
+    let targets: Vec<String> = {
+        let store = state.0.lock().expect("vps store poisoned");
+        if !store.auto_connect() {
+            return;
+        }
+        store
+            .view()
+            .profiles
+            .into_iter()
+            .filter(|p| !p.dipakai_oleh.is_empty() || p.lock_at.is_some())
+            .map(|p| p.id)
+            .collect()
+    };
+    for id in targets {
+        let runner = app.state::<Tunnel>().0.get_or_create(&id);
+        runner.note_connect_intent(true);
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = connect_auto(&handle, &id).await;
+        });
     }
-    let runner = app.state::<Tunnel>().0.clone();
-    runner.note_connect_intent(true);
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let _ = connect_auto(&handle).await;
-    });
 }
 
-/// One supervisor tick (called every second by `spawn_supervisor`): detects a
-/// sleep/resume gap, checks the online tunnel's local port, and runs due
-/// reconnect attempts under the connect lock so ticks/commands never overlap.
-pub async fn supervisor_tick(app: &AppHandle, last_wall: &mut SystemTime) {
-    let runner = app.state::<Tunnel>().0.clone();
-    let now = SystemTime::now();
-    let woke = wake_gap_exceeded(now, *last_wall, WAKE_GAP.as_millis() as u64);
-    *last_wall = now;
-
+/// Supervisor tick for one profile runner (sleep/resume, health check, retry).
+async fn tick_runner(app: &AppHandle, profile_id: &str, runner: &Arc<Runner>, woke: bool) {
     let state_now = runner.status().state;
     if woke && runner.desired.load(Ordering::SeqCst) {
         if matches!(state_now, State::Online | State::Connecting) {
             // The PC slept: the ssh session/relay port is stale. Drop it and
             // reconnect right away rather than waiting for the backoff.
-            eprintln!("[musecore] bangun dari tidur; memeriksa ulang tunnel VPS");
+            eprintln!("[musecore] bangun dari tidur; memeriksa ulang tunnel VPS {profile_id}");
             let should_reconnect = {
                 let _guard = runner.connect_lock.lock().await;
                 if runner.desired.load(Ordering::SeqCst) {
-                    stop_backend(app).await;
+                    stop_backend(app, runner).await;
                     // Drop the route/status now so the reconnect below
                     // rebuilds the views on the fresh tunnel instead of the
                     // dead port.
-                    runner.set_status(app, TunnelStatus::default());
+                    runner.set_status(app, TunnelStatus::off(profile_id));
                     true
                 } else {
                     false
                 }
             };
-            if should_reconnect {
-                let _ = connect_auto(app).await;
+            if should_reconnect && profile_target(app, profile_id).is_some() {
+                let _ = connect_auto(app, profile_id).await;
             }
         } else {
             // The tunnel was already in error before sleep: bring the
@@ -659,10 +733,10 @@ pub async fn supervisor_tick(app: &AppHandle, last_wall: &mut SystemTime) {
                 let status = runner.status();
                 if status.state == State::Online && status.port == Some(port) {
                     eprintln!("[musecore] port tunnel VPS {port} tidak menjawab; menyambung ulang");
-                    stop_backend(app).await;
+                    stop_backend(app, runner).await;
                     // Drop the route now (accounts fall back); the retry
                     // brings it back online.
-                    runner.set_status(app, TunnelStatus::default());
+                    runner.set_status(app, TunnelStatus::off(profile_id));
                     runner.schedule_retry();
                 }
             }
@@ -671,9 +745,28 @@ pub async fn supervisor_tick(app: &AppHandle, last_wall: &mut SystemTime) {
 
     if runner.status().state != State::Online
         && runner.retry_due()
-        && selected_target(app).is_some()
+        && profile_target(app, profile_id).is_some()
     {
-        let _ = connect_auto(app).await;
+        let _ = connect_auto(app, profile_id).await;
+    }
+}
+
+/// One supervisor tick (called every second by `spawn_supervisor`): detects a
+/// sleep/resume gap, checks every online tunnel's local port, and runs due
+/// reconnect attempts under each runner's connect lock.
+pub async fn supervisor_tick(app: &AppHandle, last_wall: &mut SystemTime) {
+    let now = SystemTime::now();
+    let woke = wake_gap_exceeded(now, *last_wall, WAKE_GAP.as_millis() as u64);
+    *last_wall = now;
+
+    let Some(tunnel) = app.try_state::<Tunnel>() else {
+        return;
+    };
+    let tunnels = tunnel.0.clone();
+    // Clone the list so no lock is held across an await.
+    let runners: Vec<(String, Arc<Runner>)> = tunnels.all();
+    for (profile_id, runner) in runners {
+        tick_runner(app, &profile_id, &runner, woke).await;
     }
 }
 
@@ -787,7 +880,7 @@ async fn connect_ssh(
     };
     let _ = fs::create_dir_all(&data_dir);
     let known_hosts = data_dir.join("known_hosts");
-    let askpass = askpass_dir(&data_dir, generation);
+    let askpass = askpass_dir(&data_dir, &profile.id, generation);
     let current_exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("musecore.exe"));
     let args = ssh_args(profile, local_port, &known_hosts);
 
@@ -1029,8 +1122,8 @@ fn read_child_stderr(child: &mut Child) -> String {
 
 /// Stops whatever backend is running (child killed, relay shut down), without
 /// touching the status. Bumps the generation so watchers stop.
-async fn stop_backend(app: &AppHandle) {
-    let runner = app.state::<Tunnel>().0.clone();
+async fn stop_backend(app: &AppHandle, runner: &Arc<Runner>) {
+    let _ = app;
     runner.generation.fetch_add(1, Ordering::SeqCst);
     // Answer any pending host-key question with "no" so a blocked askpass
     // helper exits instead of lingering.
@@ -1054,27 +1147,40 @@ async fn stop_backend(app: &AppHandle) {
     }
 }
 
-/// Stops the tunnel and sets the status to `off` (Electron/Gemuse
+/// Stops one profile's tunnel and sets its status to `off` (Electron/Gemuse
 /// "Putuskan tunnel"). Also cancels any scheduled auto-reconnect: only an
 /// explicit connect starts it again.
-pub async fn disconnect(app: &AppHandle) {
-    let runner = app.state::<Tunnel>().0.clone();
+pub async fn disconnect_profile(app: &AppHandle, profile_id: &str) {
+    let Some(runner) = app.try_state::<Tunnel>().and_then(|t| t.0.get(profile_id)) else {
+        return;
+    };
     runner.reset_retry();
-    stop_backend(app).await;
-    runner.set_status(
-        app,
-        TunnelStatus { state: State::Off, profile_id: None, host: None, port: None, error: None },
-    );
+    stop_backend(app, &runner).await;
+    runner.set_status(app, TunnelStatus::off(profile_id));
 }
 
-/// Kills any running tunnel synchronously (used on quit so no `ssh.exe` is
+/// Stops every running tunnel (legacy global disconnect / settings action).
+pub async fn disconnect(app: &AppHandle) {
+    let Some(tunnel) = app.try_state::<Tunnel>() else {
+        return;
+    };
+    let runners = tunnel.0.all();
+    for (profile_id, runner) in runners {
+        runner.reset_retry();
+        stop_backend(app, &runner).await;
+        runner.set_status(app, TunnelStatus::off(&profile_id));
+    }
+}
+
+/// Kills every running tunnel synchronously (used on quit so no `ssh.exe` is
 /// left behind).
 pub fn shutdown_sync(app: &AppHandle) {
     let Some(state) = app.try_state::<Tunnel>() else { return };
-    let runner = state.0.clone();
-    runner.reset_retry();
-    stop_backend_sync(&runner);
-    *runner.status.lock().expect("tunnel status poisoned") = TunnelStatus::default();
+    for (profile_id, runner) in state.0.all() {
+        runner.reset_retry();
+        stop_backend_sync(&runner);
+        *runner.status.lock().expect("tunnel status poisoned") = TunnelStatus::off(&profile_id);
+    }
 }
 
 /// Synchronous backend stop shared by `shutdown_sync` (no async runtime when
@@ -1102,15 +1208,49 @@ fn stop_backend_sync(runner: &Arc<Runner>) {
 }
 
 /// Answers a pending SSH host-key prompt (`accept` = Masuk / Percaya).
-pub fn answer_hostkey(app: &AppHandle, accept: bool) -> Result<(), String> {
-    let runner = app.try_state::<Tunnel>().map(|t| t.0.clone()).ok_or("tunnel belum siap")?;
-    let pending = runner.pending_hostkey.lock().expect("tunnel prompt poisoned").take();
-    let Some(pending) = pending else {
+/// When profile_id is omitted the first pending prompt is answered.
+pub fn answer_hostkey(app: &AppHandle, profile_id: Option<&str>, accept: bool) -> Result<(), String> {
+    let tunnel = app.try_state::<Tunnel>().ok_or("tunnel belum siap")?;
+    let runners: Vec<Arc<Runner>> = match profile_id.filter(|id| !id.is_empty()) {
+        Some(id) => tunnel.0.get(id).into_iter().collect(),
+        None => tunnel.0.all().into_iter().map(|(_, r)| r).collect(),
+    };
+    let mut found: Option<(Arc<Runner>, PendingHostkey)> = None;
+    for runner in runners {
+        let pending = runner.pending_hostkey.lock().expect("tunnel prompt poisoned").take();
+        if let Some(pending) = pending {
+            found = Some((runner, pending));
+            break;
+        }
+    }
+    let Some((runner, pending)) = found else {
         return Err("tidak ada konfirmasi fingerprint yang tertunda".into());
     };
     write_hostkey_answer(&pending.askpass_dir, accept).map_err(|e| e.to_string())?;
+    if !accept {
+        // Rejecting the fingerprint stops that profile's tunnel.
+        let app = app.clone();
+        let id = pending.prompt.profile_id.clone();
+        tauri::async_runtime::spawn(async move {
+            disconnect_profile(&app, &id).await;
+        });
+    }
+    let _ = runner;
     let _ = app.emit("vps:hostkey-prompt", Option::<HostkeyPrompt>::None);
     Ok(())
+}
+
+/// Pending host-key prompts (one per connecting SSH profile).
+pub fn pending_prompts(app: &AppHandle) -> Vec<HostkeyPrompt> {
+    let Some(tunnel) = app.try_state::<Tunnel>() else {
+        return Vec::new();
+    };
+    tunnel
+        .0
+        .all()
+        .into_iter()
+        .filter_map(|(_, r)| r.pending_prompt())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1164,6 +1304,7 @@ mod tests {
             key_path: String::new(),
             local_port: 0,
             secret_enc: None,
+            ..VpsProfile::default()
         }
     }
 

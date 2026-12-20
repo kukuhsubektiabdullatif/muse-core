@@ -387,3 +387,70 @@ mana yang masih banyak.
   resets on Dec 27 / Additional tokens 0% used (1B tokens left), akun tanpa
   login tetap "—") · scheduler memuat ulang snapshot basi otomatis (updatedAt
   diperbarui setelah start) · data uji `accounts.json` dipulihkan.
+
+## Refactor VPS ke model pool per akun (permintaan user)
+
+Arah baru: VPS tidak lagi satu rute global di atas semua akun, melainkan
+**per akun seperti proxy pool**. Tiap profil VPS bisa dipakai 1/2/3/.../10
+akun sesuai pilihan pengguna, dengan **lock** (hanya akun itu yang boleh
+memakai) dan **non-lock** (boleh dipakai bersama akun lain), plus status
+terpakai/oleh siapa - persis semantik `ProxyStore`.
+
+- **Model data**: `VpsProfile` (`vps.rs`) mendapat `lockAt`, `lockWaktu`,
+  `dipakaiOleh`, `dipakai` (persisted di `vps.json`, serde default agar file
+  lama tetap terbaca); `Account` (`accounts.rs`) mendapat `vpsId` (opsional,
+  `None` = tanpa VPS). Store: `available_for`, `assign(profil, akun, lock)`,
+  `set_lock` (tolak bila dipakai >1 akun), `release_account`,
+  `release_account_except`, `retain_accounts` (dipanggil saat start),
+  `delete` menolak profil yang masih dipakai/dikunci atau tunnelnya hidup.
+  Tes Rust baru `binding_is_shared_unless_locked` (total 87 lulus).
+- **Runner multi-tunnel** (`tunnel.rs`): `Tunnels` map `profileId -> Runner`
+  (status/backend/port/backoff/hostkey/auto-retry masing-masing); `vps_connect`
+  menyambung profil tertentu, `vps_disconnect(id?)` memutus satu profil atau
+  semua, `vps_status(id?)`, `vps_statuses` mengembalikan status semua runner,
+  hostkey prompt per profil (`profile_id` di `vps_answer_hostkey`, pending
+  prompt tersimpan per profil), `supervisor_tick` memeriksa tiap runner
+  (sleep/resume, health check port, retry), autoConnect saat start menyambung
+  semua profil yang terikat akun. `vps.json` tetap kompatibel.
+- **Rute per akun** (`route.rs`, `windows.rs`): `account_route(akun)` =
+  `Route::Vps(port)` bila profil yang terikat ke akun itu sedang online, kalau
+  tidak jatuh ke relay proxy pool / langsung milik akun itu sendiri. `view_args`
+  memakai rute per akun. `route::sync_route` hanya membuka ulang
+  (`reopen_accounts_for_route`) akun-akun yang terikat ke profil yang status
+  online-nya berubah - akun lain tidak ikut ter-reload. `gate_for(akun)` dan
+  `is_blocked(akun)`: "Wajib lewat VPS" sekarang per akun (hanya akun yang
+  terikat ke profil VPS offline yang diblokir; akun tanpa VPS tetap jalan).
+  `tabs.rs`/`monitor.rs` memarkir/menolak view hanya untuk akun yang blocked.
+- **Command** (`main.rs`): `accounts_assign_vps(id, vpsId?, lock)` (pindah
+  profil melepas ikatan lama; lock ditolak bila profil sedang dishare akun lain
+  dengan alasan `shared`/`held`; mengembalikan `{ ok, account, vps }`),
+  `vps_set_lock(id, lock)`, `vps_statuses`. Menghapus akun melepas ikatan/lock
+  VPS-nya; `retain_accounts` membersihkan ikatan yatim saat start.
+- **UI**: `App.tsx` menyimpan `vpsStatuses` (map status per profil dari
+  `vps_statuses` + event `vps:status-changed`), `vpsRouteFor(accountId)` untuk
+  chip header tab/panel (hanya akun itu yang menampilkan `<host> · VPS`),
+  banner gate untuk akun terblokir (tombol menyambung profil akun itu).
+  `VpsPanel.tsx`: tabel profil dengan kolom **Dipakai** (nama akun), tombol
+  **kunci/buka** (`pool-lock`; tooltip nama akun + waktu), tombol
+  connect/disconnect per profil, error per profil, dan aksi hapus dinonaktifkan
+  saat profil dipakai/dikunci. `VpsQuickSection.tsx` di popup Connection/Change
+  IP menjadi editor rute VPS **akun itu**: select profil (yang dikunci akun
+  lain tidak ditawarkan; label `[Lock]`), status pemakaian, switch
+  **Kunci VPS ke akun ini**, tombol Sambungkan/Putuskan, tombol
+  Terapkan/Lepas VPS. `SlotPanel.tsx`: kartu & detail menampilkan jalur VPS
+  akun + editor assign/lock di detail slot. `ProxyChip`/`TabBar`/`PanelHeaders`
+  memakai rute per akun. Teks i18n ID/EN diperbarui (tidak lagi menyebut
+  "global"). `VpsSettingsSection` memakai status per profil.
+- ✓ `cargo test` (87 lulus) · `npm run build` (+ `tsc --noEmit`) · smoke CDP
+  dengan dua proxy SOCKS5 lokal sementara (port 18080/18081): assign profil
+  A ke Wakwaw + sambung, assign A juga ke Akun 2 (dipakai 2 akun), lock saat
+  dishare ditolak, pindah Akun 2 ke profil B (A lepas dari Akun 2), lock A
+  berhasil (`lockAt`, `lockWaktu`), Akun 2 ditolak `held` untuk profil A,
+  dua tunnel online bersamaan dengan port berbeda, chip tab per akun
+  (`127.0.0.1 · VPS` untuk masing-masing profil), popup Change IP menampilkan
+  blok VPS akun itu (opsi A tanpa lock di Akun 2), disconnect profil B dari
+  popup -> chip Akun 2 kembali `Direct` sementara Wakwaw tetap VPS, lepas VPS
+  -> `free`, lock/unlock dari tabel VPS, gate `required` per akun (Akun 2
+  ditolak + banner menyebut profil Tes B, tombol banner menyambung profil dan
+  chip kembali VPS), lock/unlock/assign/lepas dari detail slot; `vps.json` uji
+  dihapus dan `accounts.json` dipulihkan.

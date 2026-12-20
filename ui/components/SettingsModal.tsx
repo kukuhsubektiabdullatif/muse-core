@@ -7,10 +7,10 @@ import { VpsSettingsSection } from './VpsSettingsSection'
 type Props = {
   onClose: () => void
   vps: VpsState
-  vpsStatus: VpsTunnelStatus
+  vpsStatuses: Record<string, VpsTunnelStatus>
   accounts: Account[]
   onVps: (next: VpsState) => void
-  onStatus: (next: VpsTunnelStatus) => void
+  onStatuses: () => void
 }
 
 const THEMES: { value: ThemeMode; key: 'themeDark' | 'themeLight' | 'themeSystem' }[] = [
@@ -24,7 +24,7 @@ const LANGS: { value: AppSettings['language']; key: 'languageId' | 'languageEn' 
   { value: 'en', key: 'languageEn' }
 ]
 
-export function SettingsModal({ onClose, vps, vpsStatus, accounts, onVps, onStatus }: Props): JSX.Element {
+export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onStatuses }: Props): JSX.Element {
   const { t } = useI18n()
   const [settings, setSettings] = useState<AppSettings>({
     notificationsEnabled: true,
@@ -131,10 +131,10 @@ export function SettingsModal({ onClose, vps, vpsStatus, accounts, onVps, onStat
 
         <VpsSettingsSection
           vps={vps}
-          status={vpsStatus}
+          statuses={vpsStatuses}
           accounts={accounts}
           onVps={onVps}
-          onStatus={onStatus}
+          onStatuses={onStatuses}
         />
 
         <div className="settings-section about-section">

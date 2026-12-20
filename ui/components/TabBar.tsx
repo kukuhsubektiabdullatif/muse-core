@@ -15,8 +15,8 @@ type Props = {
   onChangeIp: (accountId: string) => void
   /** Account ids that are on a pool entry (not the direct connection). */
   proxied: Set<string>
-  /** Online VPS tunnel route (wins over every account's pool proxy). */
-  vpsRoute?: ViewVpsRoute | null
+  /** Per-account online VPS route (online profile bound to that account). */
+  vpsRouteFor: (accountId: string) => ViewVpsRoute | null
 }
 
 function initial(label: string): string {
@@ -31,7 +31,7 @@ export function TabBar({
   onReorder,
   onChangeIp,
   proxied,
-  vpsRoute
+  vpsRouteFor
 }: Props): JSX.Element {
   const { t } = useI18n()
   const stripRef = useRef<HTMLDivElement>(null)
@@ -131,7 +131,7 @@ export function TabBar({
               asSpan
               proxy={tab.proxy}
               hasProxy={proxied.has(tab.accountId)}
-              vps={vpsRoute}
+              vps={vpsRouteFor(tab.accountId)}
               onChangeIp={() => onChangeIp(tab.accountId)}
             />
             <span

@@ -9,15 +9,17 @@ type Props = {
   accountId: string
   /** Entry the account uses now (null = direct connection). */
   currentProxyId: string | null
-  /** Global VPS route shown in the same popup (Gemuse has both choices). */
+  /** VPS profile the account is bound to now (null = none). */
+  currentVpsId: string | null
+  /** Per-account VPS route shown in the same popup (like the proxy pool). */
   vps: VpsState
-  vpsStatus: VpsTunnelStatus
+  statuses: Record<string, VpsTunnelStatus>
   onVps: (next: VpsState) => void
-  onVpsStatus: (next: VpsTunnelStatus) => void
+  onStatuses: () => void
   onClose: () => void
   onDone: (res: ChangeProxyResult) => void
-  /** The VPS tunnel came online: the route switched globally. */
-  onVpsConnected: () => void
+  /** The account's VPS binding changed. */
+  onAssigned: () => void
 }
 
 /**
@@ -35,13 +37,14 @@ type Props = {
 export function ChangeProxyModal({
   accountId,
   currentProxyId,
+  currentVpsId,
   vps,
-  vpsStatus,
+  statuses,
   onVps,
-  onVpsStatus,
+  onStatuses,
   onClose,
   onDone,
-  onVpsConnected
+  onAssigned
 }: Props): JSX.Element {
   const { t } = useI18n()
   const [entries, setEntries] = useState<ProxyEntryView[] | null>(null)
@@ -189,11 +192,13 @@ export function ChangeProxyModal({
         </div>
 
         <VpsQuickSection
+          accountId={accountId}
+          currentVpsId={currentVpsId}
           vps={vps}
-          status={vpsStatus}
+          statuses={statuses}
           onVps={onVps}
-          onStatus={onVpsStatus}
-          onConnected={onVpsConnected}
+          onStatuses={onStatuses}
+          onAssigned={onAssigned}
         />
       </div>
     </div>

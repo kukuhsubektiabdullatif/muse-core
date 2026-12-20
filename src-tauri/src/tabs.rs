@@ -813,15 +813,23 @@ pub fn place(app: &AppHandle) {
         return;
     }
 
-    // "Wajib lewat VPS" blocked: every view is parked (none is shown/loaded),
-    // so a blocked tab never paints over the renderer's banner.
-    if crate::route::gate(app).is_err() {
-        for id in tabs.ids() {
-            if let Some(view) = find_view(app, &id) {
+    // Tabs whose account is blocked ("Wajib lewat VPS" with its bound VPS
+    // profile offline) are parked (none is shown/loaded), so a blocked tab
+    // never paints over the renderer's banner; the other accounts keep theirs.
+    let blocked_tabs: Vec<String> = {
+        let store = tabs.tabs.lock().expect("tabs poisoned");
+        store
+            .iter()
+            .filter(|t| t.blocked || crate::route::is_blocked(app, &t.account_id))
+            .map(|t| t.id.clone())
+            .collect()
+    };
+    if !blocked_tabs.is_empty() {
+        for id in &blocked_tabs {
+            if let Some(view) = find_view(app, id) {
                 park_child(&view);
             }
         }
-        return;
     }
 
     if !split {
@@ -837,8 +845,10 @@ pub fn place(app: &AppHandle) {
             height: content_h,
         };
         if let Some(active_id) = active_id.as_deref() {
-            if let Some(view) = find_view(app, active_id) {
-                place_at(&view, cell);
+            if !blocked_tabs.iter().any(|b| b == active_id) {
+                if let Some(view) = find_view(app, active_id) {
+                    place_at(&view, cell);
+                }
             }
         }
         // Park all other tabs
@@ -857,6 +867,12 @@ pub fn place(app: &AppHandle) {
     let panel_ids: Vec<String> = tabs.panel_ids();
     let geometry = compute_panel_geometry(app, &panel_ids);
     for id in &panel_ids {
+        if blocked_tabs.iter().any(|b| b == id) {
+            if let Some(view) = find_view(app, id) {
+                park_child(&view);
+            }
+            continue;
+        }
         if let Some((x, y, width, height)) = geometry.get(id) {
             if let Some(view) = find_view(app, id) {
                 // Split view: starts below panel header (32px), full panel width
@@ -1234,7 +1250,7 @@ fn create_view(app: &AppHandle, tab_id: &str) {
         return;
     };
     // Blocked ("Wajib lewat VPS"): no Muse view until the tunnel is online.
-    if entry.blocked {
+    if entry.blocked || crate::route::is_blocked(app, &entry.account_id) {
         return;
     }
     // Born parked, at a real size: the page loads with a viewport, and a 1x1
@@ -1420,7 +1436,11 @@ fn reconcile(app: &AppHandle) {
         // Blocked tabs ("Wajib lewat VPS") stay headers only.
         let blocked: Vec<String> = {
             let store = tabs.tabs.lock().expect("tabs poisoned");
-            store.iter().filter(|t| t.blocked).map(|t| t.id.clone()).collect()
+            store
+                .iter()
+                .filter(|t| t.blocked || crate::route::is_blocked(&handle, &t.account_id))
+                .map(|t| t.id.clone())
+                .collect()
         };
         if let Some(id) = ids
             .iter()
@@ -1515,7 +1535,6 @@ pub async fn open(app: &AppHandle, account_id: &str) -> Result<String, String> {
 /// profile and relay arguments, current URL of the source view, placed next to
 /// it. The copy becomes the focused tab; in split mode it joins the grid.
 fn duplicate(app: &AppHandle, tab_id: &str) -> Result<String, String> {
-    crate::route::gate(app)?;
     let tabs = app.try_state::<Tabs>().ok_or("aplikasi belum siap")?;
     let (account_id, url, args, data_dir) = {
         let store = tabs.tabs.lock().expect("tabs poisoned");
@@ -1524,6 +1543,7 @@ fn duplicate(app: &AppHandle, tab_id: &str) -> Result<String, String> {
         let url = source.url.clone();
         (source.account_id.clone(), url, source.args.clone(), source.data_dir.clone())
     };
+    crate::route::gate_for(app, &account_id)?;
     let number = tabs.next.fetch_add(1, Ordering::SeqCst) + 1;
     let id = format!("tab-{number}");
     let entry = TabEntry {
@@ -1803,7 +1823,7 @@ pub async fn tabs_open(app: AppHandle, id: String) -> Result<String, String> {
     if !account.siap {
         return Err("akun belum siap".into());
     }
-    crate::route::gate(&app)?;
+    crate::route::gate_for(&app, &id)?;
     open(&app, &id).await
 }
 
@@ -1821,7 +1841,7 @@ pub async fn tabs_new(app: AppHandle, account_id: String) -> Result<String, Stri
     if account.asleep {
         return Ok(String::new());
     }
-    crate::route::gate(&app)?;
+    crate::route::gate_for(&app, &account_id)?;
     // Electron `newTabFor` -> `tabs:duplicate(accountId)`: a new tab (copy of
     // the account's current tab URL), not a focus of the existing one.
     if let Some(tab_id) = app.try_state::<Tabs>().and_then(|tabs| tabs.tab_for(&account_id)) {

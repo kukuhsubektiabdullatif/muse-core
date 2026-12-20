@@ -122,6 +122,8 @@ export type Account = {
   asleep: boolean
   /** Proxy pool entry held by this account (`null` = direct connection). */
   proxyId: string | null
+  /** VPS profile this account routes through (`null` = pool/direct only). */
+  vpsId: string | null
   /** `false` while the add-account popup is still open: the account is hidden. */
   siap: boolean
 }
@@ -291,6 +293,14 @@ export type VpsProfileView = {
   localPort: number
   /** A password/secret is stored (the value itself is never sent here). */
   hasSecret: boolean
+  /** Account that locked this VPS to itself (exclusive, like the proxy pool). */
+  lockAt: string | null
+  /** ISO time the lock was turned on. */
+  lockWaktu: string | null
+  /** Accounts currently using this VPS (an unlocked one may be shared). */
+  dipakaiOleh: string[]
+  /** Latest/primary account using it. */
+  dipakai: string | null
 }
 
 /** Whole `vps.json` state as seen by the UI. */
@@ -325,6 +335,11 @@ export type VpsTunnelStatus = {
   port: number | null
   error: string | null
 }
+
+/** Result of `accounts_assign_vps`. */
+export type AssignVpsResult =
+  | { ok: true; account: Account; vps: VpsState }
+  | { ok: false; reason: 'missing' | 'missing-vps' | 'held' }
 
 /** Pending SSH host-key confirmation (`vps:hostkey-prompt`). */
 export type VpsHostkeyPrompt = {

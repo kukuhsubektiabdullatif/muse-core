@@ -128,6 +128,8 @@ pub struct Account {
     pub asleep: bool,
     /// Proxy pool entry held by this account (`None` = direct connection).
     pub proxy_id: Option<String>,
+    /// VPS profile routed by this account (`None` = pool/direct only).
+    pub vps_id: Option<String>,
     /// `false` while the add-account popup is still open: not listed, no tab.
     pub siap: bool,
 }
@@ -153,6 +155,7 @@ impl Default for Account {
             unread: 0,
             asleep: false,
             proxy_id: None,
+            vps_id: None,
             siap: true,
         }
     }
@@ -259,6 +262,7 @@ pub struct AccountPatch {
     pub unread: Option<i32>,
     pub asleep: Option<bool>,
     pub proxy_id: Option<Option<String>>,
+    pub vps_id: Option<Option<String>>,
     pub siap: Option<bool>,
 }
 
@@ -426,6 +430,9 @@ impl AccountStore {
         }
         if let Some(v) = patch.proxy_id {
             account.proxy_id = v;
+        }
+        if let Some(v) = patch.vps_id {
+            account.vps_id = v;
         }
         if let Some(v) = patch.siap {
             account.siap = v;

@@ -11,10 +11,19 @@ type Confirm = { kind: 'delete' } | { kind: 'clear-secret' } | null
 
 type Props = {
   vps: VpsState
-  status: VpsTunnelStatus
+  /** Live tunnel status per VPS profile (profileId -> status). */
+  statuses: Record<string, VpsTunnelStatus>
   accounts: Account[]
   onVps: (next: VpsState) => void
-  onStatus: (next: VpsTunnelStatus) => void
+  onStatuses: () => void
+}
+
+const OFF_STATUS: VpsTunnelStatus = {
+  state: 'off',
+  profileId: null,
+  host: null,
+  port: null,
+  error: null
 }
 
 const MODE_LABEL: Record<VpsProfileView['mode'], 'vpsModeSsh' | 'vpsModeSocks' | 'vpsModeHttp'> = {
@@ -40,24 +49,27 @@ const STATE_LABEL: Record<VpsTunnelStatus['state'], 'vpsOnline' | 'vpsConnecting
  */
 export function VpsSettingsSection({
   vps,
-  status,
+  statuses,
   accounts,
   onVps,
-  onStatus
+  onStatuses
 }: Props): JSX.Element {
   const { t } = useI18n()
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
-  const online = status.state === 'online'
   const selected = useMemo(
     () => vps.profiles.find((p) => p.id === vps.selected) ?? null,
     [vps]
   )
+  const status = selected ? statuses[selected.id] ?? OFF_STATUS : OFF_STATUS
+  const online = status.state === 'online'
+  /** Any account is actually bound to a VPS profile (uses the VPS route). */
   const usingVps = useMemo(() => {
-    return accounts.some((a) => a.siap && !a.asleep)
+    return accounts.some((a) => a.siap && !a.asleep && !!a.vpsId)
   }, [accounts])
+  const anyTunnel = useMemo(() => Object.values(statuses).some((st) => st.state === 'online'), [statuses])
 
   const disconnect = useCallback(async () => {
     if (busy) return
@@ -65,14 +77,14 @@ export function VpsSettingsSection({
     setNote(null)
     try {
       await window.muse.disconnectVps()
-      onStatus(await window.muse.getVpsStatus())
+      onStatuses()
       setNote({ kind: 'ok', text: t.vpsCleared })
     } catch (err) {
       setNote({ kind: 'err', text: String(err) })
     } finally {
       setBusy(false)
     }
-  }, [busy, onStatus, t])
+  }, [busy, onStatuses, t])
 
   const clearSecret = useCallback(async () => {
     if (busy || !vps.selected) return
@@ -115,7 +127,7 @@ export function VpsSettingsSection({
         <button
           type="button"
           className="pool-import-toggle"
-          disabled={busy || (!online && !usingVps)}
+          disabled={busy || (!online && !usingVps && !anyTunnel)}
           title={t.vpsClearHint}
           onClick={() => setConfirm({ kind: 'delete' })}
         >

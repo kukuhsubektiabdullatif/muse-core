@@ -10,8 +10,8 @@ type Props = {
   onChangeIp: (accountId: string) => void
   /** Account ids that are on a pool entry (not the direct connection). */
   proxied: Set<string>
-  /** Online VPS tunnel route (wins over every account's pool proxy). */
-  vpsRoute?: ViewVpsRoute | null
+  /** Per-account online VPS route (online profile bound to that account). */
+  vpsRouteFor: (accountId: string) => ViewVpsRoute | null
 }
 
 function initial(label: string): string {
@@ -28,7 +28,7 @@ export function PanelHeaders({
   onClosePanel,
   onChangeIp,
   proxied,
-  vpsRoute
+  vpsRouteFor
 }: Props): JSX.Element {
   const { t } = useI18n()
   return (
@@ -53,7 +53,7 @@ export function PanelHeaders({
             compact
             proxy={panel.proxy}
             hasProxy={proxied.has(panel.accountId)}
-            vps={vpsRoute}
+            vps={vpsRouteFor(panel.accountId)}
             onChangeIp={() => onChangeIp(panel.accountId)}
           />
           <button

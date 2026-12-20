@@ -4,18 +4,20 @@ import { useI18n } from '../I18nContext'
 import { VpsQuickSection } from './VpsQuickSection'
 
 type Props = {
+  /** New account the connection popup is being set up for. */
+  accountId: string
   onClose: () => void
   /** Next without proxy: the account is kept and opens on the direct connection. */
   onDirect: () => void
   /** Confirm: the account is connected through the chosen pool entry (+ lock). */
   onConfirm: (proxyId: string, lock: boolean) => void
-  /** Global VPS route shown in the same popup (Gemuse has both choices). */
+  /** Per-account VPS route shown in the same popup (like the proxy pool). */
   vps: VpsState
-  vpsStatus: VpsTunnelStatus
+  statuses: Record<string, VpsTunnelStatus>
   onVps: (next: VpsState) => void
-  onVpsStatus: (next: VpsTunnelStatus) => void
-  /** The VPS tunnel came online: reopen the created account on the VPS route. */
-  onVpsConnected: () => void
+  onStatuses: () => void
+  /** VPS binding of the account changed. */
+  onAssigned: () => void
 }
 
 /**
@@ -31,14 +33,15 @@ type Props = {
  *   confirming, or see that the VPS route already wins over the pool).
  */
 export function ProxySetupModal({
+  accountId,
   onClose,
   onDirect,
   onConfirm,
   vps,
-  vpsStatus,
+  statuses,
   onVps,
-  onVpsStatus,
-  onVpsConnected
+  onStatuses,
+  onAssigned
 }: Props): JSX.Element {
   const { t } = useI18n()
   const [entries, setEntries] = useState<ProxyEntryView[] | null>(null)
@@ -193,11 +196,13 @@ export function ProxySetupModal({
         </div>
 
         <VpsQuickSection
+          accountId={accountId}
+          currentVpsId={null}
           vps={vps}
-          status={vpsStatus}
+          statuses={statuses}
           onVps={onVps}
-          onStatus={onVpsStatus}
-          onConnected={onVpsConnected}
+          onStatuses={onStatuses}
+          onAssigned={onAssigned}
         />
       </div>
     </div>

@@ -40,13 +40,9 @@ impl Monitor {
     /// Brings the set of hidden tabs in line with the current account list
     /// (Electron `AccountMonitor.start`).
     pub fn start(&self, app: &AppHandle) {
-        // "Wajib lewat VPS": no hidden Muse view while the tunnel is offline
-        // (it would load through the pool relay/direct route). Everything
-        // stops here and comes back when the route is allowed again.
-        if crate::route::gate(app).is_err() {
-            self.destroy_all(app);
-            return;
-        }
+        // "Wajib lewat VPS": an account bound to an offline VPS profile (while
+        // `required` is on) keeps no hidden Muse view - it would load through
+        // the pool relay/direct route. Others keep monitoring.
         let Some(store) = app.try_state::<Accounts>() else {
             return;
         };
@@ -69,7 +65,12 @@ impl Monitor {
             .unwrap_or_default();
         let wanted: Vec<Account> = accounts
             .into_iter()
-            .filter(|a| a.logged_in && !a.asleep && !open_in_tab.iter().any(|id| id == &a.id))
+            .filter(|a| {
+                a.logged_in
+                    && !a.asleep
+                    && !open_in_tab.iter().any(|id| id == &a.id)
+                    && !crate::route::is_blocked(app, &a.id)
+            })
             .collect();
 
         // Stop monitoring accounts that are gone, logged out, asleep, or now
@@ -152,7 +153,7 @@ impl Monitor {
 
     /// Is this account still logged in, awake and not open in a tab?
     fn is_wanted(&self, app: &AppHandle, account_id: &str) -> bool {
-        if crate::route::gate(app).is_err() {
+        if crate::route::is_blocked(app, account_id) {
             return false;
         }
         let Some(store) = app.try_state::<Accounts>() else {

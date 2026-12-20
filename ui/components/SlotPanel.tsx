@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Account, SlotStatus } from '../types'
+import type { Account, SlotStatus, VpsState, VpsTunnelStatus } from '../types'
 import { SLOT_STATUSES } from '../types'
 import { useI18n } from '../I18nContext'
 import { AVATAR_COLOR_IDS, AVATAR_COLOR_HEX, avatarColorHex, avatarImage, fileToJpegDataUrl, initialOf } from '../avatar'
@@ -24,6 +24,11 @@ type Props = {
   onToggleSleep: (id: string) => void
   /** Inline rename (double-click name / ✎). */
   onCommitEdit: (id: string, label: string) => void
+  /** VPS profiles + live statuses (assign a VPS profile to an account). */
+  vps: VpsState
+  vpsStatuses: Record<string, VpsTunnelStatus>
+  onVps: (next: VpsState) => void
+  onVpsStatuses: () => void
   onClose: () => void
 }
 
@@ -73,9 +78,16 @@ export function SlotPanel({
   onRemove,
   onToggleSleep,
   onCommitEdit,
+  vps,
+  vpsStatuses,
+  onVps,
+  onVpsStatuses,
   onClose
 }: Props): JSX.Element {
   const { t, lang } = useI18n()
+  const [vpsPick, setVpsPick] = useState('')
+  const [vpsLock, setVpsLock] = useState(false)
+  const [vpsNote, setVpsNote] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('')
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>('all')
@@ -111,6 +123,48 @@ export function SlotPanel({
     () => (selectedId ? accounts.find((a) => a.id === selectedId) ?? null : null),
     [accounts, selectedId]
   )
+
+  const profileName = (id: string | null | undefined): string => {
+    if (!id) return ''
+    return vps.profiles.find((p) => p.id === id)?.name ?? id
+  }
+
+  // Follow the selected account's VPS binding in the detail slash editor.
+  useEffect(() => {
+    if (!selected) return
+    setVpsPick(selected.vpsId ?? '')
+    const bound = vps.profiles.find((p) => p.id === selected.vpsId)
+    setVpsLock(bound?.lockAt === selected.id)
+    setVpsNote(null)
+  }, [selected?.id, selected?.vpsId, vps.profiles])
+
+  /** Applies (or clears) the account's VPS profile (+ lock like the pool). */
+  const applyVps = async (): Promise<void> => {
+    if (!selected || busy) return
+    setBusy(true)
+    setVpsNote(null)
+    try {
+      const res = await window.muse.assignAccountVps(selected.id, vpsPick || null, !!vpsPick && vpsLock)
+      if (!res.ok) {
+        setVpsNote(
+          res.reason === 'held'
+            ? t.changeVpsHeld
+            : res.reason === 'missing-vps'
+              ? t.changeVpsEmpty
+              : t.changeVpsPick
+        )
+        return
+      }
+      onVps(res.vps)
+      onAccounts(accounts.map((a) => (a.id === res.account.id ? res.account : a)))
+      setVpsNote(vpsPick ? t.changeVpsAssigned : t.changeVpsReleased)
+      onVpsStatuses()
+    } catch (err) {
+      setVpsNote(String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   useEffect(() => {
     if (selected) setDraftName(selected.label)
@@ -593,6 +647,14 @@ export function SlotPanel({
                           <span className="slot-session-value">{fmtTime(account.lastOpenedAt)}</span>
                         </div>
                         <div className="slot-session-row">
+                          <span className="slot-session-label">{t.slotVpsRoute}</span>
+                          <span className="slot-session-value">
+                            {account.vpsId
+                              ? `${profileName(account.vpsId)}${(vpsStatuses[account.vpsId]?.state ?? 'off') === 'online' ? ` · ${t.vpsOnline}` : ''}`
+                              : t.slotVpsRouteAuto}
+                          </span>
+                        </div>
+                        <div className="slot-session-row">
                           <span className="slot-session-label">{t.slotPoolRoute}</span>
                           <span className="slot-session-value">
                             {account.proxyId ? t.slotViaProxy : t.slotViaDirect}
@@ -859,7 +921,75 @@ export function SlotPanel({
               </div>
               <div className="slot-info-row">
                 <span className="slot-info-label">{t.slotVpsRoute}</span>
-                <span>{t.slotVpsRouteAuto}</span>
+                <span>
+                  {selected.vpsId
+                    ? `${profileName(selected.vpsId)}${(vpsStatuses[selected.vpsId]?.state ?? 'off') === 'online' ? ` · ${t.vpsOnline}` : ''}`
+                    : t.slotVpsRouteAuto}
+                </span>
+              </div>
+              <div className="slot-vps-editor">
+                <label className="modal-field-label" htmlFor="slot-vps-profile">{t.vpsAssignTitle}</label>
+                <div className="slot-inline-row">
+                  <select
+                    id="slot-vps-profile"
+                    className="modal-input modal-select"
+                    value={vpsPick}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const next = e.target.value
+                      setVpsPick(next)
+                      setVpsNote(null)
+                      const p = vps.profiles.find((pr) => pr.id === next)
+                      setVpsLock(p?.lockAt === selected.id)
+                    }}
+                  >
+                    <option value="">{t.changeVpsNone}</option>
+                    {vps.profiles
+                      .filter((p) => !p.lockAt || p.lockAt === selected.id)
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {`${p.name} - ${p.mode === 'ssh' ? t.vpsModeSsh : p.mode === 'socks' ? t.vpsModeSocks : t.vpsModeHttp} - ${p.host}`}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                {vps.profiles.length === 0 ? <div className="modal-hint">{t.changeVpsEmpty}</div> : null}
+                {vpsPick ? (
+                  <div className="popup-lock-row">
+                    <div className="popup-lock-text">
+                      <span className="popup-lock-label">{t.changeVpsLock}</span>
+                      <span className="popup-lock-hint">{t.changeVpsLockHint}</span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={vpsLock}
+                      aria-label={t.changeVpsLock}
+                      className={`popup-switch ${vpsLock ? 'on' : ''}`}
+                      disabled={busy}
+                      onClick={() => setVpsLock((v) => !v)}
+                    >
+                      <span className="popup-switch-knob" />
+                    </button>
+                  </div>
+                ) : null}
+                <div className="slot-inline-row">
+                  <button
+                    type="button"
+                    className="modal-btn ghost"
+                    disabled={
+                      busy ||
+                      (vpsPick === (selected.vpsId ?? '') &&
+                        (vpsPick === '' ||
+                          vpsLock ===
+                            (vps.profiles.find((p) => p.id === selected.vpsId)?.lockAt === selected.id)))
+                    }
+                    onClick={() => void applyVps()}
+                  >
+                    {vpsPick ? t.changeVpsAssign : t.changeVpsRelease}
+                  </button>
+                </div>
+                {vpsNote ? <div className="modal-hint">{vpsNote}</div> : null}
               </div>
               <div className="slot-info-row">
                 <span className="slot-info-label">{t.slotPoolRoute}</span>

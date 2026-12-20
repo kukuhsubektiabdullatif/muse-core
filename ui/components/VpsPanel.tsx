@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import type {
+  Account,
   VpsAuth,
   VpsExitIpResult,
   VpsInput,
@@ -10,12 +11,24 @@ import type {
 } from '../types'
 import { useI18n } from '../I18nContext'
 
+const OFF_STATUS: VpsTunnelStatus = {
+  state: 'off',
+  profileId: null,
+  host: null,
+  port: null,
+  error: null
+}
+
 type Props = {
   /** Current VPS state (profiles + settings), owned by App. */
   vps: VpsState
-  status: VpsTunnelStatus
+  /** Live status per profile id (profiles without a runner = off). */
+  statuses: Record<string, VpsTunnelStatus>
+  /** Accounts (to show which account uses/locks a profile). */
+  accounts: Account[]
   onVps: (next: VpsState) => void
-  onStatus: (next: VpsTunnelStatus) => void
+  /** Re-reads the live status map after connect/disconnect. */
+  onStatuses: () => void
   onClose: () => void
 }
 
@@ -82,14 +95,14 @@ type Confirm =
  * pool, an "Add VPS" button that opens the profile form in a popup, the
  * tunnel status/path and the global "Wajib lewat VPS" / "autoConnect" switches.
  */
-export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.Element {
+export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }: Props): JSX.Element {
   const { t } = useI18n()
   const [editing, setEditing] = useState<{ id: string | null } | null>(null)
   const [form, setForm] = useState<Form>(emptyForm)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [panelNote, setPanelNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
-  const [exitIp, setExitIp] = useState<VpsExitIpResult | null>(null)
+  const [exitIp, setExitIp] = useState<{ id: string; res: VpsExitIpResult } | null>(null)
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [showSecret, setShowSecret] = useState(false)
   // Impor Webshare (fitur #2): API key hanya hidup di state lokal popup ini
@@ -100,13 +113,31 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
   const [webshareBusy, setWebshareBusy] = useState(false)
   const [webshareNote, setWebshareNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
-  const online = status.state === 'online'
-  const connecting = status.state === 'connecting'
-  const tunnelBusy = online || connecting
-  const activeName = useMemo(() => {
-    const id = status.profileId ?? vps.selected
-    return vps.profiles.find((p) => p.id === id)?.name ?? ''
-  }, [status.profileId, vps.profiles, vps.selected])
+  const online = vps.profiles.some((p) => (statuses[p.id] ?? OFF_STATUS).state === 'online')
+
+  const statusOf = useCallback(
+    (id: string): VpsTunnelStatus => statuses[id] ?? OFF_STATUS,
+    [statuses]
+  )
+  /** First profile online (or connecting): shown on the path/banner. */
+  const activeProfile = useMemo(() => {
+    const onlineOne = vps.profiles.find((p) => statusOf(p.id).state === 'online')
+    if (onlineOne) return onlineOne
+    return vps.profiles.find((p) => statusOf(p.id).state === 'connecting') ?? null
+  }, [vps.profiles, statusOf])
+  const activeStatus = activeProfile ? statusOf(activeProfile.id) : OFF_STATUS
+  const activeName = activeProfile?.name ?? ''
+  const connecting = activeStatus.state === 'connecting'
+
+  const accountLabel = useCallback(
+    (id: string): string => {
+      const found = accounts.find((a) => a.id === id)
+      return found ? found.label || found.id : id
+    },
+    [accounts]
+  )
+  const accountNames = (ids: string[]): string => ids.map(accountLabel).join(', ')
+
   const selectedProfile = useMemo(
     () => vps.profiles.find((p) => p.id === form.id) ?? null,
     [vps, form.id]
@@ -235,13 +266,13 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
           const target = saved?.id ?? form.id
           if (target) {
             try {
-              const st = await window.muse.connectVps(target)
-              onStatus(st)
+              await window.muse.connectVps(target)
+              onStatuses()
               setEditing(null)
             } catch (err) {
               // Keep the profile saved even when connecting failed (bad
               // password, unreachable host, canceled fingerprint...).
-              onStatus(await window.muse.getVpsStatus())
+              onStatuses()
               setNote({ kind: 'err', text: String(err) })
             }
           } else {
@@ -258,52 +289,69 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [busy, form, vps.profiles, onVps, onStatus, t]
+    [busy, form, vps.profiles, onVps, onStatuses, t]
   )
 
   /** Row/banner connect for a specific profile. */
   const connectProfile = async (id: string): Promise<void> => {
-    if (busy) return
+    if (busy || !id) return
     setBusy(true)
     setPanelNote(null)
     try {
-      const st = await window.muse.connectVps(id)
-      onStatus(st)
+      await window.muse.connectVps(id)
+      onVps(await window.muse.getVps())
     } catch (err) {
       setPanelNote({ kind: 'err', text: String(err) })
-      onStatus(await window.muse.getVpsStatus())
     } finally {
+      onStatuses()
       setBusy(false)
     }
   }
 
-  const disconnect = async (): Promise<void> => {
+  /** Stops one profile's tunnel (the given id) or every tunnel. */
+  const disconnect = async (profileId?: string): Promise<void> => {
     if (busy) return
     setBusy(true)
     setPanelNote(null)
     setNote(null)
     setExitIp(null)
     try {
-      await window.muse.disconnectVps()
-      onStatus(await window.muse.getVpsStatus())
+      if (profileId) await window.muse.disconnectVpsProfile(profileId)
+      else await window.muse.disconnectVps()
     } catch (err) {
       if (editing) setNote({ kind: 'err', text: String(err) })
       else setPanelNote({ kind: 'err', text: String(err) })
     } finally {
+      onStatuses()
       setBusy(false)
     }
   }
 
-  const testExitIp = async (): Promise<void> => {
+  const testExitIp = async (profileId?: string): Promise<void> => {
     if (busy) return
     setBusy(true)
     setNote(null)
     setExitIp(null)
+    const id = profileId ?? form.id ?? ''
     try {
-      const res = await window.muse.testVpsExitIp()
-      setExitIp(res)
+      const res = await window.muse.testVpsExitIp(id || undefined)
+      setExitIp({ id, res })
     } catch (err) {
       setNote({ kind: 'err', text: String(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** Locks/unlocks a profile in the VPS table. */
+  const toggleLock = async (profile: VpsProfileView): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    setPanelNote(null)
+    try {
+      onVps(await window.muse.setVpsLock(profile.id, !profile.lockAt))
+    } catch (err) {
+      setPanelNote({ kind: 'err', text: String(err) })
     } finally {
       setBusy(false)
     }
@@ -352,15 +400,21 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
   }
 
   const profileState = (p: VpsProfileView): 'online' | 'connecting' | 'error' | 'off' => {
-    if (status.profileId !== p.id) return 'off'
-    if (status.state === 'online') return 'online'
-    if (status.state === 'connecting') return 'connecting'
-    if (status.state === 'error') return 'error'
+    const st = statusOf(p.id)
+    if (st.state === 'online') return 'online'
+    if (st.state === 'connecting') return 'connecting'
+    if (st.state === 'error') return 'error'
     return 'off'
   }
 
   const modeLabel = (mode: VpsMode): string =>
     mode === 'ssh' ? t.vpsModeSsh : mode === 'socks' ? t.vpsModeSocks : t.vpsModeHttp
+  const fmtTime = (iso: string | null): string => {
+    if (!iso) return '-'
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return '-'
+    return d.toLocaleString()
+  }
 
   const stateText = (s: 'online' | 'connecting' | 'error' | 'off'): string =>
     s === 'online'
@@ -372,14 +426,15 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
           : t.vpsOff
 
   const statusText = (): string => {
-    if (online) return t.vpsOnline
-    if (connecting) return t.vpsConnecting
-    if (status.state === 'error') return status.error ?? t.vpsFailed
+    if (activeStatus.state === 'online') return t.vpsOnline
+    if (activeStatus.state === 'connecting') return t.vpsConnecting
+    if (activeStatus.state === 'error') return activeStatus.error ?? t.vpsFailed
     return t.vpsOff
   }
 
   const showAuth = form.mode === 'ssh'
   const secretLabel = form.mode === 'ssh' ? t.vpsPassword : t.vpsProxySecret
+  const selectedOnline = !!form.id && statusOf(form.id).state === 'online'
 
   return (
     <section className="proxy-pool-panel vps-panel" aria-label={t.vpsTitle}>
@@ -440,7 +495,7 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
             </span>
             <span className="vps-path-arrow">→</span>
             <span className="vps-path-node">Muse</span>
-            <span className={`vps-state-badge s-${status.state}`}>{statusText()}</span>
+            <span className={`vps-state-badge s-${activeStatus.state}`}>{statusText()}</span>
           </div>
 
           {online || connecting ? (
@@ -450,25 +505,37 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
                   ? `${t.vpsConnecting} ${activeName}`
                   : `${t.vpsActiveBanner} ${activeName}`}
               </span>
-              <button type="button" className="pool-probe-all" disabled={busy} onClick={() => void disconnect()}>
+              <button
+                type="button"
+                className="pool-probe-all"
+                disabled={busy}
+                onClick={() => void disconnect(activeProfile?.id)}
+              >
                 {t.vpsDisconnect}
               </button>
             </div>
           ) : null}
 
-          {status.state === 'error' && status.error ? (
-            <div className="vps-banner err" role="alert">
-              <span>{status.error}</span>
-              <button
-                type="button"
-                className="pool-probe-all"
-                disabled={busy}
-                onClick={() => void connectProfile(status.profileId ?? vps.selected ?? '')}
-              >
-                {t.vpsReconnect}
-              </button>
-            </div>
-          ) : null}
+          {vps.profiles
+            .filter((p) => statusOf(p.id).state === 'error' && statusOf(p.id).error)
+            .map((p) => {
+              const st = statusOf(p.id)
+              return (
+                <div key={p.id} className="vps-banner err" role="alert">
+                  <span>
+                    {p.name}: {st.error}
+                  </span>
+                  <button
+                    type="button"
+                    className="pool-probe-all"
+                    disabled={busy}
+                    onClick={() => void connectProfile(p.id)}
+                  >
+                    {t.vpsReconnect}
+                  </button>
+                </div>
+              )
+            })}
         </>
       ) : null}
 
@@ -482,20 +549,22 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
               <th>{t.vpsPort}</th>
               <th>{t.vpsColUser}</th>
               <th>{t.colStatus}</th>
+              <th>{t.vpsColUsage}</th>
+              <th>{t.vpsColLock}</th>
               <th>{t.vpsActions}</th>
             </tr>
           </thead>
           <tbody>
             {vps.profiles.length === 0 ? (
               <tr>
-                <td colSpan={7} className="vps-empty-cell">
+                <td colSpan={9} className="vps-empty-cell">
                   {t.vpsEmpty}
                 </td>
               </tr>
             ) : (
               vps.profiles.map((p) => {
                 const st = profileState(p)
-                const isActive = status.profileId === p.id && tunnelBusy
+                const shared = p.dipakaiOleh.length > 1
                 return (
                   <tr key={p.id}>
                     <td className="vps-name-cell">
@@ -514,10 +583,36 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
                     </td>
                     <td>{p.port}</td>
                     <td className="vps-user-cell" title={p.user}>
-                      {p.user || <span className="dim">—</span>}
+                      {p.user || <span className="dim">-</span>}
                     </td>
                     <td>
                       <span className={`vps-state-badge s-${st}`}>{stateText(st)}</span>
+                    </td>
+                    <td className="pool-holder" title={p.dipakaiOleh.length ? accountNames(p.dipakaiOleh) : t.vpsUsedByNone}>
+                      {p.dipakaiOleh.length ? (
+                        <span className="pool-holder-name">{accountNames(p.dipakaiOleh)}</span>
+                      ) : (
+                        <span className="dim">{t.vpsUsedByNone}</span>
+                      )}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className={`pool-lock ${p.lockAt ? 'on' : ''}`}
+                        disabled={busy}
+                        title={
+                          p.lockAt
+                            ? t.vpsLockedByHint(accountLabel(p.lockAt), p.lockWaktu ? fmtTime(p.lockWaktu) : '-')
+                            : shared
+                              ? t.vpsSharedHint
+                              : t.vpsLockHint
+                        }
+                        aria-label={t.vpsColLock}
+                        aria-pressed={!!p.lockAt}
+                        onClick={() => void toggleLock(p)}
+                      >
+                        {p.lockAt ? '🔒' : '🔓'}
+                      </button>
                     </td>
                     <td className="vps-row-actions">
                       {st === 'online' || st === 'connecting' ? (
@@ -527,16 +622,16 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
                           disabled={busy}
                           title={t.vpsDisconnect}
                           aria-label={t.vpsDisconnect}
-                          onClick={() => void disconnect()}
+                          onClick={() => void disconnect(p.id)}
                         >
-                          ■
+                          ⏻
                         </button>
                       ) : (
                         <button
                           type="button"
                           className="vps-row-btn"
-                          disabled={busy || (tunnelBusy && !isActive)}
-                          title={tunnelBusy && !isActive ? t.vpsDisconnectFirst : t.vpsConnect}
+                          disabled={busy}
+                          title={t.vpsConnectHint}
                           aria-label={t.vpsConnect}
                           onClick={() => void connectProfile(p.id)}
                         >
@@ -556,8 +651,12 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
                       <button
                         type="button"
                         className="vps-row-btn danger"
-                        disabled={busy}
-                        title={t.vpsDelete}
+                        disabled={busy || !!p.lockAt || p.dipakaiOleh.length > 0}
+                        title={
+                          p.lockAt || p.dipakaiOleh.length > 0
+                            ? t.vpsDeleteConfirmMessage
+                            : t.vpsDelete
+                        }
                         aria-label={t.vpsDelete}
                         onClick={() => setConfirm({ kind: 'delete', id: p.id, name: p.name })}
                       >
@@ -860,14 +959,16 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
                 </div>
               ) : null}
 
-              {exitIp ? (
-                <div className={`vps-exit ${exitIp.ok ? 'ok' : 'err'}`} role="status">
-                  {exitIp.ok
-                    ? `${t.vpsExitIp}: ${exitIp.ip ?? '—'}${exitIp.country ? ` · ${exitIp.country}` : ''}`
-                    : `${t.vpsExitIpFailed} ${exitIp.error ?? ''}`}
+              {exitIp && exitIp.res.ok ? (
+                <div className="vps-exit ok" role="status">
+                  {`${t.vpsExitIp}: ${exitIp.res.ip ?? '-'}${exitIp.res.country ? ` · ${exitIp.res.country}` : ''}`}
                 </div>
               ) : null}
-
+              {exitIp && !exitIp.res.ok && exitIp.id === form.id ? (
+                <div className="vps-exit err" role="status">
+                  {`${t.vpsExitIpFailed} ${exitIp.res.error ?? ''}`}
+                </div>
+              ) : null}
               <div className="vps-actions">
                 <button
                   type="button"
@@ -888,17 +989,17 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
                 <button
                   type="button"
                   className="modal-btn ghost"
-                  disabled={busy || !online}
-                  title={online ? t.vpsTestExitIp : t.vpsNeedOnline}
-                  onClick={() => void testExitIp()}
+                  disabled={busy || !selectedOnline}
+                  title={selectedOnline ? t.vpsTestExitIp : t.vpsNeedOnline}
+                  onClick={() => void testExitIp(form.id ?? undefined)}
                 >
                   {t.vpsTestExitIp}
                 </button>
                 <button
                   type="button"
                   className="modal-btn ghost"
-                  disabled={busy || !online}
-                  onClick={() => void disconnect()}
+                  disabled={busy || !selectedOnline}
+                  onClick={() => void disconnect(form.id ?? undefined)}
                 >
                   {t.vpsDisconnect}
                 </button>

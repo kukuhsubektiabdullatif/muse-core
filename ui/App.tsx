@@ -62,16 +62,11 @@ export function App(): JSX.Element {
   const [activeId, setActiveId] = useState<string | null>(null)
   /** VPS profiles + "Wajib lewat VPS" (`vps.json`). */
   const [vps, setVps] = useState<VpsState>({ profiles: [], selected: null, required: false, autoConnect: false })
-  const [vpsStatus, setVpsStatus] = useState<VpsTunnelStatus>({
-    state: 'off',
-    profileId: null,
-    host: null,
-    port: null,
-    error: null
-  })
   const [vpsHostkey, setVpsHostkey] = useState<VpsHostkeyPrompt | null>(null)
   const [vpsBusy, setVpsBusy] = useState(false)
   const [vpsError, setVpsError] = useState<string | null>(null)
+  /** Live tunnel status per VPS profile (`profileId -> status`); missing = off. */
+  const [vpsStatuses, setVpsStatuses] = useState<Record<string, VpsTunnelStatus>>({})
   const t = getDict(appSettings.language)
   const { tabs, panels, split } = snap
 
@@ -112,17 +107,34 @@ export function App(): JSX.Element {
     }
   }, [refresh])
 
-  // VPS gate: blocked while "Wajib lewat VPS" is on and the tunnel is not
-  // online. The banner names the selected profile and connects it in place.
+  /** Re-reads every profile's live tunnel status (after connect/disconnect). */
+  const refreshVpsStatuses = useCallback(() => {
+    window.muse
+      .getVpsStatuses()
+      .then((list) => {
+        const next: Record<string, VpsTunnelStatus> = {}
+        for (const st of list) {
+          if (st.profileId) next[st.profileId] = st
+        }
+        setVpsStatuses(next)
+      })
+      .catch(() => undefined)
+  }, [])
+
+  // VPS gate: an account tied to a VPS profile is blocked while `required` is
+  // on and that profile's tunnel is offline. The banner names the profile and
+  // connects it in place.
   useEffect(() => {
     const syncVps = (): void => {
       window.muse.getVps().then(setVps).catch(() => undefined)
-      window.muse.getVpsStatus().then(setVpsStatus).catch(() => undefined)
+      refreshVpsStatuses()
       window.muse.getPendingVpsHostkey().then(setVpsHostkey).catch(() => undefined)
     }
     syncVps()
     const offStatus = window.muse.onVpsStatus((status) => {
-      setVpsStatus(status)
+      const id = status.profileId
+      if (!id) return
+      setVpsStatuses((prev) => ({ ...prev, [id]: status }))
       if (status.state === 'online') setVpsError(null)
     })
     const offPrompt = window.muse.onVpsHostkeyPrompt((prompt) => setVpsHostkey(prompt))
@@ -130,7 +142,7 @@ export function App(): JSX.Element {
       offStatus()
       offPrompt()
     }
-  }, [])
+  }, [refreshVpsStatuses])
 
   // Apply the saved theme on startup and keep it in sync when changed elsewhere.
   useEffect(() => {
@@ -356,44 +368,70 @@ export function App(): JSX.Element {
 
   const openChangeIp = useCallback((accountId: string) => setChangeIp(accountId), [])
 
-  const vpsSelected = useMemo(
-    () => vps.profiles.find((p) => p.id === vps.selected) ?? null,
-    [vps]
+  const isProfileOnline = useCallback(
+    (id: string | null | undefined): boolean => !!id && vpsStatuses[id]?.state === 'online',
+    [vpsStatuses]
   )
-  const vpsBlocked = vps.required && vpsStatus.state !== 'online'
 
-  /** Banner button: connects the selected VPS profile. */
-  const connectVpsNow = useCallback(async () => {
+  /** Accounts blocked right now: bound to a VPS profile whose tunnel is offline. */
+  const blockedAccounts = useMemo(() => {
+    if (!vps.required) return []
+    return accounts.filter((a) => a.vpsId && a.siap && !isProfileOnline(a.vpsId))
+  }, [vps.required, accounts, isProfileOnline])
+
+  /** Banner button: connects the first blocked account's VPS profile. */
+  const connectBlockedNow = useCallback(async () => {
     if (vpsBusy) return
+    const target = blockedAccounts.find((a) => a.vpsId)
+    if (!target?.vpsId) return
     setVpsBusy(true)
     setVpsError(null)
     try {
-      const status = await window.muse.connectVps()
-      setVpsStatus(status)
+      await window.muse.connectVps(target.vpsId)
+      refreshVpsStatuses()
+      window.muse.getVps().then(setVps).catch(() => undefined)
     } catch (err) {
       setVpsError(String(err))
-      window.muse.getVpsStatus().then(setVpsStatus).catch(() => undefined)
+      refreshVpsStatuses()
     } finally {
       setVpsBusy(false)
     }
-  }, [vpsBusy])
+  }, [vpsBusy, blockedAccounts, refreshVpsStatuses])
 
   /** Host-key dialog: trust (`yes`) or refuse (`no`, the core disconnects). */
-  const answerHostkey = useCallback(async (accept: boolean) => {
-    try {
-      await window.muse.answerVpsHostkey(accept)
-    } catch {
-      // The prompt may have timed out in ssh already; the status event covers it.
-    }
-    setVpsHostkey(null)
-  }, [])
+  const answerHostkey = useCallback(
+    async (accept: boolean) => {
+      try {
+        await window.muse.answerVpsHostkey(accept, vpsHostkey?.profileId)
+      } catch {
+        // The prompt may have timed out in ssh already; the status event covers it.
+      }
+      setVpsHostkey(null)
+    },
+    [vpsHostkey]
+  )
 
-  const vpsRoute = useMemo<ViewVpsRoute | null>(() => {
-    if (vpsStatus.state !== 'online') return null
-    const id = vpsStatus.profileId ?? vps.selected
-    const profile = vps.profiles.find((p) => p.id === id) ?? null
-    return { host: vpsStatus.host ?? profile?.host ?? null, name: profile?.name ?? null }
-  }, [vpsStatus, vps])
+  /** VPS route of one account right now (online profile bound to it, or null). */
+  const vpsRouteFor = useCallback(
+    (accountId: string): ViewVpsRoute | null => {
+      const account = accounts.find((a) => a.id === accountId)
+      if (!account?.vpsId) return null
+      const st = vpsStatuses[account.vpsId]
+      if (!st || st.state !== 'online') return null
+      const profile = vps.profiles.find((p) => p.id === account.vpsId) ?? null
+      return { host: st.host ?? profile?.host ?? null, name: profile?.name ?? null }
+    },
+    [accounts, vpsStatuses, vps.profiles]
+  )
+
+  /** Which accounts currently have a live per-account tunnel (for settings). */
+  const vpsOnlineFor = useMemo(() => {
+    const map: Record<string, boolean> = {}
+    for (const a of accounts) {
+      map[a.id] = isProfileOnline(a.vpsId)
+    }
+    return map
+  }, [accounts, isProfileOnline])
 
   const togglePool = useCallback(() => {
     setVpsOpen(false)
@@ -426,7 +464,7 @@ export function App(): JSX.Element {
           onOpenProxyPool={togglePool}
           onOpenVps={toggleVps}
           onOpenSlot={toggleSlot}
-          vpsOnline={vpsStatus.state === 'online'}
+          vpsOnline={Object.values(vpsStatuses).some((st) => st.state === 'online')}
         />
 
         {poolOpen && <ProxyPoolPanel onClose={() => setPoolOpen(false)} accounts={accounts} />}
@@ -445,15 +483,20 @@ export function App(): JSX.Element {
             onRemove={(id) => requestDelete(id)}
             onToggleSleep={(id) => void toggleSleep(id)}
             onCommitEdit={(id, label) => void commitEdit(id, label)}
+            vps={vps}
+            vpsStatuses={vpsStatuses}
+            onVps={setVps}
+            onVpsStatuses={refreshVpsStatuses}
             onClose={() => setSlotOpen(false)}
           />
         )}
         {vpsOpen && (
           <VpsPanel
             vps={vps}
-            status={vpsStatus}
+            statuses={vpsStatuses}
+            accounts={accounts}
             onVps={setVps}
-            onStatus={setVpsStatus}
+            onStatuses={refreshVpsStatuses}
             onClose={() => setVpsOpen(false)}
           />
         )}
@@ -463,7 +506,7 @@ export function App(): JSX.Element {
             onToggleSidebar={() => window.muse.setSettings({ sidebarHidden: !appSettings.sidebarHidden })}
             split={split}
             canSplit={tabs.length > 1}
-            vpsOnline={vpsStatus.state === 'online'}
+            vpsOnline={Object.values(vpsStatuses).some((st) => st.state === 'online')}
             vpsRequired={vps.required}
             onOpenVps={toggleVps}
             onToggleSplit={toggleSplit}
@@ -475,7 +518,7 @@ export function App(): JSX.Element {
             onClosePanel={closePanel}
             onChangeIp={openChangeIp}
             proxied={proxiedIds}
-            vpsRoute={vpsRoute}
+            vpsRouteFor={vpsRouteFor}
           />
         ) : null}
         {!split && tabs.length > 0 ? (
@@ -487,19 +530,24 @@ export function App(): JSX.Element {
             onReorder={reorderTab}
             onChangeIp={openChangeIp}
             proxied={proxiedIds}
-            vpsRoute={vpsRoute}
+            vpsRouteFor={vpsRouteFor}
           />
         ) : null}
 
-        {vpsBlocked && !poolOpen && !vpsOpen && !slotOpen && (
-          <VpsGateBanner
-            profileName={vpsSelected?.name ?? ''}
-            connecting={vpsBusy || vpsStatus.state === 'connecting'}
-            error={vpsError ?? vpsStatus.error}
-            noProfile={!vpsSelected}
-            onConnect={() => toggleVps()}
-          />
-        )}
+        {blockedAccounts.length > 0 && !poolOpen && !vpsOpen && !slotOpen && (() => {
+          const first = blockedAccounts[0]
+          const profile = vps.profiles.find((p) => p.id === first.vpsId) ?? null
+          const st = first.vpsId ? vpsStatuses[first.vpsId] : undefined
+          return (
+            <VpsGateBanner
+              profileName={profile?.name ?? ''}
+              connecting={vpsBusy || st?.state === 'connecting'}
+              error={vpsError ?? st?.error ?? null}
+              noProfile={!profile}
+              onConnect={() => void connectBlockedNow()}
+            />
+          )
+        })()}
 
         {del && (
           <ConfirmModal
@@ -514,14 +562,15 @@ export function App(): JSX.Element {
 
         {proxy && (
           <ProxySetupModal
+            accountId={proxy.accountId}
             onClose={() => void cancelConnect()}
             onDirect={() => void connectDirect()}
             onConfirm={(id, lock) => void connectProxy(id, lock)}
             vps={vps}
-            vpsStatus={vpsStatus}
+            statuses={vpsStatuses}
             onVps={setVps}
-            onVpsStatus={setVpsStatus}
-            onVpsConnected={() => void refresh()}
+            onStatuses={refreshVpsStatuses}
+            onAssigned={() => void refresh()}
           />
         )}
 
@@ -529,13 +578,14 @@ export function App(): JSX.Element {
           <ChangeProxyModal
             accountId={changeAccount.id}
             currentProxyId={changeAccount.proxyId ?? null}
+            currentVpsId={changeAccount.vpsId ?? null}
             vps={vps}
-            vpsStatus={vpsStatus}
+            statuses={vpsStatuses}
             onVps={setVps}
-            onVpsStatus={setVpsStatus}
+            onStatuses={refreshVpsStatuses}
             onClose={() => setChangeIp(null)}
             onDone={(res) => void finishChangeIp(res)}
-            onVpsConnected={() => void refresh()}
+            onAssigned={() => void refresh()}
           />
         )}
 
@@ -543,10 +593,10 @@ export function App(): JSX.Element {
           <SettingsModal
             onClose={() => setSettingsOpen(false)}
             vps={vps}
-            vpsStatus={vpsStatus}
+            vpsStatuses={vpsStatuses}
             accounts={accounts}
             onVps={setVps}
-            onStatus={setVpsStatus}
+            onStatuses={refreshVpsStatuses}
           />
         )}
 

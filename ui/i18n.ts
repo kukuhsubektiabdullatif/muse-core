@@ -103,6 +103,30 @@ export type Dict = {
   changeVpsOff: string
   changeVpsEmpty: string
   changeVpsPick: string
+  changeVpsAssign: string
+  changeVpsRelease: string
+  changeVpsAssigned: string
+  changeVpsReleased: string
+  changeVpsLock: string
+  changeVpsLockHint: string
+  changeVpsHeld: string
+  changeVpsLockedElsewhere: string
+  changeVpsStatusFree: string
+  changeVpsStatusUsed: string
+  changeVpsStatusLocked: string
+  changeVpsSharedLockBlocked: string
+  vpsColUsage: string
+  vpsColLock: string
+  vpsLockHint: string
+  vpsLockedByHint: (label: string, waktu: string) => string
+  vpsUnlockHint: string
+  vpsSharedHint: string
+  vpsUsedByNone: string
+  vpsConnectHint: string
+  vpsProfile: string
+  vpsAssignTitle: string
+  vpsNoProfilesShort: string
+  vpsRequiredAccountHint: string
   // Account card
   statusLoggedIn: string
   statusLoggedOut: string
@@ -428,13 +452,37 @@ const id: Dict = {
   changeIpMissing: 'Proxy yang dipilih tidak ada lagi di pool.',
   chipDirect: 'Langsung',
   popupDirectBtn: 'Koneksi langsung',
-  changeVpsSelect: 'Rute VPS (global)',
-  changeVpsNone: 'Tetap lewat proxy pool / langsung',
-  changeVpsWins: 'Saat tunnel VPS aktif, semua akun keluar lewat VPS dan proxy pool di bawah tidak dipakai.',
+  changeVpsSelect: 'VPS untuk akun ini',
+  changeVpsNone: 'Tanpa VPS (proxy pool / langsung)',
+  changeVpsWins: 'Akun ini keluar lewat VPS saat tunnel profilnya tersambung; kalau belum, akun memakai proxy pool / koneksi langsung.',
   changeVpsConnect: 'Sambungkan VPS',
-  changeVpsOff: 'Tidak aktif - akun memakai proxy pool / koneksi langsung.',
+  changeVpsOff: 'Belum tersambung - akun ini memakai proxy pool / koneksi langsung.',
   changeVpsEmpty: 'Belum ada profil VPS. Tambahkan di panel VPS.',
   changeVpsPick: 'Pilih profil VPS dulu untuk menyambungkan.',
+  changeVpsAssign: 'Terapkan VPS',
+  changeVpsRelease: 'Lepas VPS',
+  changeVpsAssigned: 'VPS akun diperbarui.',
+  changeVpsReleased: 'VPS dilepas dari akun ini.',
+  changeVpsLock: 'Kunci VPS ke akun ini',
+  changeVpsLockHint: 'Kalau dikunci, akun lain tidak bisa memakai VPS ini.',
+  changeVpsHeld: 'VPS ini dikunci untuk akun lain.',
+  changeVpsLockedElsewhere: 'dikunci akun lain',
+  changeVpsStatusFree: 'Bebas dipakai akun mana pun',
+  changeVpsStatusUsed: 'Dipakai akun lain (tetap bisa dipakai bersama)',
+  changeVpsStatusLocked: 'Dikunci untuk akun ini',
+  changeVpsSharedLockBlocked: 'VPS ini sedang dipakai akun lain. Lepas dulu untuk mengunci.',
+  vpsColUsage: 'Dipakai',
+  vpsColLock: 'Kunci',
+  vpsLockHint: 'Kunci VPS ini ke satu akun.',
+  vpsLockedByHint: (label, waktu) => `Dikunci untuk ${label} sejak ${waktu}.`,
+  vpsUnlockHint: 'Buka kunci VPS ini.',
+  vpsSharedHint: 'Dipakai lebih dari satu akun - lepas dari akun lain dulu untuk mengunci.',
+  vpsUsedByNone: 'Belum dipakai',
+  vpsConnectHint: 'Sambungkan tunnel profil VPS ini',
+  vpsProfile: 'Profil VPS',
+  vpsAssignTitle: 'Jalur VPS akun',
+  vpsNoProfilesShort: 'Belum ada profil VPS',
+  vpsRequiredAccountHint: 'Blokir akun ini saat tunnel VPS-nya belum tersambung.',
   statusLoggedIn: 'Terhubung',
   statusLoggedOut: 'Belum terhubung',
   loggedIn: 'Terhubung',
@@ -485,7 +533,7 @@ const id: Dict = {
   updateReady: (v) => `Pembaruan ${v} siap — mulai ulang`,
   updateDownloading: (p) => `Mengunduh pembaruan… ${p}%`,
   updateAvailable: (v) => `Pembaruan ${v} tersedia…`,
-  vpsRequiredBanner: (name) => `Mode wajib VPS aktif. Profil terpilih: ${name}.`,
+  vpsRequiredBanner: (name) => `Mode wajib VPS aktif. Profil VPS: ${name}.`,
   vpsConnectNow: 'Sambungkan VPS',
   vpsConnecting: 'Menyambungkan VPS…',
   vpsFailed: 'Tunnel VPS gagal tersambung.',
@@ -541,9 +589,9 @@ const id: Dict = {
   vpsHide: 'Sembunyikan',
   vpsClearSecret: 'Hapus password tersimpan',
   vpsLocalPort: 'Port SOCKS lokal',
-  vpsLocalPortHint: '0 = pilih port bebas otomatis. Dipakai semua tampilan akun saat tunnel aktif.',
+  vpsLocalPortHint: '0 = pilih port bebas otomatis. Dipakai tampilan akun yang memakai profil ini saat tunnel aktif.',
   vpsRequired: 'Wajib lewat VPS',
-  vpsRequiredHint: 'Blokir Muse saat tunnel belum tersambung.',
+  vpsRequiredHint: 'Blokir akun yang terikat VPS saat tunnel profilnya belum tersambung.',
   vpsAutoConnect: 'Sambungkan otomatis & tetap aktif di latar belakang',
   vpsAutoConnectHint: 'Pertahankan tunnel saat jendela ditutup ke tray.',
   vpsSave: 'Simpan',
@@ -556,9 +604,9 @@ const id: Dict = {
   vpsError: 'Gagal',
   vpsCleared: 'Tunnel diputus; akun kembali ke proxy pool / langsung.',
   vpsClear: 'Putuskan tunnel & bersihkan proxy',
-  vpsClearHint: 'Memutus tunnel VPS dan mengembalikan semua akun ke rute proxy pool / langsung.',
+  vpsClearHint: 'Memutus semua tunnel VPS dan mengembalikan akun ke rute proxy pool / langsung.',
   vpsClearConfirmTitle: 'Putuskan tunnel & bersihkan rute proxy?',
-  vpsClearConfirmMessage: 'Tunnel VPS dihentikan dan semua tampilan akun kembali ke proxy pool masing-masing atau koneksi langsung.',
+  vpsClearConfirmMessage: 'Semua tunnel VPS dihentikan dan tiap akun kembali ke proxy pool masing-masing atau koneksi langsung.',
   vpsClearSecretHint: 'Menghapus password VPS terenkripsi milik profil terpilih.',
   vpsDelete: 'Hapus profil',
   vpsDeleteProfile: 'Hapus profil',
@@ -569,7 +617,7 @@ const id: Dict = {
   vpsExitIp: 'IP keluar',
   vpsExitIpFailed: 'Tes IP keluar gagal.',
   vpsDeleteConfirmTitle: (name) => `Hapus profil VPS "${name}"?`,
-  vpsDeleteConfirmMessage: 'Password tersimpan ikut terhapus. Tunnel memakai profil ini tidak ikut diputus.',
+  vpsDeleteConfirmMessage: 'Password tersimpan ikut terhapus. Profil yang masih dipakai/dikunci akun tidak bisa dihapus.',
   vpsClearSecretConfirmTitle: 'Hapus password VPS tersimpan?',
   vpsClearSecretConfirmMessage: 'Password terenkripsi untuk profil ini akan dihapus. Isi lagi saat menyimpan bila perlu.',
   sshAuthTitle: 'Autentikasi SSH',
@@ -655,7 +703,7 @@ const id: Dict = {
   slotSessionStatus: 'Status sesi',
   slotLastOpened: 'Terakhir dibuka',
   slotVpsRoute: 'Jalur VPS',
-  slotVpsRouteAuto: 'Ikut rute VPS global (otomatis)',
+  slotVpsRouteAuto: 'Ikut profil VPS akun ini',
   slotPoolRoute: 'Koneksi',
   slotOpen: 'Buka',
   slotDelete: 'Hapus slot',
@@ -757,13 +805,37 @@ const en: Dict = {
   changeIpMissing: 'That proxy is no longer in the pool.',
   chipDirect: 'Direct',
   popupDirectBtn: 'Direct connection',
-  changeVpsSelect: 'VPS route (global)',
-  changeVpsNone: 'Stay on the proxy pool / direct',
-  changeVpsWins: 'While the VPS tunnel is online every account exits through the VPS and the pool proxy below is not used.',
+  changeVpsSelect: 'VPS for this account',
+  changeVpsNone: 'No VPS (proxy pool / direct)',
+  changeVpsWins: 'This account exits through the VPS while its profile tunnel is online; otherwise it uses its pool proxy / direct connection.',
   changeVpsConnect: 'Connect VPS',
-  changeVpsOff: 'Inactive - accounts use the proxy pool / direct connection.',
+  changeVpsOff: 'Not connected - this account uses the proxy pool / direct connection.',
   changeVpsEmpty: 'No VPS profile yet. Add one in the VPS panel.',
   changeVpsPick: 'Pick a VPS profile first to connect.',
+  changeVpsAssign: 'Apply VPS',
+  changeVpsRelease: 'Release VPS',
+  changeVpsAssigned: 'Account VPS updated.',
+  changeVpsReleased: 'VPS released from this account.',
+  changeVpsLock: 'Lock VPS to this account',
+  changeVpsLockHint: 'When locked, no other account can use this VPS.',
+  changeVpsHeld: 'This VPS is locked to another account.',
+  changeVpsLockedElsewhere: 'locked to another account',
+  changeVpsStatusFree: 'Free for any account',
+  changeVpsStatusUsed: 'Used by another account (still shareable)',
+  changeVpsStatusLocked: 'Locked to this account',
+  changeVpsSharedLockBlocked: 'This VPS is used by other accounts. Release it first to lock.',
+  vpsColUsage: 'Used by',
+  vpsColLock: 'Lock',
+  vpsLockHint: 'Lock this VPS to one account.',
+  vpsLockedByHint: (label, waktu) => `Locked to ${label} since ${waktu}.`,
+  vpsUnlockHint: 'Unlock this VPS.',
+  vpsSharedHint: 'Used by more than one account - release the others to lock.',
+  vpsUsedByNone: 'Not used yet',
+  vpsConnectHint: 'Connect this VPS profile tunnel',
+  vpsProfile: 'VPS profile',
+  vpsAssignTitle: 'Account VPS route',
+  vpsNoProfilesShort: 'No VPS profile yet',
+  vpsRequiredAccountHint: 'Block this account while its VPS tunnel is offline.',
   statusLoggedIn: 'Connected',
   statusLoggedOut: 'Not connected',
   loggedIn: 'Connected',
@@ -814,7 +886,7 @@ const en: Dict = {
   updateReady: (v) => `Update ${v} ready — restart`,
   updateDownloading: (p) => `Downloading update… ${p}%`,
   updateAvailable: (v) => `Update ${v} available…`,
-  vpsRequiredBanner: (name) => `VPS-required mode is on. Selected profile: ${name}.`,
+  vpsRequiredBanner: (name) => `VPS required mode is on. VPS profile: ${name}.`,
   vpsConnectNow: 'Connect VPS',
   vpsConnecting: 'Connecting VPS…',
   vpsFailed: 'The VPS tunnel could not connect.',
@@ -870,9 +942,9 @@ const en: Dict = {
   vpsHide: 'Hide',
   vpsClearSecret: 'Remove stored password',
   vpsLocalPort: 'Local SOCKS port',
-  vpsLocalPortHint: '0 = pick a free port automatically. Shared by every account view while the tunnel is active.',
+  vpsLocalPortHint: '0 = pick a free port automatically. Used by the views of accounts on this profile while the tunnel is active.',
   vpsRequired: 'Require VPS',
-  vpsRequiredHint: 'Block Muse while the tunnel is not connected.',
+  vpsRequiredHint: 'Block accounts bound to a VPS while that profile tunnel is offline.',
   vpsAutoConnect: 'Auto-connect & stay active in the background',
   vpsAutoConnectHint: 'Keep the tunnel alive when the window is closed to the tray.',
   vpsSave: 'Save',
@@ -885,9 +957,9 @@ const en: Dict = {
   vpsError: 'Failed',
   vpsCleared: 'Tunnel disconnected; accounts are back on their pool proxy / direct.',
   vpsClear: 'Disconnect tunnel & clear proxy',
-  vpsClearHint: 'Disconnects the VPS tunnel and returns every account to its pool proxy / direct route.',
+  vpsClearHint: 'Disconnects every VPS tunnel and returns accounts to their pool proxy / direct route.',
   vpsClearConfirmTitle: 'Disconnect the tunnel & clear the proxy route?',
-  vpsClearConfirmMessage: 'The VPS tunnel stops and every account view goes back to its own pool proxy or a direct connection.',
+  vpsClearConfirmMessage: 'Each VPS tunnel stops and accounts go back to their own pool proxy or a direct connection.',
   vpsClearSecretHint: 'Removes the encrypted VPS password of the selected profile.',
   vpsDelete: 'Delete profile',
   vpsDeleteProfile: 'Delete profile',
@@ -898,7 +970,7 @@ const en: Dict = {
   vpsExitIp: 'Exit IP',
   vpsExitIpFailed: 'Exit IP test failed.',
   vpsDeleteConfirmTitle: (name) => `Delete VPS profile "${name}"?`,
-  vpsDeleteConfirmMessage: 'The stored password is removed too. A tunnel using this profile is not disconnected.',
+  vpsDeleteConfirmMessage: 'The stored password is removed too. A profile still used or locked by an account cannot be deleted.',
   vpsClearSecretConfirmTitle: 'Remove the stored VPS password?',
   vpsClearSecretConfirmMessage: 'The encrypted password for this profile will be removed. Enter a new one when saving if needed.',
   sshAuthTitle: 'SSH authentication',
@@ -984,7 +1056,7 @@ const en: Dict = {
   slotSessionStatus: 'Session status',
   slotLastOpened: 'Last opened',
   slotVpsRoute: 'VPS route',
-  slotVpsRouteAuto: 'Follow the global VPS route (automatic)',
+  slotVpsRouteAuto: "Follow this account's VPS profile",
   slotPoolRoute: 'Connection',
   slotOpen: 'Open',
   slotDelete: 'Delete slot',
