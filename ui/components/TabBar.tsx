@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AppTab } from '../types'
+import type { AppTab, ViewVpsRoute } from '../types'
 import { useI18n } from '../I18nContext'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { ProxyChip } from './ProxyChip'
@@ -15,6 +15,8 @@ type Props = {
   onChangeIp: (accountId: string) => void
   /** Account ids that are on a pool entry (not the direct connection). */
   proxied: Set<string>
+  /** Online VPS tunnel route (wins over every account's pool proxy). */
+  vpsRoute?: ViewVpsRoute | null
 }
 
 function initial(label: string): string {
@@ -28,7 +30,8 @@ export function TabBar({
   onNew,
   onReorder,
   onChangeIp,
-  proxied
+  proxied,
+  vpsRoute
 }: Props): JSX.Element {
   const { t } = useI18n()
   const stripRef = useRef<HTMLDivElement>(null)
@@ -128,6 +131,7 @@ export function TabBar({
               asSpan
               proxy={tab.proxy}
               hasProxy={proxied.has(tab.accountId)}
+              vps={vpsRoute}
               onChangeIp={() => onChangeIp(tab.accountId)}
             />
             <span

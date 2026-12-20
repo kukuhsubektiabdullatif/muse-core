@@ -1,4 +1,4 @@
-import type { AppPanel } from '../types'
+import type { AppPanel, ViewVpsRoute } from '../types'
 import { useI18n } from '../I18nContext'
 import { ProxyChip } from './ProxyChip'
 import { avatarColorHex, initialOf } from '../avatar'
@@ -10,6 +10,8 @@ type Props = {
   onChangeIp: (accountId: string) => void
   /** Account ids that are on a pool entry (not the direct connection). */
   proxied: Set<string>
+  /** Online VPS tunnel route (wins over every account's pool proxy). */
+  vpsRoute?: ViewVpsRoute | null
 }
 
 function initial(label: string): string {
@@ -21,7 +23,13 @@ function initial(label: string): string {
  * header is positioned over its panel's top edge using the geometry computed by
  * the main process, so it lines up with the WebView2 view below it.
  */
-export function PanelHeaders({ panels, onClosePanel, onChangeIp, proxied }: Props): JSX.Element {
+export function PanelHeaders({
+  panels,
+  onClosePanel,
+  onChangeIp,
+  proxied,
+  vpsRoute
+}: Props): JSX.Element {
   const { t } = useI18n()
   return (
     <div className="panel-headers">
@@ -45,6 +53,7 @@ export function PanelHeaders({ panels, onClosePanel, onChangeIp, proxied }: Prop
             compact
             proxy={panel.proxy}
             hasProxy={proxied.has(panel.accountId)}
+            vps={vpsRoute}
             onChangeIp={() => onChangeIp(panel.accountId)}
           />
           <button

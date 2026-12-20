@@ -1,15 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { ProxyEntryView } from '../types'
+import type { ProxyEntryView, VpsState, VpsTunnelStatus } from '../types'
 import type { ChangeProxyResult } from '../types'
 import { useI18n } from '../I18nContext'
+import { VpsQuickSection } from './VpsQuickSection'
 
 type Props = {
   /** Account whose connection is being changed. */
   accountId: string
   /** Entry the account uses now (null = direct connection). */
   currentProxyId: string | null
+  /** Global VPS route shown in the same popup (Gemuse has both choices). */
+  vps: VpsState
+  vpsStatus: VpsTunnelStatus
+  onVps: (next: VpsState) => void
+  onVpsStatus: (next: VpsTunnelStatus) => void
   onClose: () => void
   onDone: (res: ChangeProxyResult) => void
+  /** The VPS tunnel came online: the route switched globally. */
+  onVpsConnected: () => void
 }
 
 /**
@@ -24,7 +32,17 @@ type Props = {
  * session switch), and a proxy that can not be applied rolls the account back
  * to the one it had.
  */
-export function ChangeProxyModal({ accountId, currentProxyId, onClose, onDone }: Props): JSX.Element {
+export function ChangeProxyModal({
+  accountId,
+  currentProxyId,
+  vps,
+  vpsStatus,
+  onVps,
+  onVpsStatus,
+  onClose,
+  onDone,
+  onVpsConnected
+}: Props): JSX.Element {
   const { t } = useI18n()
   const [entries, setEntries] = useState<ProxyEntryView[] | null>(null)
   const [proxyId, setProxyId] = useState<string>(currentProxyId ?? '')
@@ -169,6 +187,14 @@ export function ChangeProxyModal({ accountId, currentProxyId, onClose, onDone }:
             {t.confirm}
           </button>
         </div>
+
+        <VpsQuickSection
+          vps={vps}
+          status={vpsStatus}
+          onVps={onVps}
+          onStatus={onVpsStatus}
+          onConnected={onVpsConnected}
+        />
       </div>
     </div>
   )

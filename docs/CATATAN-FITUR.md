@@ -310,6 +310,41 @@ docking seperti Proxy pool/VPS/Akun).
 - **Shortcut Ctrl/Cmd+1–4 pindah tab dashboard** — belum dikerjakan.
 - **Ctrl/Cmd+F cari** — sudah ada di layar Akun.
 
+## Perbaikan popup Change IP / koneksi (temuan user)
+
+Masalah: saat user membuka panel Muse (pane konten dengan tab aktif), klik
+**Change IP** dari header tab tidak memunculkan popup — popup hanya tampak bila
+panel Dashboard (dock) sedang terbuka; dan isi popup hanya pilihan proxy pool,
+tidak ada opsi VPS.
+
+- **Penyebab**: view Muse adalah child window WebView2 native yang menutupi
+  area konten; renderer hanya menang di area itu saat ada dock panel
+  (`views-hidden`, z-index panel > view). Popup `.modal-overlay.content-overlay`
+  dirender di renderer tapi tidak memarkir view native, jadi tertutup view
+  Muse (kebetulan terlihat saat panel Dashboard terbuka). Diperbaiki di
+  `App.tsx`: `hideViews` sekarang juga `true` selama dialog di atas konten
+  terbuka (`proxy`, `changeIp`, `del`, `vpsHostkey`) sehingga view native
+  diparkir dan popup selalu terlihat di tengah area konten, lalu view kembali
+  saat popup ditutup.
+- **Opsi VPS di popup** (`VpsQuickSection.tsx`, dipakai di `ChangeProxyModal`
+  dan `ProxySetupModal`): blok **Rute VPS (global)** berisi badge status
+  (Tidak aktif / Tersambung / Menghubungkan / Gagal), nama profil aktif, select
+  profil VPS, keterangan "saat tunnel VPS aktif semua akun keluar lewat VPS dan
+  proxy pool tidak dipakai", tombol **Sambungkan VPS** (memanggil `vps_connect`
+  untuk profil terpilih; tunnel aktif memicu `reopen_on_new_route`/rute ulang
+  otomatis) atau **Putuskan** saat online. Jika belum ada profil VPS tampil
+  petunjuk "Belum ada profil VPS. Tambahkan di panel VPS."
+- **Chip header tab/panel**: saat tunnel VPS online, chip menampilkan rute VPS
+  (`<host> · VPS`, tooltip nama profil) menggantikan proxy pool/direct; ikon
+  kunci pool disembunyikan karena rute VPS yang menang.
+- ☑ `tsc --noEmit` · `npm run build` · smoke CDP dengan SOCKS5 lokal sementara:
+  popup Change IP dari tab aktif (tanpa panel dock) tampil di tengah area konten
+  (`views-hidden` aktif selama popup, hilang setelah ditutup), blok VPS ada di
+  popup Change IP & Connection (+ Add account), sambung VPS dari popup →
+  status online, chip tab berubah `127.0.0.1 · VPS`, putus → chip kembali
+  `Direct`, tunnel online tetap membuat popup terlihat; `vps.json` uji dan
+  `accounts.json` dipulihkan/dihapus.
+
 ## Status usage / quota per akun (permintaan user)
 
 Latar belakang: pengguna tidak perlu membuka tiap akun untuk mengecek jatah

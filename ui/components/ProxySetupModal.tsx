@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { ProxyEntryView } from '../types'
+import type { ProxyEntryView, VpsState, VpsTunnelStatus } from '../types'
 import { useI18n } from '../I18nContext'
+import { VpsQuickSection } from './VpsQuickSection'
 
 type Props = {
   onClose: () => void
@@ -8,6 +9,13 @@ type Props = {
   onDirect: () => void
   /** Confirm: the account is connected through the chosen pool entry (+ lock). */
   onConfirm: (proxyId: string, lock: boolean) => void
+  /** Global VPS route shown in the same popup (Gemuse has both choices). */
+  vps: VpsState
+  vpsStatus: VpsTunnelStatus
+  onVps: (next: VpsState) => void
+  onVpsStatus: (next: VpsTunnelStatus) => void
+  /** The VPS tunnel came online: reopen the created account on the VPS route. */
+  onVpsConnected: () => void
 }
 
 /**
@@ -19,8 +27,19 @@ type Props = {
  * - `Lock IP` keeps the entry for this account only; it is then never offered
  *   to the next account, and the lock is released if this account is deleted.
  * - `Next without proxy` keeps the account on the direct connection.
+ * - The VPS block below offers the global tunnel route (connect a profile before
+ *   confirming, or see that the VPS route already wins over the pool).
  */
-export function ProxySetupModal({ onClose, onDirect, onConfirm }: Props): JSX.Element {
+export function ProxySetupModal({
+  onClose,
+  onDirect,
+  onConfirm,
+  vps,
+  vpsStatus,
+  onVps,
+  onVpsStatus,
+  onVpsConnected
+}: Props): JSX.Element {
   const { t } = useI18n()
   const [entries, setEntries] = useState<ProxyEntryView[] | null>(null)
   const [proxyId, setProxyId] = useState('')
@@ -172,6 +191,14 @@ export function ProxySetupModal({ onClose, onDirect, onConfirm }: Props): JSX.El
             {t.confirm}
           </button>
         </div>
+
+        <VpsQuickSection
+          vps={vps}
+          status={vpsStatus}
+          onVps={onVps}
+          onStatus={onVpsStatus}
+          onConnected={onVpsConnected}
+        />
       </div>
     </div>
   )

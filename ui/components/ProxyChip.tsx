@@ -1,10 +1,12 @@
-import type { ViewProxy } from '../types'
+import type { ViewProxy, ViewVpsRoute } from '../types'
 import { useI18n } from '../I18nContext'
 
 type Props = {
   proxy: ViewProxy
   /** The account's proxy id, used only to tell "direct" apart from "unknown". */
   hasProxy: boolean
+  /** Online VPS route: shown instead of the pool proxy while the tunnel wins. */
+  vps?: ViewVpsRoute | null
   onChangeIp: () => void
   /** Tab/panel headers are tight: keep it like the tab strip. */
   compact?: boolean
@@ -23,7 +25,7 @@ type Props = {
  * the entry), never from a probe fired by this chip. Before a proxy has been
  * seen it shows `— · ?`, and an account on the direct connection shows `Direct`.
  */
-export function ProxyChip({ proxy, hasProxy, onChangeIp, compact, asSpan }: Props): JSX.Element {
+export function ProxyChip({ proxy, hasProxy, vps, onChangeIp, compact, asSpan }: Props): JSX.Element {
   const { t } = useI18n()
   const known = hasProxy && proxy.ip
   /**
@@ -44,7 +46,16 @@ export function ProxyChip({ proxy, hasProxy, onChangeIp, compact, asSpan }: Prop
       }
     }
   }
-  const status = (
+  // While the VPS tunnel is online every view exits through it (it wins over
+  // the account's pool proxy), so the header shows the VPS route instead.
+  const status = vps ? (
+    <span
+      className={`proxy-chip-ip proxy-chip-vps ${vps.host || vps.name ? '' : 'unknown'}`}
+      title={vps.name ? `${t.vpsActiveBanner} ${vps.name}` : t.vpsActiveBanner}
+    >
+      {vps.host ?? vps.name ?? 'VPS'} · VPS
+    </span>
+  ) : (
     <span className={`proxy-chip-ip ${known ? '' : 'unknown'}`} title={t.changeIpNow}>
       {!hasProxy ? t.chipDirect : known ? `${proxy.ip}${proxy.negara ? ` · ${proxy.negara}` : ''}` : `— · ?`}
     </span>
@@ -69,7 +80,7 @@ export function ProxyChip({ proxy, hasProxy, onChangeIp, compact, asSpan }: Prop
   )
   return (
     <span className={`proxy-chip ${compact ? 'compact' : ''}`}>
-      {proxy.lock ? (
+      {proxy.lock && !vps ? (
         <span className="proxy-chip-lock" title={t.popupLockHint} aria-hidden="true">
           🔒
         </span>

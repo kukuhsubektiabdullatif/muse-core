@@ -4,6 +4,7 @@ import type {
   AppSettings,
   ChangeProxyResult,
   TabsSnapshot,
+  ViewVpsRoute,
   VpsHostkeyPrompt,
   VpsState,
   VpsTunnelStatus
@@ -164,9 +165,16 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     // The native Muse views are parked while any docked renderer panel (proxy
-    // pool or VPS screen) owns the content area.
-    window.muse.hideViews(poolOpen || vpsOpen || slotOpen).catch(() => undefined)
-  }, [poolOpen, vpsOpen, slotOpen])
+    // pool or VPS/Accounts screen) owns the content area, AND while a dialog
+    // centered over the content area is open (connection popup, Change IP,
+    // confirm dialogs, SSH fingerprint). Otherwise the native WebView2 child
+    // window paints over the modal and it is only seen when a docked panel
+    // happens to be open.
+    const modalOverContent = !!proxy || !!changeIp || !!del || !!vpsHostkey
+    window.muse
+      .hideViews(poolOpen || vpsOpen || slotOpen || modalOverContent)
+      .catch(() => undefined)
+  }, [poolOpen, vpsOpen, slotOpen, proxy, changeIp, del, vpsHostkey])
 
   // Refresh which accounts have an open standalone Muse window whenever the
   // panel is open or tabs change (the slot detail blocks deleting those).
@@ -380,6 +388,13 @@ export function App(): JSX.Element {
     setVpsHostkey(null)
   }, [])
 
+  const vpsRoute = useMemo<ViewVpsRoute | null>(() => {
+    if (vpsStatus.state !== 'online') return null
+    const id = vpsStatus.profileId ?? vps.selected
+    const profile = vps.profiles.find((p) => p.id === id) ?? null
+    return { host: vpsStatus.host ?? profile?.host ?? null, name: profile?.name ?? null }
+  }, [vpsStatus, vps])
+
   const togglePool = useCallback(() => {
     setVpsOpen(false)
     setSlotOpen(false)
@@ -460,6 +475,7 @@ export function App(): JSX.Element {
             onClosePanel={closePanel}
             onChangeIp={openChangeIp}
             proxied={proxiedIds}
+            vpsRoute={vpsRoute}
           />
         ) : null}
         {!split && tabs.length > 0 ? (
@@ -471,6 +487,7 @@ export function App(): JSX.Element {
             onReorder={reorderTab}
             onChangeIp={openChangeIp}
             proxied={proxiedIds}
+            vpsRoute={vpsRoute}
           />
         ) : null}
 
@@ -500,6 +517,11 @@ export function App(): JSX.Element {
             onClose={() => void cancelConnect()}
             onDirect={() => void connectDirect()}
             onConfirm={(id, lock) => void connectProxy(id, lock)}
+            vps={vps}
+            vpsStatus={vpsStatus}
+            onVps={setVps}
+            onVpsStatus={setVpsStatus}
+            onVpsConnected={() => void refresh()}
           />
         )}
 
@@ -507,8 +529,13 @@ export function App(): JSX.Element {
           <ChangeProxyModal
             accountId={changeAccount.id}
             currentProxyId={changeAccount.proxyId ?? null}
+            vps={vps}
+            vpsStatus={vpsStatus}
+            onVps={setVps}
+            onVpsStatus={setVpsStatus}
             onClose={() => setChangeIp(null)}
             onDone={(res) => void finishChangeIp(res)}
+            onVpsConnected={() => void refresh()}
           />
         )}
 

@@ -139,9 +139,20 @@ export type ConnectResult =
   | { ok: true; entry?: ProxyEntryView }
   | { ok: false; reason: 'missing' | 'held' }
 
-/** Result of `accounts_change_proxy`: accepted with the updated account, or refused. */
+/**
+ * Result of `accounts_change_proxy`: accepted with the updated account, or refused.
+ * `state` comes from the probe of the new entry's exit through the switched
+ * session (the Change IP modal ignores it and closes on `ok`).
+ */
 export type ChangeProxyResult =
-  | { ok: true; account: Account | null; entry?: ProxyEntryView | null }
+  | {
+      ok: true
+      account: Account | null
+      entry?: ProxyEntryView | null
+      /** Probe outcome of the new connection: ok, warn (bad tag/country unverified), off, error. */
+      state?: 'ok' | 'warn' | 'off' | 'error'
+      rolledBack?: boolean
+    }
   | { ok: false; reason: 'missing' | 'missing-proxy' | 'held' | 'unreachable' | 'unready' }
 
 /** Last probe of a pool entry. */
@@ -151,6 +162,14 @@ export type ProxyProbe = {
   latencyMs: number | null
   /** ISO timestamp of the probe. */
   waktu: string
+}
+
+/** Online VPS route shown in the view headers while the tunnel wins over the pool. */
+export type ViewVpsRoute = {
+  /** VPS host the tunnel connects to. */
+  host: string | null
+  /** Active profile name. */
+  name: string | null
 }
 
 /** IP · country · lock of the account's proxy, shown in tab/panel headers. */

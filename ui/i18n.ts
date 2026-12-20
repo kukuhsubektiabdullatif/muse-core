@@ -95,6 +95,14 @@ export type Dict = {
   changeIpMissing: string
   chipDirect: string
   popupDirectBtn: string
+  // VPS route block inside the connection / Change IP popups
+  changeVpsSelect: string
+  changeVpsNone: string
+  changeVpsWins: string
+  changeVpsConnect: string
+  changeVpsOff: string
+  changeVpsEmpty: string
+  changeVpsPick: string
   // Account card
   statusLoggedIn: string
   statusLoggedOut: string
@@ -420,6 +428,13 @@ const id: Dict = {
   changeIpMissing: 'Proxy yang dipilih tidak ada lagi di pool.',
   chipDirect: 'Langsung',
   popupDirectBtn: 'Koneksi langsung',
+  changeVpsSelect: 'Rute VPS (global)',
+  changeVpsNone: 'Tetap lewat proxy pool / langsung',
+  changeVpsWins: 'Saat tunnel VPS aktif, semua akun keluar lewat VPS dan proxy pool di bawah tidak dipakai.',
+  changeVpsConnect: 'Sambungkan VPS',
+  changeVpsOff: 'Tidak aktif - akun memakai proxy pool / koneksi langsung.',
+  changeVpsEmpty: 'Belum ada profil VPS. Tambahkan di panel VPS.',
+  changeVpsPick: 'Pilih profil VPS dulu untuk menyambungkan.',
   statusLoggedIn: 'Terhubung',
   statusLoggedOut: 'Belum terhubung',
   loggedIn: 'Terhubung',
@@ -742,6 +757,13 @@ const en: Dict = {
   changeIpMissing: 'That proxy is no longer in the pool.',
   chipDirect: 'Direct',
   popupDirectBtn: 'Direct connection',
+  changeVpsSelect: 'VPS route (global)',
+  changeVpsNone: 'Stay on the proxy pool / direct',
+  changeVpsWins: 'While the VPS tunnel is online every account exits through the VPS and the pool proxy below is not used.',
+  changeVpsConnect: 'Connect VPS',
+  changeVpsOff: 'Inactive - accounts use the proxy pool / direct connection.',
+  changeVpsEmpty: 'No VPS profile yet. Add one in the VPS panel.',
+  changeVpsPick: 'Pick a VPS profile first to connect.',
   statusLoggedIn: 'Connected',
   statusLoggedOut: 'Not connected',
   loggedIn: 'Connected',
