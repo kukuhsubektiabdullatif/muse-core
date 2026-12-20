@@ -127,6 +127,18 @@ export type Dict = {
   vpsAssignTitle: string
   vpsNoProfilesShort: string
   vpsRequiredAccountHint: string
+  // Per-account "world time" timezone
+  tzLabel: string
+  tzAuto: string
+  tzPcClock: string
+  tzHint: string
+  tzCard: string
+  tzAutoShort: string
+  vpsCountry: string
+  vpsCountryPlaceholder: string
+  vpsCountryHint: string
+  vpsCountryShort: string
+  tzSaved: string
   // Account card
   statusLoggedIn: string
   statusLoggedOut: string
@@ -626,6 +638,17 @@ const id: Dict = {
   sshFingerprint: 'Fingerprint',
   sshTrust: 'Percaya',
   vpsChipActive: 'Aktif',
+  tzLabel: 'Zona waktu (world time)',
+  tzAuto: 'Otomatis (ikut negara proxy/VPS)',
+  tzPcClock: 'Jam PC ini',
+  tzHint: 'Dipakai halaman Muse akun ini saat membaca jam & tanggal; otomatis ikut negara proxy/VPS kalau tidak dipilih manual.',
+  tzCard: 'Jam',
+  tzAutoShort: 'otomatis',
+  vpsCountry: 'Negara VPS (opsional)',
+  vpsCountryPlaceholder: 'mis. SG',
+  vpsCountryHint: 'Kode ISO 2 huruf negara IP keluar VPS ini. Jadi zona waktu default (world time) akun yang lewat profil ini.',
+  vpsCountryShort: 'Negara',
+  tzSaved: 'Zona waktu diperbarui.',
   slotTitle: 'Akun',
   navDashboard: 'Dashboard',
   accountList: 'Account',
@@ -979,6 +1002,17 @@ const en: Dict = {
   sshFingerprint: 'Fingerprint',
   sshTrust: 'Trust',
   vpsChipActive: 'Active',
+  tzLabel: 'Timezone (world time)',
+  tzAuto: 'Automatic (follow proxy/VPS country)',
+  tzPcClock: 'This PC clock',
+  tzHint: 'Used by this account\'s Muse pages when they read the clock and date; follows the proxy/VPS country automatically unless picked manually.',
+  tzCard: 'Time',
+  tzAutoShort: 'auto',
+  vpsCountry: 'VPS country (optional)',
+  vpsCountryPlaceholder: 'e.g. SG',
+  vpsCountryHint: '2-letter ISO code of the VPS exit country. Used as the default timezone (world time) of accounts routed through this profile.',
+  vpsCountryShort: 'Country',
+  tzSaved: 'Timezone updated.',
   slotTitle: 'Akun',
   navDashboard: 'Dashboard',
   accountList: 'Account',

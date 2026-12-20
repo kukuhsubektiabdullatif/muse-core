@@ -149,6 +149,9 @@ pub struct ProxyView {
     pub lock_waktu: Option<String>,
     /// Credentials are configured (the password itself never leaves the core).
     pub ber_kredensial: bool,
+    /// ISO country of the proxy's verified exit (last probe) or its tag; used
+    /// only as the default timezone for an account without an explicit choice.
+    pub negara_lokasi: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -947,6 +950,12 @@ fn view(entry: &ProxyEntry) -> ProxyView {
         lock_at: entry.lock_at.clone(),
         lock_waktu: entry.lock_waktu.clone(),
         ber_kredensial: !entry.user.is_empty() || entry.pass_enc.is_some(),
+        negara_lokasi: entry
+            .probe_terakhir
+            .as_ref()
+            .and_then(|p| p.negara_keluar.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| entry.negara.clone()),
     }
 }
 

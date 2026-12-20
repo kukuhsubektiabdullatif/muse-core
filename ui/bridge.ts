@@ -25,6 +25,7 @@ import type {
   NavAction,
   ProxyRemoveResult,
   TabsSnapshot,
+  TimezonesResult,
   UpdateStatus,
   VpsExitIpResult,
   VpsHostkeyPrompt,
@@ -115,6 +116,8 @@ const api = {
   openInWindow: (id: string): Promise<void> => invoke('accounts_open_window', { id }),
   /** Account ids with at least one standalone Muse window open. */
   openAccountIds: (): Promise<string[]> => invoke<string[]>('accounts_open_ids'),
+  /** Timezone dropdown options + effective zone per account. */
+  getTimezones: (): Promise<TimezonesResult> => invoke<TimezonesResult>('accounts_timezones'),
   /** Account ids with a hidden background monitor tab running. */
   monitoredAccountIds: (): Promise<string[]> => invoke<string[]>('accounts_monitored'),
   /** Refresh Muse usage/quota snapshots of live accounts; returns updated count. */

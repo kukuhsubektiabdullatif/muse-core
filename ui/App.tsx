@@ -4,6 +4,8 @@ import type {
   AppSettings,
   ChangeProxyResult,
   TabsSnapshot,
+  TimezoneOption,
+  TimezonesResult,
   ViewVpsRoute,
   VpsHostkeyPrompt,
   VpsState,
@@ -67,6 +69,9 @@ export function App(): JSX.Element {
   const [vpsError, setVpsError] = useState<string | null>(null)
   /** Live tunnel status per VPS profile (`profileId -> status`); missing = off. */
   const [vpsStatuses, setVpsStatuses] = useState<Record<string, VpsTunnelStatus>>({})
+  /** "World time": dropdown options + effective/auto/explicit timezone per account. */
+  const [tzOptions, setTzOptions] = useState<TimezoneOption[]>([])
+  const [tzInfo, setTzInfo] = useState<TimezonesResult>({ options: [], effective: {}, explicit: {}, auto: {} })
   const t = getDict(appSettings.language)
   const { tabs, panels, split } = snap
 
@@ -107,6 +112,17 @@ export function App(): JSX.Element {
     }
   }, [refresh])
 
+  /** Re-reads the timezone options and per-account effective/auto zones. */
+  const refreshTimezones = useCallback(() => {
+    window.muse
+      .getTimezones()
+      .then((res) => {
+        setTzInfo(res)
+        if (res.options.length) setTzOptions(res.options)
+      })
+      .catch(() => undefined)
+  }, [])
+
   /** Re-reads every profile's live tunnel status (after connect/disconnect). */
   const refreshVpsStatuses = useCallback(() => {
     window.muse
@@ -136,6 +152,8 @@ export function App(): JSX.Element {
       if (!id) return
       setVpsStatuses((prev) => ({ ...prev, [id]: status }))
       if (status.state === 'online') setVpsError(null)
+      // Tunnel online/offline can flip the route country (VPS country vs pool).
+      refreshTimezones()
     })
     const offPrompt = window.muse.onVpsHostkeyPrompt((prompt) => setVpsHostkey(prompt))
     return () => {
@@ -143,6 +161,13 @@ export function App(): JSX.Element {
       offPrompt()
     }
   }, [refreshVpsStatuses])
+
+  // "World time" options + per-account zones: reload when the account list
+  // changes (new account, proxy/VPS binding, country tag) or a VPS profile is
+  // saved.
+  useEffect(() => {
+    refreshTimezones()
+  }, [refreshTimezones, accounts, vps])
 
   // Apply the saved theme on startup and keep it in sync when changed elsewhere.
   useEffect(() => {
@@ -487,6 +512,8 @@ export function App(): JSX.Element {
             vpsStatuses={vpsStatuses}
             onVps={setVps}
             onVpsStatuses={refreshVpsStatuses}
+            tzOptions={tzOptions}
+            tzAuto={tzInfo.auto}
             onClose={() => setSlotOpen(false)}
           />
         )}
@@ -571,6 +598,8 @@ export function App(): JSX.Element {
             onVps={setVps}
             onStatuses={refreshVpsStatuses}
             onAssigned={() => void refresh()}
+            tzOptions={tzOptions}
+            tzAuto={tzInfo.auto[proxy.accountId] ?? null}
           />
         )}
 
@@ -579,6 +608,7 @@ export function App(): JSX.Element {
             accountId={changeAccount.id}
             currentProxyId={changeAccount.proxyId ?? null}
             currentVpsId={changeAccount.vpsId ?? null}
+            currentTimezone={changeAccount.timezone ?? ''}
             vps={vps}
             statuses={vpsStatuses}
             onVps={setVps}
@@ -586,6 +616,9 @@ export function App(): JSX.Element {
             onClose={() => setChangeIp(null)}
             onDone={(res) => void finishChangeIp(res)}
             onAssigned={() => void refresh()}
+            tzOptions={tzOptions}
+            tzAuto={tzInfo.auto[changeAccount.id] ?? null}
+            onAccountUpdated={(acc) => setAccounts((prev) => prev.map((a) => (a.id === acc.id ? acc : a)))}
           />
         )}
 

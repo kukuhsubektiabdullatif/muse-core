@@ -130,6 +130,9 @@ pub struct Account {
     pub proxy_id: Option<String>,
     /// VPS profile routed by this account (`None` = pool/direct only).
     pub vps_id: Option<String>,
+    /// IANA timezone the account's Muse views report (empty = follow the
+    /// exit country of its route: VPS profile country, else proxy country).
+    pub timezone: String,
     /// `false` while the add-account popup is still open: not listed, no tab.
     pub siap: bool,
 }
@@ -156,6 +159,7 @@ impl Default for Account {
             asleep: false,
             proxy_id: None,
             vps_id: None,
+            timezone: String::new(),
             siap: true,
         }
     }
@@ -194,6 +198,12 @@ impl Account {
         }
         if self.avatar_photo.is_some() && decode_avatar_photo(self.avatar_photo.as_deref().unwrap_or("")).is_err() {
             self.avatar_photo = None;
+        }
+        if !self.timezone.trim().is_empty() {
+            match crate::timezone::normalize(&self.timezone) {
+                Some(tz) => self.timezone = tz,
+                None => self.timezone = String::new(),
+            }
         }
         if self.label.is_empty() {
             self.label = format!("Akun {}", &self.id[..4.min(self.id.len())]);
@@ -263,6 +273,8 @@ pub struct AccountPatch {
     pub asleep: Option<bool>,
     pub proxy_id: Option<Option<String>>,
     pub vps_id: Option<Option<String>>,
+    /// IANA timezone id; empty string clears (auto = follow the route country).
+    pub timezone: Option<String>,
     pub siap: Option<bool>,
 }
 
@@ -324,6 +336,11 @@ impl AccountStore {
     /// Accounts the UI may show: still-unconfirmed ones are hidden.
     pub fn list(&self) -> Vec<&Account> {
         self.accounts.iter().filter(|a| a.siap).collect()
+    }
+
+    /// Every stored account, hidden unconfirmed ones included (timezone lookups).
+    pub fn all_ids(&self) -> Vec<String> {
+        self.accounts.iter().map(|a| a.id.clone()).collect()
     }
 
     /// One account by id, confirmed or not.
@@ -433,6 +450,15 @@ impl AccountStore {
         }
         if let Some(v) = patch.vps_id {
             account.vps_id = v;
+        }
+        if let Some(tz) = patch.timezone {
+            if tz.trim().is_empty() {
+                account.timezone = String::new();
+            } else {
+                let id = crate::timezone::normalize(&tz)
+                    .ok_or_else(|| invalid_input("Zona waktu tidak valid".into()))?;
+                account.timezone = id;
+            }
         }
         if let Some(v) = patch.siap {
             account.siap = v;

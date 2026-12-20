@@ -454,3 +454,44 @@ terpakai/oleh siapa - persis semantik `ProxyStore`.
   ditolak + banner menyebut profil Tes B, tombol banner menyambung profil dan
   chip kembali VPS), lock/unlock/assign/lepas dari detail slot; `vps.json` uji
   dihapus dan `accounts.json` dipulihkan.
+
+## World time per akun (permintaan user)
+
+Popup Tambah akun (juga Change IP + detail slot) punya dropdown **zona waktu
+(world time)** yang menentukan timezone yang dilaporkan view Muse akun itu
+(`Intl`/`Date`), default mengikuti negara proxy/VPS (mis. proxy/VPS Singapore
+-> `Asia/Singapore`).
+
+- **Model**: `Account.timezone` (IANA id, kosong = otomatis ikut negara rute);
+  `ProxyView.negara_lokasi` (negara keluar terverifikasi / tag);
+  `VpsProfile.negara` (kode ISO 2 huruf, opsional, diisi di form VPS -
+  diimpor Webshare otomatis dari `country_code`; juga kolom **Negara** di tabel
+  VPS). Modul baru `timezone.rs`: peta negara -> zona (plus kota-kota tambahan untuk negara multi-zona, mis. ID/US/AU/RU),
+  `for_country`, `normalize`, `resolve`, `options` (130 pilihan unik),
+  `effective_for`/`auto_for` (override eksplisit -> negara profil VPS yang
+  di-assign -> negara proxy pool akun -> ikut jam PC).
+- **Penerapan**: CDP `Emulation.setTimezoneOverride` ke tiap view akun
+  (tab, monitor tersembunyi, jendela berdiri) saat `PageLoad` mulai; view milik
+  akun itu di-update langsung (tanpa reload) ketika timezone akun, negara
+  profil VPS, binding VPS/proxy, atau status online tunnel berubah.
+- **Command**: `accounts_timezones` -> `{ options, effective, explicit, auto }`
+  per akun (termasuk akun yang belum dikonfirmasi untuk popup Tambah akun);
+  `accounts_update` menerima `timezone` (divalidasi, string kosong = otomatis).
+- **UI**: `TimezoneSelect.tsx` + `ui/timezone.ts` (opsi, jam live per detik,
+  offset UTC). Dipasang di `ProxySetupModal` (Tambah akun, preview otomatis dari
+  proxy yang dipilih / profil VPS yang dipilih di blok VPS), `ChangeProxyModal`
+  (Change IP), dan detail slot `SlotPanel` (editor di atas editor VPS; kartu
+  akun menambah baris **Jam** dengan jam live akun). Teks ID/EN baru
+  (`tzLabel`, `tzAuto`, `tzHint`, `tzCard`, `vpsCountry*`, `tzSaved`).
+- ✓ `cargo test` (90 lulus: tes baru timezone peta negara/override/opsi
+  unik, validasi + heal `timezone` akun, validasi `negara` profil VPS) ·
+  `npm run build` (`tsc --noEmit`) · smoke CDP dengan 2 proxy SOCKS5 lokal
+  + server halaman lapor timezone: auto ikut negara VPS (SG -> `Asia/Singapore`,
+  JP -> `Asia/Tokyo`) dan proxy pool (US -> `America/New_York`), override
+  `Asia/Tokyo`/`Europe/London` diterapkan ke view berjalan (dilaporkan
+  `Intl` halaman: Asia/Tokyo, Asia/Singapore, Europe/London) tanpa reload,
+  zona tidak valid ditolak, kosong -> otomatis lagi, dropdown di popup Tambah
+  akun (auto jadi New York setelah pilih proxy US / SG setelah pilih profil VPS
+  SG, jam live ikut berubah), Change IP, detail slot (jam + pick), kolom Negara
+  di tabel VPS + field di form VPS; data uji `vps.json` dihapus dan
+  `accounts.json` dipulihkan.

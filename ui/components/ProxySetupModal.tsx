@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { ProxyEntryView, VpsState, VpsTunnelStatus } from '../types'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { ProxyEntryView, TimezoneOption, VpsState, VpsTunnelStatus } from '../types'
 import { useI18n } from '../I18nContext'
 import { VpsQuickSection } from './VpsQuickSection'
+import { TimezoneSelect } from './TimezoneSelect'
+import { countryZone } from '../timezone'
 
 type Props = {
   /** New account the connection popup is being set up for. */
@@ -18,6 +20,10 @@ type Props = {
   onStatuses: () => void
   /** VPS binding of the account changed. */
   onAssigned: () => void
+  /** "World time" dropdown options. */
+  tzOptions: TimezoneOption[]
+  /** Zone the account would use on auto right now (route country, if known). */
+  tzAuto: string | null
 }
 
 /**
@@ -41,13 +47,19 @@ export function ProxySetupModal({
   statuses,
   onVps,
   onStatuses,
-  onAssigned
+  onAssigned,
+  tzOptions,
+  tzAuto
 }: Props): JSX.Element {
   const { t } = useI18n()
   const [entries, setEntries] = useState<ProxyEntryView[] | null>(null)
   const [proxyId, setProxyId] = useState('')
   const [lock, setLock] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [tz, setTz] = useState('')
+  const [vpsPick, setVpsPick] = useState<string | null>(null)
+
+  const onVpsPick = useCallback((id: string | null) => setVpsPick(id), [])
 
   useEffect(() => {
     let alive = true
@@ -72,6 +84,29 @@ export function ProxySetupModal({
   const options = useMemo(() => (entries ?? []).filter((e) => !e.lockAt), [entries])
 
   const chosen = options.find((e) => e.id === proxyId) ?? null
+  // Auto timezone follows the chosen proxy's exit country (the VPS block below
+  // is applied later through VpsQuickSection; the account's effective zone
+  // refreshes from the core after either change).
+  const previewAuto = useMemo(() => {
+    // Draft VPS profile first (it wins over the pool once applied), then the
+    // chosen proxy's exit country.
+    const vpsCountry = vpsPick ? vps.profiles.find((p) => p.id === vpsPick)?.negara : ''
+    if (vpsCountry) {
+      const zone = countryZone(tzOptions, vpsCountry)
+      if (zone) return zone
+    }
+    if (chosen) return countryZone(tzOptions, chosen.negaraLokasi || chosen.negara) ?? tzAuto
+    return tzAuto
+  }, [chosen, tzOptions, tzAuto, vpsPick, vps.profiles])
+
+  const saveTimezone = async (next: string): Promise<void> => {
+    setTz(next)
+    try {
+      await window.muse.updateAccount(accountId, { timezone: next })
+    } catch {
+      // The picker stays usable; the next save/confirm retries from the value.
+    }
+  }
 
   // Keep the selection valid when the list loads or changes.
   useEffect(() => {
@@ -134,6 +169,15 @@ export function ProxySetupModal({
         {!notice && !chosen && options.length > 0 ? (
           <div className="modal-hint">{t.popupPickHint}</div>
         ) : null}
+
+        <TimezoneSelect
+          id="popup-timezone"
+          value={tz}
+          autoZone={previewAuto}
+          onChange={(next) => void saveTimezone(next)}
+          disabled={busy}
+          options={tzOptions}
+        />
 
         {chosen ? (
           <>
@@ -203,6 +247,7 @@ export function ProxySetupModal({
           onVps={onVps}
           onStatuses={onStatuses}
           onAssigned={onAssigned}
+          onPick={onVpsPick}
         />
       </div>
     </div>

@@ -91,6 +91,9 @@ pub struct VpsProfile {
     pub dipakai_oleh: Vec<String>,
     /// Latest/primary account using it (for the lock toggle like the pool).
     pub dipakai: Option<String>,
+    /// ISO country of the VPS exit (e.g. `SG`): the default timezone of
+    /// accounts routed through it. Empty = unknown.
+    pub negara: String,
 }
 
 impl Default for VpsProfile {
@@ -110,6 +113,7 @@ impl Default for VpsProfile {
             lock_waktu: None,
             dipakai_oleh: Vec::new(),
             dipakai: None,
+            negara: String::new(),
         }
     }
 }
@@ -133,6 +137,8 @@ pub struct VpsProfileView {
     pub lock_waktu: Option<String>,
     pub dipakai_oleh: Vec<String>,
     pub dipakai: Option<String>,
+    /// ISO country of the VPS exit (empty = unknown): default timezone.
+    pub negara: String,
 }
 
 /// Whole persisted state, and the shape the UI receives.
@@ -171,6 +177,10 @@ pub struct VpsInput {
     pub auth: VpsAuth,
     pub key_path: String,
     pub local_port: u16,
+    /// ISO country of the VPS exit (2 letters, empty = unknown). Only used as
+    /// the default timezone for accounts routed through this profile.
+    #[serde(default)]
+    pub negara: String,
 }
 
 /// Validates and normalizes a profile form. Returns the cleaned values.
@@ -183,6 +193,7 @@ struct CleanInput {
     auth: VpsAuth,
     key_path: String,
     local_port: u16,
+    negara: String,
 }
 
 fn validate(input: &VpsInput) -> Result<CleanInput, String> {
@@ -228,6 +239,11 @@ fn validate(input: &VpsInput) -> Result<CleanInput, String> {
         }
     }
 
+    let negara = input.negara.trim().to_uppercase();
+    if !negara.is_empty() && (negara.len() != 2 || !negara.chars().all(|c| c.is_ascii_alphabetic())) {
+        return Err("kode negara harus 2 huruf (mis. SG) atau kosong".into());
+    }
+
     Ok(CleanInput {
         name,
         mode: input.mode,
@@ -237,6 +253,7 @@ fn validate(input: &VpsInput) -> Result<CleanInput, String> {
         auth: input.auth,
         key_path,
         local_port: input.local_port,
+        negara,
     })
 }
 
@@ -266,6 +283,7 @@ fn view(profile: &VpsProfile) -> VpsProfileView {
         lock_waktu: profile.lock_waktu.clone(),
         dipakai_oleh: profile.dipakai_oleh.clone(),
         dipakai: profile.dipakai.clone(),
+        negara: profile.negara.clone(),
     }
 }
 
@@ -346,6 +364,13 @@ impl VpsStore {
         self.state.profiles.iter().find(|p| p.id == id)
     }
 
+    /// ISO country of a VPS profile (`None` when unknown / no profile).
+    pub fn country_of(&self, profile_id: &str) -> Option<String> {
+        self.get(profile_id)
+            .map(|p| p.negara.trim().to_string())
+            .filter(|c| !c.is_empty())
+    }
+
     #[allow(dead_code)]
     pub fn selected_profile(&self) -> Option<&VpsProfile> {
         self.state.selected.as_deref().and_then(|id| self.get(id))
@@ -409,6 +434,7 @@ impl VpsStore {
                 profile.auth = clean.auth;
                 profile.key_path = clean.key_path;
                 profile.local_port = clean.local_port;
+                profile.negara = clean.negara;
                 if sealed.is_some() {
                     profile.secret_enc = sealed;
                 }
@@ -427,6 +453,7 @@ impl VpsStore {
                     auth: clean.auth,
                     key_path: clean.key_path,
                     local_port: clean.local_port,
+                    negara: clean.negara,
                     secret_enc: sealed,
                     ..VpsProfile::default()
                 });
@@ -681,6 +708,7 @@ mod tests {
             auth: VpsAuth::Password,
             key_path: String::new(),
             local_port: 0,
+            negara: String::new(),
         }
     }
 
@@ -847,6 +875,18 @@ mod tests {
         let mut agent = ssh_input("Agent");
         agent.auth = VpsAuth::Agent;
         assert!(store.save_profile(&agent, None).is_ok());
+
+        // Country code: trimmed + upper-cased when valid, refused otherwise.
+        let mut sg = ssh_input("SG");
+        sg.negara = " sg ".into();
+        let saved = store.save_profile(&sg, None).unwrap();
+        let view = saved.profiles.iter().find(|p| p.name == "SG").unwrap();
+        assert_eq!(view.negara, "SG");
+        let mut bad_country = ssh_input("Bad");
+        bad_country.negara = "SGP".into();
+        assert!(store.save_profile(&bad_country, None).is_err());
+        bad_country.negara = "S1".into();
+        assert!(store.save_profile(&bad_country, None).is_err());
 
         // Unknown id on update is refused.
         let mut missing = ssh_input("Missing");

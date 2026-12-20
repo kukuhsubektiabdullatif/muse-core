@@ -3289,3 +3289,60 @@ html.views-hidden .slot-panel {
   color: var(--accent);
   font-weight: 600;
 }
+
+/* ---------- World time (per-account timezone) ---------- */
+.tz-field {
+  margin: 10px 0 4px;
+}
+.tz-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tz-head .modal-field-label {
+  margin-bottom: 0;
+}
+.tz-clock {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.tz-clock b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+.tz-clock-zone {
+  font-size: 10.5px;
+  opacity: 0.9;
+}
+.tz-field .modal-input {
+  margin: 5px 0 4px;
+  font-size: 12.5px;
+  padding: 7px 30px 7px 9px;
+}
+.tz-field .modal-hint {
+  margin: 0 0 4px !important;
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+.slot-tz-clock {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--accent);
+}
+.slot-tz-editor {
+  margin: 6px 0 10px;
+}
+.vps-country-input {
+  max-width: 96px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+}

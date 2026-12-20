@@ -19,6 +19,7 @@ mod secrets;
 mod relay;
 mod settings;
 mod tabs;
+mod timezone;
 mod tray;
 mod tunnel;
 mod usage;
@@ -131,6 +132,46 @@ fn accounts_add(app: AppHandle, accounts: State<'_, Accounts>, input: Option<Acc
     Ok(account)
 }
 
+/// Selectable timezones for the account "world time" dropdown, with the
+/// effective timezone per account right now (`accountId -> IANA id`, absent
+/// when the account follows the PC clock).
+#[tauri::command]
+fn accounts_timezones(app: AppHandle) -> serde_json::Value {
+    let mut effective = serde_json::Map::new();
+    let mut explicit = serde_json::Map::new();
+    let mut auto = serde_json::Map::new();
+    // Every stored account, hidden unconfirmed ones included: the add-account
+    // popup reads its effective zone before the account is listed.
+    let stored: Vec<(String, String)> = app
+        .try_state::<Accounts>()
+        .map(|accounts| {
+            let store = accounts.0.lock().expect("account store poisoned");
+            store
+                .all_ids()
+                .into_iter()
+                .filter_map(|id| store.get(&id).map(|a| (id, a.timezone.clone())))
+                .collect()
+        })
+        .unwrap_or_default();
+    for (id, tz) in stored {
+        if !tz.is_empty() {
+            explicit.insert(id.clone(), serde_json::Value::String(tz));
+        }
+        if let Some(zone) = timezone::effective_for(&app, &id) {
+            effective.insert(id.clone(), serde_json::Value::String(zone));
+        }
+        if let Some(zone) = timezone::auto_for(&app, &id) {
+            auto.insert(id, serde_json::Value::String(zone));
+        }
+    }
+    serde_json::json!({
+        "options": timezone::options(),
+        "effective": effective,
+        "explicit": explicit,
+        "auto": auto
+    })
+}
+
 /// Updates an account. A label change from the UI is a manual rename, so it
 /// stops the profile name from overwriting it later (same rule as Electron).
 #[tauri::command]
@@ -139,6 +180,13 @@ fn accounts_update(app: AppHandle, accounts: State<'_, Accounts>, id: String, pa
     if patch.label.is_some() {
         patch.name_edited = Some(true);
     }
+    let before_tz = accounts
+        .0
+        .lock()
+        .expect("account store poisoned")
+        .get(&id)
+        .map(|a| a.timezone.clone())
+        .unwrap_or_default();
     let updated = accounts
         .0
         .lock()
@@ -151,6 +199,10 @@ fn accounts_update(app: AppHandle, accounts: State<'_, Accounts>, id: String, pa
     // Slot fields (colour/photo/status/focal) also change the account list
     // view and the session monitor; push the whole list + refresh watchers.
     notify_list_changed(&app);
+    // A new timezone applies to the live views right away (no reload needed).
+    if updated.as_ref().is_some_and(|a| a.timezone != before_tz) {
+        timezone::apply_account_views(&app, &id);
+    }
     Ok(updated)
 }
 
@@ -660,6 +712,8 @@ async fn accounts_change_proxy(
             store.get(&id).cloned()
         };
         notify_list_changed(&app);
+        // Same route but the tag/probe country may differ; keep the clock in sync.
+        timezone::apply_account_views(&app, &id);
         return Ok(serde_json::json!({ "ok": true, "account": account }));
     }
 
@@ -1347,11 +1401,19 @@ fn vps_list(vps: State<'_, Vps>) -> vps::VpsStateView {
 /// Creates or updates a profile; a non-empty `secret` replaces the stored
 /// password (the returned view only says `hasSecret`).
 #[tauri::command]
-fn vps_save(vps: State<'_, Vps>, profile: vps::VpsInput, secret: Option<String>) -> Result<vps::VpsStateView, String> {
-    vps.0
+fn vps_save(app: AppHandle, vps: State<'_, Vps>, profile: vps::VpsInput, secret: Option<String>) -> Result<vps::VpsStateView, String> {
+    let id_before = profile.id.clone();
+    let view = vps
+        .0
         .lock()
         .expect("vps store poisoned")
-        .save_profile(&profile, secret.as_deref())
+        .save_profile(&profile, secret.as_deref())?;
+    // The profile's country is a default timezone for the accounts bound to it
+    // (new profiles have no bound accounts yet; updates may change it).
+    if let Some(id) = id_before.filter(|id| !id.trim().is_empty()) {
+        timezone::apply_accounts_for_vps(&app, &id);
+    }
+    Ok(view)
 }
 
 #[tauri::command]
@@ -1467,6 +1529,9 @@ async fn accounts_assign_vps(
         found
     };
     let view = app.state::<Vps>().0.lock().expect("vps store poisoned").view();
+    // The account's exit country (and with it the default timezone) may have
+    // changed: update the live views in place.
+    timezone::apply_account_views(&app, &id);
     Ok(serde_json::json!({ "ok": true, "account": live, "vps": view }))
 }
 
@@ -1693,6 +1758,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             accounts_list,
+            accounts_timezones,
             accounts_add,
             accounts_update,
             accounts_sleep,

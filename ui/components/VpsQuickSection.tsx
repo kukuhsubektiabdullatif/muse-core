@@ -15,6 +15,8 @@ type Props = {
   onStatuses: () => void
   /** The account record changed (binding applied). */
   onAssigned?: () => void
+  /** Reports the profile picked in the dropdown (live preview, not yet applied). */
+  onPick?: (profileId: string | null) => void
 }
 
 const OFF: VpsTunnelStatus = {
@@ -40,7 +42,8 @@ export function VpsQuickSection({
   statuses,
   onVps,
   onStatuses,
-  onAssigned
+  onAssigned,
+  onPick
 }: Props): JSX.Element {
   const { t } = useI18n()
   const [profileId, setProfileId] = useState(currentVpsId ?? '')
@@ -55,6 +58,11 @@ export function VpsQuickSection({
     setNote(null)
     setError(null)
   }, [accountId, currentVpsId])
+
+  // Tell the popup which profile is currently picked (timezone preview).
+  useEffect(() => {
+    onPick?.(profileId || null)
+  }, [profileId, onPick])
 
   const chosen = useMemo(
     () => vps.profiles.find((p) => p.id === profileId) ?? null,

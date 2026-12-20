@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Account, SlotStatus, VpsState, VpsTunnelStatus } from '../types'
+import type { Account, SlotStatus, TimezoneOption, VpsState, VpsTunnelStatus } from '../types'
 import { SLOT_STATUSES } from '../types'
 import { useI18n } from '../I18nContext'
+import { TimezoneSelect } from './TimezoneSelect'
+import { formatClock } from '../timezone'
 import { AVATAR_COLOR_IDS, AVATAR_COLOR_HEX, avatarColorHex, avatarImage, fileToJpegDataUrl, initialOf } from '../avatar'
 
 type Props = {
@@ -29,6 +31,10 @@ type Props = {
   vpsStatuses: Record<string, VpsTunnelStatus>
   onVps: (next: VpsState) => void
   onVpsStatuses: () => void
+  /** "World time" dropdown options. */
+  tzOptions: TimezoneOption[]
+  /** Account id -> automatic zone (route country), when known. */
+  tzAuto: Record<string, string>
   onClose: () => void
 }
 
@@ -44,6 +50,7 @@ type SlotPatch = {
   statusManual?: SlotStatus | ''
   loggedIn?: boolean
   focal?: boolean
+  timezone?: string
 }
 
 const PAGE_SIZE = 48
@@ -82,12 +89,21 @@ export function SlotPanel({
   vpsStatuses,
   onVps,
   onVpsStatuses,
+  tzOptions,
+  tzAuto,
   onClose
 }: Props): JSX.Element {
   const { t, lang } = useI18n()
   const [vpsPick, setVpsPick] = useState('')
   const [vpsLock, setVpsLock] = useState(false)
   const [vpsNote, setVpsNote] = useState<string | null>(null)
+  const [now, setNow] = useState(() => new Date())
+
+  // Live clock for the per-account timezone rows.
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('')
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>('all')
@@ -660,6 +676,21 @@ export function SlotPanel({
                             {account.proxyId ? t.slotViaProxy : t.slotViaDirect}
                           </span>
                         </div>
+                        <div className="slot-session-row">
+                          <span className="slot-session-label">{t.tzCard}</span>
+                          <span className="slot-session-value">
+                            {account.timezone || tzAuto[account.id] ? (
+                              <span
+                                className="slot-tz-clock"
+                                title={account.timezone ? account.timezone : `${t.tzAutoShort}: ${tzAuto[account.id] ?? ''}`}
+                              >
+                                {formatClock(account.timezone || tzAuto[account.id], now)}
+                              </span>
+                            ) : (
+                              '-'
+                            )}
+                          </span>
+                        </div>
                       </div>
                       {renderUsage(account)}
                     </div>
@@ -926,6 +957,16 @@ export function SlotPanel({
                     ? `${profileName(selected.vpsId)}${(vpsStatuses[selected.vpsId]?.state ?? 'off') === 'online' ? ` · ${t.vpsOnline}` : ''}`
                     : t.slotVpsRouteAuto}
                 </span>
+              </div>
+              <div className="slot-tz-editor">
+                <TimezoneSelect
+                  id="slot-timezone"
+                  value={selected.timezone || ''}
+                  autoZone={tzAuto[selected.id] ?? null}
+                  onChange={(next) => void apply(selected.id, { timezone: next }, t.tzSaved)}
+                  disabled={busy}
+                  options={tzOptions}
+                />
               </div>
               <div className="slot-vps-editor">
                 <label className="modal-field-label" htmlFor="slot-vps-profile">{t.vpsAssignTitle}</label>

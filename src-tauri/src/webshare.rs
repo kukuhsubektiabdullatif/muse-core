@@ -167,6 +167,7 @@ pub fn build_profile(
             auth: Default::default(),
             key_path: String::new(),
             local_port: 0,
+            negara: country.clone().unwrap_or_default(),
         },
         secret: password,
     })

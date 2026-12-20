@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::webview::WebviewWindowBuilder;
-use tauri::{AppHandle, WebviewUrl};
+use tauri::{AppHandle, Manager, WebviewUrl};
 use tokio::sync::watch;
 
 /// Everything needed to build an account window from a command.
@@ -190,6 +190,13 @@ impl AccountWindows {
             builder = builder.additional_browser_args(arg);
         }
 
+        let account_for_tz = spec.account_id.clone();
+        builder = builder.on_page_load(move |window, _payload| {
+            let app = window.app_handle();
+            let tz = crate::timezone::effective_for(app, &account_for_tz);
+            crate::timezone::apply_to_view(window.as_ref(), tz.as_deref());
+        });
+
         builder
             .build()
             .map_err(|e| format!("window gagal dibuka: {e}"))?;
@@ -241,6 +248,14 @@ impl AccountWindows {
     /// its upstream connections) until the account's route changed.
     pub fn stop_relay_if_idle(&self, account_id: &str) {
         self.stop_relay(account_id);
+    }
+
+    /// Account that owns an open standalone window label.
+    pub fn owner_of(&self, label: &str) -> Option<String> {
+        let labels = self.labels.lock().expect("label map poisoned");
+        labels
+            .iter()
+            .find_map(|(id, list)| list.iter().any(|l| l == label).then(|| id.clone()))
     }
 
     /// Labels of every open window of an account.

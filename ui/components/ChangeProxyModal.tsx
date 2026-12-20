@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { ProxyEntryView, VpsState, VpsTunnelStatus } from '../types'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { Account, ProxyEntryView, TimezoneOption, VpsState, VpsTunnelStatus } from '../types'
 import type { ChangeProxyResult } from '../types'
 import { useI18n } from '../I18nContext'
 import { VpsQuickSection } from './VpsQuickSection'
+import { TimezoneSelect } from './TimezoneSelect'
+import { countryZone } from '../timezone'
 
 type Props = {
   /** Account whose connection is being changed. */
@@ -11,6 +13,8 @@ type Props = {
   currentProxyId: string | null
   /** VPS profile the account is bound to now (null = none). */
   currentVpsId: string | null
+  /** Explicit timezone stored on the account (`''` = auto, follow the route). */
+  currentTimezone: string
   /** Per-account VPS route shown in the same popup (like the proxy pool). */
   vps: VpsState
   statuses: Record<string, VpsTunnelStatus>
@@ -20,6 +24,12 @@ type Props = {
   onDone: (res: ChangeProxyResult) => void
   /** The account's VPS binding changed. */
   onAssigned: () => void
+  /** "World time" dropdown options. */
+  tzOptions: TimezoneOption[]
+  /** Zone the account uses on auto right now (route country, if known). */
+  tzAuto: string | null
+  /** Account record changed outside the proxy switch (timezone picked). */
+  onAccountUpdated: (account: Account) => void
 }
 
 /**
@@ -38,13 +48,17 @@ export function ChangeProxyModal({
   accountId,
   currentProxyId,
   currentVpsId,
+  currentTimezone,
   vps,
   statuses,
   onVps,
   onStatuses,
   onClose,
   onDone,
-  onAssigned
+  onAssigned,
+  tzOptions,
+  tzAuto,
+  onAccountUpdated
 }: Props): JSX.Element {
   const { t } = useI18n()
   const [entries, setEntries] = useState<ProxyEntryView[] | null>(null)
@@ -52,6 +66,24 @@ export function ChangeProxyModal({
   const [lock, setLock] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [tz, setTz] = useState(currentTimezone)
+  const [vpsPick, setVpsPick] = useState<string | null>(currentVpsId)
+  const onVpsPick = useCallback((id: string | null) => setVpsPick(id), [])
+
+  useEffect(() => {
+    setTz(currentTimezone)
+  }, [accountId, currentTimezone])
+
+  const saveTimezone = async (next: string): Promise<void> => {
+    setTz(next)
+    setError(null)
+    try {
+      const updated = await window.muse.updateAccount(accountId, { timezone: next })
+      if (updated) onAccountUpdated(updated)
+    } catch (err) {
+      setError(String(err))
+    }
+  }
 
   useEffect(() => {
     let alive = true
@@ -91,6 +123,23 @@ export function ChangeProxyModal({
   useEffect(() => {
     setLock(false)
   }, [proxyId])
+
+  // Auto timezone preview: the VPS profile / proxy about to be applied, or
+  // the current route's automatic zone.
+  const previewAuto = useMemo(() => {
+    const vpsCountry = vpsPick ? vps.profiles.find((p) => p.id === vpsPick)?.negara : ''
+    if (!vpsPick && currentVpsId) {
+      // Releasing the VPS: pool proxy (or direct) decides the automatic zone.
+      const proxyZone = chosen ? countryZone(tzOptions, chosen.negaraLokasi || chosen.negara) : null
+      return proxyZone ?? tzAuto
+    }
+    if (vpsPick) {
+      const zone = countryZone(tzOptions, vpsCountry)
+      if (zone) return zone
+    }
+    if (chosen) return countryZone(tzOptions, chosen.negaraLokasi || chosen.negara) ?? tzAuto
+    return tzAuto
+  }, [chosen, tzOptions, tzAuto, vpsPick, vps.profiles, currentVpsId])
 
   const run = async (nextId: string | null, nextLock: boolean): Promise<void> => {
     if (busy) return
@@ -168,6 +217,15 @@ export function ChangeProxyModal({
           </div>
         ) : null}
 
+        <TimezoneSelect
+          id="change-timezone"
+          value={tz}
+          autoZone={previewAuto}
+          onChange={(next) => void saveTimezone(next)}
+          disabled={busy}
+          options={tzOptions}
+        />
+
         {error ? <div className="modal-hint modal-error">{error}</div> : null}
 
         <div className="modal-actions">
@@ -199,6 +257,7 @@ export function ChangeProxyModal({
           onVps={onVps}
           onStatuses={onStatuses}
           onAssigned={onAssigned}
+          onPick={onVpsPick}
         />
       </div>
     </div>

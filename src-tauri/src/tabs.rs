@@ -761,6 +761,11 @@ fn embedded_view(
                 emit(&app);
             }
             on_load(&app, &label, loading);
+            // Per-account timezone ("world time"): re-assert on every load so
+            // navigations keep the chosen zone.
+            if loading {
+                crate::timezone::apply_for_view_label(&view);
+            }
             // The history is read once the frame is done: a step made from
             // inside a load event would be lost.
             if !loading {
@@ -1202,6 +1207,11 @@ fn create_extra_view(app: &AppHandle, spec: &ExtraViewSpec) {
                 NewWindowResponse::Allow
             } else {
                 NewWindowResponse::Deny
+            }
+        })
+        .on_page_load(|view, payload| {
+            if matches!(payload.event(), PageLoadEvent::Started) {
+                crate::timezone::apply_for_view_label(&view);
             }
         });
     if let Some(args) = &spec.args {

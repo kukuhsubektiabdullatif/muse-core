@@ -293,6 +293,12 @@ impl Runner {
     pub fn set_status(&self, app: &AppHandle, status: TunnelStatus) {
         *self.status.lock().expect("tunnel status poisoned") = status.clone();
         let _ = app.emit("vps:status-changed", &status);
+        // The profile's tunnel coming online/offline moves its accounts to the
+        // VPS route or back to the pool route: their default timezone (from the
+        // route's exit country) follows that flip.
+        if let Some(id) = status.profile_id.as_deref() {
+            crate::timezone::apply_accounts_for_vps(app, id);
+        }
         // Online ? offline flips reopen the accounts assigned to this profile.
         crate::route::sync_route(app, &status);
     }

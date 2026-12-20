@@ -124,6 +124,11 @@ export type Account = {
   proxyId: string | null
   /** VPS profile this account routes through (`null` = pool/direct only). */
   vpsId: string | null
+  /**
+   * IANA timezone the account's Muse views report (empty = auto: follow the
+   * exit country of the account's route - VPS profile country, else proxy).
+   */
+  timezone: string
   /** `false` while the add-account popup is still open: the account is hidden. */
   siap: boolean
 }
@@ -213,6 +218,8 @@ export type ProxyEntryView = {
   lockWaktu: string | null
   /** Credentials are stored (the password itself is never sent here). */
   berKredensial?: boolean
+  /** ISO country of the verified exit (last probe) or the tag; default timezone source. */
+  negaraLokasi?: string
 }
 
 /** Fields the pool table may edit; omitted fields stay as they are. */
@@ -297,6 +304,8 @@ export type VpsProfileView = {
   lockAt: string | null
   /** ISO time the lock was turned on. */
   lockWaktu: string | null
+  /** ISO country of the VPS exit (empty = unknown): default timezone of its accounts. */
+  negara: string
   /** Accounts currently using this VPS (an unlocked one may be shared). */
   dipakaiOleh: string[]
   /** Latest/primary account using it. */
@@ -324,6 +333,31 @@ export type VpsInput = {
   auth: VpsAuth
   keyPath: string
   localPort: number
+  /** ISO country of the VPS exit (2 letters, empty = unknown). */
+  negara?: string
+}
+
+/** One entry of the "world time" timezone dropdown. */
+export type TimezoneOption = {
+  /** IANA id, e.g. `Asia/Singapore`. */
+  id: string
+  /** Display label, e.g. `Singapore (Asia/Singapore)`. */
+  label: string
+  /** Representative ISO country code. */
+  country: string | null
+  /** Default timezone of its country (most populated area). */
+  defaultForCountry: boolean
+}
+
+/** Result of `accounts_timezones`: dropdown options + effective zone per account. */
+export type TimezonesResult = {
+  options: TimezoneOption[]
+  /** accountId -> effective IANA id (absent = follows the PC clock). */
+  effective: Record<string, string>
+  /** accountId -> explicit stored choice (absent = auto, follow the route). */
+  explicit: Record<string, string>
+  /** accountId -> zone used on auto (route country), when known. */
+  auto: Record<string, string>
 }
 
 /** Live VPS tunnel status (`vps:status-changed`). */

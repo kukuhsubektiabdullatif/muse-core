@@ -42,6 +42,8 @@ type Form = {
   auth: VpsAuth
   keyPath: string
   localPort: number
+  /** ISO country of the VPS exit (2 letters, empty = unknown): default timezone. */
+  negara: string
   /** New password/token entered in this form (never loaded from the store). */
   secret: string
 }
@@ -66,6 +68,7 @@ function emptyForm(): Form {
     auth: 'password',
     keyPath: '',
     localPort: 0,
+    negara: '',
     secret: ''
   }
 }
@@ -81,6 +84,7 @@ function formOf(profile: VpsProfileView): Form {
     auth: profile.auth,
     keyPath: profile.keyPath,
     localPort: profile.localPort,
+    negara: profile.negara ?? '',
     secret: ''
   }
 }
@@ -238,7 +242,8 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
     user: form.user,
     auth: form.auth,
     keyPath: form.keyPath,
-    localPort: Number(form.localPort) || 0
+    localPort: Number(form.localPort) || 0,
+    negara: form.negara.trim().toUpperCase()
   })
 
   const save = useCallback(
@@ -547,6 +552,7 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
               <th>{t.vpsMode}</th>
               <th>{t.vpsHost}</th>
               <th>{t.vpsPort}</th>
+              <th>{t.vpsCountryShort}</th>
               <th>{t.vpsColUser}</th>
               <th>{t.colStatus}</th>
               <th>{t.vpsColUsage}</th>
@@ -557,7 +563,7 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
           <tbody>
             {vps.profiles.length === 0 ? (
               <tr>
-                <td colSpan={9} className="vps-empty-cell">
+                <td colSpan={10} className="vps-empty-cell">
                   {t.vpsEmpty}
                 </td>
               </tr>
@@ -582,6 +588,7 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
                       {p.host}
                     </td>
                     <td>{p.port}</td>
+                    <td>{p.negara || <span className="dim">-</span>}</td>
                     <td className="vps-user-cell" title={p.user}>
                       {p.user || <span className="dim">-</span>}
                     </td>
@@ -952,6 +959,17 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
                 onChange={(e) => patch({ localPort: Number(e.target.value) })}
               />
               <div className="modal-hint">{t.vpsLocalPortHint}</div>
+
+              <label className="modal-field-label" htmlFor="vps-negara">{t.vpsCountry}</label>
+              <input
+                id="vps-negara"
+                className="modal-input vps-country-input"
+                value={form.negara}
+                maxLength={2}
+                onChange={(e) => patch({ negara: e.target.value.toUpperCase().replace(/[^A-Z]/g, '') })}
+                placeholder={t.vpsCountryPlaceholder}
+              />
+              <div className="modal-hint">{t.vpsCountryHint}</div>
 
               {note ? (
                 <div className={`vps-note ${note.kind}`} role="status">
