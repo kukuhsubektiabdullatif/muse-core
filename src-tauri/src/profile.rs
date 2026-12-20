@@ -220,6 +220,10 @@ async fn check_profile(app: &AppHandle, tab_id: &str) {
         logged_in_differs || name_differs || avatar_differs
     });
     if !key_changed && !record_stale {
+        // Still check the usage snapshot (cheap, only when missing/stale).
+        if profile.logged_in {
+            refresh_usage(app, &account_id, &view).await;
+        }
         return;
     }
     profile_keys()
@@ -227,6 +231,9 @@ async fn check_profile(app: &AppHandle, tab_id: &str) {
         .expect("profile keys poisoned")
         .insert(tab_id.to_string(), key);
     apply_profile(app, &account_id, &profile);
+    if profile.logged_in {
+        refresh_usage(app, &account_id, &view).await;
+    }
 }
 
 /// Applies a discovered profile to the account record (Electron
@@ -392,6 +399,12 @@ unsafe fn cookies_have_login(list: &webview2_com::Microsoft::Web::WebView2::Win3
         }
     }
     false
+}
+
+/// Refresh the account's usage snapshot when stale: current profile poll tick
+/// (6s) calls this; it is a no-op unless the snapshot is missing or >10 min.
+pub async fn refresh_usage(app: &AppHandle, account_id: &str, view: &tauri::Webview) {
+    crate::usage::refresh_if_stale(app, account_id, view).await;
 }
 
 /// Reads the avatar frame + profile name from the live page through the

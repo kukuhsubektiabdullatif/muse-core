@@ -30,7 +30,7 @@ type Props = {
 type StatusFilter = '' | SlotStatus
 type SessionFilter = 'all' | 'focal' | 'login'
 type ViewMode = 'grid' | 'list'
-type SortMode = 'name' | 'activity'
+type SortMode = 'name' | 'activity' | 'usage'
 /** Patch sent to `accounts_update`; empty string clears a manual field. */
 type SlotPatch = {
   label?: string
@@ -91,6 +91,7 @@ export function SlotPanel({
   const [editLabel, setEditLabel] = useState('')
   /** Account ids with a hidden background monitor tab running (session data). */
   const [monitoredIds, setMonitoredIds] = useState<string[]>([])
+  const [usageBusy, setUsageBusy] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
 
   const monitored = useMemo(() => new Set(monitoredIds), [monitoredIds])
@@ -164,6 +165,12 @@ export function SlotPanel({
           return Number.isNaN(v) ? 0 : v
         }
         const diff = ms(b) - ms(a)
+        if (diff !== 0) return diff
+      }
+      if (sortMode === 'usage') {
+        // Most quota remaining first (lowest percentUsed), unknown last.
+        const pct = (acc: Account): number => (acc.usage ? Number(acc.usage.percentUsed) || 0 : Number.POSITIVE_INFINITY)
+        const diff = pct(a) - pct(b)
         if (diff !== 0) return diff
       }
       return a.label.localeCompare(b.label)
@@ -339,8 +346,82 @@ export function SlotPanel({
   const sessionLabel = (account: Account): string =>
     account.asleep ? t.asleepStatus : account.loggedIn ? t.statusLoggedIn : t.statusLoggedOut
 
+  const refreshUsage = async (): Promise<void> => {
+    if (usageBusy) return
+    setUsageBusy(true)
+    setNote(null)
+    try {
+      const n = await window.muse.refreshUsage()
+      onAccounts(await window.muse.listAccounts())
+      setNote({
+        kind: n > 0 ? 'ok' : 'err',
+        text: n > 0 ? t.usageRefreshed(n) : t.usageEmpty
+      })
+    } catch (err) {
+      setNote({ kind: 'err', text: String(err) })
+    } finally {
+      setUsageBusy(false)
+    }
+  }
+
   const lastActivity = (account: Account): string | null | undefined =>
     account.lastActivityAt || account.lastOpenedAt
+
+  /** Format a unix-seconds reset timestamp (locale date). */
+  const fmtReset = (secs: number | null): string => {
+    if (!secs) return '—'
+    const d = new Date(secs * 1000)
+    if (Number.isNaN(d.getTime())) return '—'
+    return d.toLocaleDateString(lang === 'en' ? 'en-GB' : 'id-ID', { day: 'numeric', month: 'short' })
+  }
+
+  /**
+   * Usage / quota block (fitur usage): progress bar of percentUsed, plan label,
+   * reset date, server labels, and the additional-tokens row when present.
+   */
+  const renderUsage = (account: Account): JSX.Element | null => {
+    const usage = account.usage
+    if (!usage) return null
+    const pct = Math.max(0, Math.min(100, Number(usage.percentUsed) || 0))
+    const exhausted = usage.quotaStatus === 'EXHAUSTED' || pct >= 100
+    const level = exhausted ? 'danger' : pct >= 80 ? 'warn' : 'ok'
+    const topupPct =
+      usage.topupTotal && usage.topupBalance != null && usage.topupTotal > 0
+        ? Math.max(0, Math.min(100, 100 - (usage.topupBalance / usage.topupTotal) * 100))
+        : null
+    return (
+      <div className={`slot-usage ${level}`} title={t.usageUpdated(fmtTime(usage.updatedAt))}>
+        <div className="slot-usage-head">
+          <span className="slot-usage-label">{t.usageTitle}</span>
+          <span className="slot-usage-plan">{usage.plan || '—'}</span>
+        </div>
+        <div className="slot-usage-bar" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+          <div className="slot-usage-fill" style={{ width: `${pct}%` }} />
+        </div>
+        <div className="slot-usage-meta">
+          <span className="slot-usage-pct">
+            {usage.usedLabel || `${Math.round(pct)}%`}
+            {exhausted ? ` · ${t.usageExhausted}` : ''}
+          </span>
+          <span className="slot-usage-resets">
+            {usage.statusSubtitle
+              ? usage.statusSubtitle
+              : usage.resetsAt
+                ? `${t.usageResets} ${fmtReset(usage.resetsAt)}`
+                : ''}
+          </span>
+        </div>
+        {usage.topupValueLabel || topupPct != null ? (
+          <div className="slot-usage-topup">
+            <span className="slot-usage-topup-label">{usage.topupLabel || t.usageTokensLeft}</span>
+            <span className="slot-usage-topup-value">
+              {usage.topupValueLabel || `${Math.round(topupPct ?? 0)}%`}
+            </span>
+          </div>
+        ) : null}
+      </div>
+    )
+  }
 
   return (
     <section className="slot-panel" aria-label={t.slotTitle}>
@@ -423,13 +504,18 @@ export function SlotPanel({
             </div>
             <button
               type="button"
-              className={`pool-import-toggle slot-sort-btn ${sortMode === 'activity' ? 'active' : ''}`}
+              className={`pool-import-toggle slot-sort-btn ${sortMode !== 'name' ? 'active' : ''}`}
               title={t.monitorActivityHint}
-              aria-pressed={sortMode === 'activity'}
-              onClick={() => setSortMode((m) => (m === 'activity' ? 'name' : 'activity'))}
+              aria-label={t.slotSortLabel}
+              onClick={() => setSortMode((m) => (m === 'name' ? 'activity' : m === 'activity' ? 'usage' : 'name'))}
             >
-              {sortMode === 'activity' ? `↓ ${t.monitorOrderActivity}` : t.slotSortName}
+              {sortMode === 'activity'
+                ? `↓ ${t.monitorOrderActivity}`
+                : sortMode === 'usage'
+                  ? `↓ ${t.slotSortUsage}`
+                  : t.slotSortName}
             </button>
+            <span className="slot-toolbar-sep" />
             <button
               type="button"
               className="modal-btn primary slot-add-btn"
@@ -437,6 +523,15 @@ export function SlotPanel({
               onClick={onAdd}
             >
               <span className="plus">+</span> {adding ? t.adding : t.addAccount}
+            </button>
+            <button
+              type="button"
+              className="pool-import-toggle"
+              title={t.usageRefresh}
+              disabled={usageBusy}
+              onClick={() => void refreshUsage()}
+            >
+              {usageBusy ? t.usageRefreshing : t.usageRefresh}
             </button>
             <button
               type="button"
@@ -504,6 +599,7 @@ export function SlotPanel({
                           </span>
                         </div>
                       </div>
+                      {renderUsage(account)}
                     </div>
                     <button
                       type="button"
@@ -543,6 +639,11 @@ export function SlotPanel({
                     </span>
                     <span className="slot-row-route" title={t.slotLastOpened}>
                       {fmtTime(account.lastOpenedAt)}
+                    </span>
+                    <span className="slot-row-route" title={t.usageTitle}>
+                      {account.usage
+                        ? `${account.usage.usedLabel || `${Math.round(account.usage.percentUsed)}%`}${account.usage.quotaStatus === 'EXHAUSTED' ? ` ${t.usageExhausted}` : ''}`
+                        : '—'}
                     </span>
                     <span className="slot-row-route">{account.proxyId ? t.slotViaProxy : t.slotViaDirect}</span>
                     <button
@@ -764,7 +865,16 @@ export function SlotPanel({
                 <span className="slot-info-label">{t.slotPoolRoute}</span>
                 <span>{selected.proxyId ? t.slotViaProxy : t.slotViaDirect}</span>
               </div>
+              <div className="slot-info-row">
+                <span className="slot-info-label">{t.usageTitle}</span>
+                <span>
+                  {selected.usage
+                    ? `${selected.usage.usedLabel || `${Math.round(selected.usage.percentUsed)}%`} · ${selected.usage.plan || '—'} · ${t.usageUpdated(fmtTime(selected.usage.updatedAt))}`
+                    : t.usageEmpty}
+                </span>
+              </div>
             </div>
+            {selected.usage ? <div className="slot-detail-usage">{renderUsage(selected)}</div> : null}
 
             <div className="slot-detail-actions">
               <button

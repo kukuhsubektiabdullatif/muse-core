@@ -3088,3 +3088,100 @@ html.views-hidden .slot-panel {
 .sidebar-acc-search-input:focus {
   border-color: var(--accent);
 }
+
+/* ---------- Usage status on account cards (fitur usage) ---------- */
+.slot-usage {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--sidebar-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.slot-usage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+.slot-usage-label {
+  color: var(--text-dim);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-size: 10px;
+}
+.slot-usage-plan {
+  color: var(--text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slot-usage-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--hover-strong);
+  overflow: hidden;
+}
+.slot-usage-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #34d399;
+  transition: width 0.25s ease;
+}
+.slot-usage.warn .slot-usage-fill {
+  background: #d9a441;
+}
+.slot-usage.danger .slot-usage-fill {
+  background: var(--danger);
+}
+.slot-usage.warn .slot-usage-pct {
+  color: #d9a441;
+}
+.slot-usage.danger .slot-usage-pct {
+  color: var(--danger);
+}
+.slot-usage-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+.slot-usage-pct {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.slot-usage-resets {
+  color: var(--text-dim);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slot-usage-topup {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+.slot-usage-topup-value {
+  color: var(--text);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slot-detail-usage .slot-usage {
+  margin-top: 0;
+}
+
+.slot-toolbar-sep {
+  flex: 0 0 1px;
+  align-self: stretch;
+  margin: 0 2px;
+  background: var(--sidebar-border);
+}

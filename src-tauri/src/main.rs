@@ -21,6 +21,7 @@ mod settings;
 mod tabs;
 mod tray;
 mod tunnel;
+mod usage;
 mod vps;
 mod webshare;
 mod windows;
@@ -448,6 +449,13 @@ fn accounts_open_ids(app: AppHandle) -> Vec<String> {
     ids.into_iter()
         .filter(|id| windows.open_labels(id).iter().any(|label| app.get_webview_window(label).is_some()))
         .collect()
+}
+
+/// Refreshes the Muse usage/quantum snapshots of signed-in accounts that
+/// have a live view (tab or hidden monitor). Returns the updated count.
+#[tauri::command]
+async fn usage_refresh(app: AppHandle) -> Result<usize, String> {
+    Ok(usage::refresh_all(&app).await)
 }
 
 /// Account ids with a hidden background monitor tab running (session screen).
@@ -1629,6 +1637,7 @@ fn main() {
             accounts_open_windows,
             accounts_open_ids,
             accounts_monitored,
+            usage_refresh,
             accounts_close,
             accounts_connect,
             accounts_cancel,
@@ -1738,6 +1747,7 @@ fn main() {
             tray::init(app.handle());
             tunnel::auto_connect_on_start(app.handle());
             tunnel::spawn_supervisor(app.handle().clone());
+            usage::spawn_scheduler(app.handle().clone());
             // Remove profile folders of accounts that are gone (deleted or
             // still-unconfirmed leftovers) before anything opens them.
             let keep: Vec<String> = app

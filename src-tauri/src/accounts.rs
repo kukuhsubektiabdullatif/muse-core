@@ -68,11 +68,38 @@ pub fn decode_avatar_photo(data_url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Usage / quota snapshot read from Muse's subscription action (fitur usage).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AccountUsage {
+    /// Plan label from Muse (e.g. "Free plan" / tier name).
+    pub plan: String,
+    /// Quota percentage used (0..100 as reported).
+    pub percent_used: f64,
+    /// "SUFFICIENT" / "EXHAUSTED" / ...
+    pub quota_status: Option<String>,
+    /// Unix seconds when the quota resets.
+    pub resets_at: Option<i64>,
+    /// Server subtitle, e.g. "Weekly limit resets on Dec 27".
+    pub status_subtitle: Option<String>,
+    /// Server label, e.g. "0% used".
+    pub used_label: Option<String>,
+    /// Additional tokens row (topup).
+    pub topup_label: Option<String>,
+    pub topup_value_label: Option<String>,
+    pub topup_balance: Option<i64>,
+    pub topup_total: Option<i64>,
+    /// ISO timestamp of the scan.
+    pub updated_at: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Account {
     pub id: String,
     pub label: String,
+    /// Latest Muse usage/quota snapshot (refreshed by the usage scheduler).
+    pub usage: Option<AccountUsage>,
     /// Avatar as a data URL, captured from the logged-in Muse account.
     pub avatar: Option<String>,
     /// Chosen avatar colour (one of `AVATAR_COLORS`).
@@ -110,6 +137,7 @@ impl Default for Account {
         Self {
             id: String::new(),
             label: String::new(),
+            usage: None,
             avatar: None,
             avatar_color: default_avatar_color(),
             avatar_photo: None,
@@ -222,6 +250,8 @@ pub struct AccountPatch {
     pub focal: Option<bool>,
     pub last_opened_at: Option<String>,
     pub last_activity_at: Option<String>,
+    /// `Some(Some(info))` = new snapshot, `Some(None)` = clear.
+    pub usage: Option<Option<AccountUsage>>,
     pub last_url: Option<String>,
     pub logged_in: Option<bool>,
     pub profile_name: Option<Option<String>>,
@@ -372,6 +402,9 @@ impl AccountStore {
         }
         if let Some(when) = patch.last_activity_at {
             account.last_activity_at = Some(when);
+        }
+        if let Some(usage) = patch.usage {
+            account.usage = usage;
         }
         if let Some(url) = patch.last_url {
             account.last_url = url;

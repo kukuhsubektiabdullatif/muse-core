@@ -66,9 +66,33 @@ export const AVATAR_COLORS: AvatarColor[] = [
 export const SLOT_STATUSES = ['aktif', 'daftar_tunggu', 'belum_login'] as const
 export type SlotStatus = (typeof SLOT_STATUSES)[number]
 
+/** Usage / quota snapshot read from Muse's subscription action. */
+export type AccountUsage = {
+  /** Plan label (e.g. "Free plan"). */
+  plan: string
+  /** Quota percentage used (0..100 as reported by Muse). */
+  percentUsed: number
+  /** "SUFFICIENT" / "EXHAUSTED" / ... */
+  quotaStatus: string | null
+  /** Unix seconds when the quota resets. */
+  resetsAt: number | null
+  /** Server subtitle, e.g. "Weekly limit resets on Dec 27". */
+  statusSubtitle: string | null
+  /** Server label, e.g. "0% used". */
+  usedLabel: string | null
+  topupLabel: string | null
+  topupValueLabel: string | null
+  topupBalance: number | null
+  topupTotal: number | null
+  /** ISO timestamp of the scan. */
+  updatedAt: string
+}
+
 export type Account = {
   id: string
   label: string
+  /** Latest Muse usage / quota snapshot (refreshed in the background). */
+  usage?: AccountUsage | null
   /** Avatar as a data URL, captured from the logged-in Muse account. */
   avatar: string | null
   /** Chosen avatar colour; used when there is no custom photo. */

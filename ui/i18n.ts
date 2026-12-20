@@ -302,6 +302,17 @@ export type Dict = {
   slotBgMonitor: string
   slotBgMonitorHint: string
   slotSortName: string
+  slotSortUsage: string
+  slotSortLabel: string
+  usageTitle: string
+  usageRefresh: string
+  usageRefreshing: string
+  usageEmpty: string
+  usageResets: string
+  usageUpdated: (time: string) => string
+  usageRefreshed: (n: number) => string
+  usageTokensLeft: string
+  usageExhausted: string
   slotSessionStatus: string
   slotLastOpened: string
   slotVpsRoute: string
@@ -615,6 +626,17 @@ const id: Dict = {
   slotBgMonitor: 'Dipantau latar',
   slotBgMonitorHint: 'Tab monitor tersembunyi sedang berjalan untuk akun ini.',
   slotSortName: 'Urut nama',
+  slotSortUsage: 'Sisa jatah terbanyak',
+  slotSortLabel: 'Urutan kartu',
+  usageTitle: 'Pemakaian',
+  usageRefresh: 'Muat ulang pemakaian',
+  usageRefreshing: 'Mengambil…',
+  usageEmpty: 'Belum ada data pemakaian',
+  usageResets: 'Reset',
+  usageUpdated: (time) => `Diperbarui ${time}`,
+  usageRefreshed: (n) => `${n} akun diperbarui`,
+  usageTokensLeft: 'Token tambahan',
+  usageExhausted: 'Jatah habis',
   slotSessionStatus: 'Status sesi',
   slotLastOpened: 'Terakhir dibuka',
   slotVpsRoute: 'Jalur VPS',
@@ -926,6 +948,17 @@ const en: Dict = {
   slotBgMonitor: 'Background monitor',
   slotBgMonitorHint: 'A hidden monitor tab is running for this account.',
   slotSortName: 'Sort by name',
+  slotSortUsage: 'Most quota left',
+  slotSortLabel: 'Card order',
+  usageTitle: 'Usage',
+  usageRefresh: 'Reload usage',
+  usageRefreshing: 'Fetching…',
+  usageEmpty: 'No usage data yet',
+  usageResets: 'Resets',
+  usageUpdated: (time) => `Updated ${time}`,
+  usageRefreshed: (n) => `${n} accounts refreshed`,
+  usageTokensLeft: 'Additional tokens',
+  usageExhausted: 'Quota exhausted',
   slotSessionStatus: 'Session status',
   slotLastOpened: 'Last opened',
   slotVpsRoute: 'VPS route',

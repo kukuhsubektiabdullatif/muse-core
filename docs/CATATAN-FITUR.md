@@ -309,3 +309,46 @@ docking seperti Proxy pool/VPS/Akun).
   Lewati versi) — belum dikerjakan; auto-update masih OFF.
 - **Shortcut Ctrl/Cmd+1–4 pindah tab dashboard** — belum dikerjakan.
 - **Ctrl/Cmd+F cari** — sudah ada di layar Akun.
+
+## Status usage / quota per akun (permintaan user)
+
+Latar belakang: pengguna tidak perlu membuka tiap akun untuk mengecek jatah
+mana yang masih banyak.
+
+- **Sumber data**: panel Usage di Muse Settings → General disuplai Next.js
+  server action `fetchSubscriptionAction` (`POST /`, header `next-action:
+  <hash build>`, `Accept: text/x-component`, `next-router-state-tree`, body
+  `[{ includeAgreement: true }]`). Respons flight stream berisi `tier.name`,
+  `usage.percentUsed`, `usage.resetsAt`, `usage.quotaStatus`, `statusSubtitle`,
+  `usageRowLabel`, `usageRowValueLabel`, `topupRowLabel`,
+  `topupRowValueLabel`, `topupBalance`/`topupTotal`.
+- **Scan di WebView akun sendiri** (`src-tauri/src/usage.rs`): skrip
+  dievaluasi lewat CDP `Runtime.evaluate` (`awaitPromise`) di view tab atau
+  tab monitor tersembunyi akun (`monitor-<id>`) — memakai cookie, proxy pool,
+  dan rute VPS akun tersebut, bukan HTTP Rust. Action id hash dicari saat
+  runtime dari chunk `_next` yang memuat `fetchSubscriptionAction` (tidak
+  di-hardcode) dan di-cache; cache dibuang bila scan gagal (mis. deploy baru).
+- **Penyimpanan**: `AccountUsage` (camelCase) di `accounts.json` sebagai
+  `account.usage`; `AccountPatch.usage` mendukung set/clear; perubahan
+  memancarkan `accounts:changed` + `accounts:list-changed`.
+- **Refresh**: scheduler `usage::spawn_scheduler` tiap 5 menit (mulai 25 dtk
+  setelah start) memanggil `refresh_all` untuk akun login yang tidak tidur dan
+  punya view hidup; poller profil memanggil `refresh_if_stale` (hanya bila
+  belum ada snapshot atau umur > 10 menit); command `usage_refresh` untuk
+  tombol manual (mengembalikan jumlah akun yang diperbarui).
+- **UI**: kartu akun di panel Accounts menampilkan blok **Usage** — label plan,
+  bar persentase terpakai (hijau/kuning ≥80%/merah bila habis), label
+  `% used`, teks reset (`statusSubtitle`), dan baris token tambahan
+  (`topupLabel` / `topupValueLabel`); detail slot menampilkan ringkasan yang
+  sama; tampilan Daftar menambah kolom usage; tooltip menyertakan waktu
+  pembaruan. Toolbar mendapat tombol **Reload usage** (sementara urutan kartu
+  menjadi **Urut nama → ↓ Urutan aktivitas → ↓ Sisa jatah terbanyak** — akun
+  dengan `percentUsed` terendah / sisa jatah terbanyak di atas, akun tanpa
+  data paling bawah).
+- ☑ `cargo test` (85 lulus: tambah 5 tes usage — parsing flight stream, JSON
+  biasa + fallback tier, respons rusak, decode CDP envelope + error, parse ISO)
+  · `npm run build` · smoke test CDP (tombol Reload usage → note "1 accounts
+  refreshed", kartu Wakwaw menampilkan Free plan / 0% used / Weekly limit
+  resets on Dec 27 / Additional tokens 0% used (1B tokens left), akun tanpa
+  login tetap "—") · scheduler memuat ulang snapshot basi otomatis (updatedAt
+  diperbarui setelah start) · data uji `accounts.json` dipulihkan.
