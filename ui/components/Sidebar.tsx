@@ -30,6 +30,19 @@ export function Sidebar({
   const { t } = useI18n()
   /** In-flow account list under the "Account" button (expands the nav). */
   const [accOpen, setAccOpen] = useState(false)
+  /** Search text in the account list (filters by account name / id). */
+  const [accSearch, setAccSearch] = useState('')
+  const accQuery = accSearch.trim().toLowerCase()
+  const accRows = accQuery
+    ? accounts.filter(
+        (a) => a.label.toLowerCase().includes(accQuery) || a.id.toLowerCase().includes(accQuery)
+      )
+    : accounts
+
+  const closeAcc = (): void => {
+    setAccOpen(false)
+    setAccSearch('')
+  }
 
   return (
     <aside className="sidebar">
@@ -42,7 +55,7 @@ export function Sidebar({
           type="button"
           className="proxy-pool-btn slot-nav-btn"
           onClick={() => {
-            setAccOpen(false)
+            closeAcc()
             onOpenSlot()
           }}
         >
@@ -61,7 +74,7 @@ export function Sidebar({
           title={t.accountDropdown}
           aria-expanded={accOpen}
           aria-controls="sidebar-acc-list"
-          onClick={() => setAccOpen((v) => !v)}
+          onClick={() => (accOpen ? closeAcc() : setAccOpen(true))}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle cx="12" cy="8.2" r="3.4" stroke="currentColor" strokeWidth="1.6" />
@@ -81,10 +94,29 @@ export function Sidebar({
 
         {accOpen && (
           <div className="sidebar-acc-list" id="sidebar-acc-list" role="menu">
+            <div className="sidebar-acc-search">
+              <input
+                type="search"
+                className="sidebar-acc-search-input"
+                placeholder={t.accountSearchPlaceholder}
+                aria-label={t.accountSearchPlaceholder}
+                value={accSearch}
+                autoFocus
+                onChange={(e) => setAccSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.stopPropagation()
+                    closeAcc()
+                  }
+                }}
+              />
+            </div>
             {accounts.length === 0 ? (
               <div className="sidebar-acc-empty">{t.noAccounts}</div>
+            ) : accRows.length === 0 ? (
+              <div className="sidebar-acc-empty">{t.accountSearchNoMatch}</div>
             ) : (
-              accounts.map((account) => {
+              accRows.map((account) => {
                 const image = avatarImage(account)
                 const statusText = account.asleep
                   ? t.asleepStatus
@@ -99,7 +131,7 @@ export function Sidebar({
                     className={`sidebar-acc-item ${account.id === activeId ? 'active' : ''} ${account.asleep ? 'asleep' : ''}`}
                     title={`${account.label} — ${statusText}`}
                     onClick={() => {
-                      setAccOpen(false)
+                      closeAcc()
                       onShow(account.id)
                     }}
                   >
@@ -128,7 +160,7 @@ export function Sidebar({
           type="button"
           className="proxy-pool-btn"
           onClick={() => {
-            setAccOpen(false)
+            closeAcc()
             onOpenProxyPool()
           }}
         >
@@ -145,7 +177,7 @@ export function Sidebar({
           type="button"
           className={`proxy-pool-btn vps-nav-btn ${vpsOnline ? 'online' : ''}`}
           onClick={() => {
-            setAccOpen(false)
+            closeAcc()
             onOpenVps()
           }}
         >

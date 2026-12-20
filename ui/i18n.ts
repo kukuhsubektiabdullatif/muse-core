@@ -251,6 +251,8 @@ export type Dict = {
   slotTitle: string
   navDashboard: string
   accountList: string
+  accountSearchPlaceholder: string
+  accountSearchNoMatch: string
   slotSearchPlaceholder: string
   slotFilterStatus: string
   slotViewMode: string
@@ -553,6 +555,8 @@ const id: Dict = {
   slotTitle: 'Akun',
   navDashboard: 'Dashboard',
   accountList: 'Account',
+  accountSearchPlaceholder: 'Cari akun…',
+  accountSearchNoMatch: 'Akun tidak ditemukan.',
   accountDropdown: 'Tampilkan / sembunyikan daftar akun',
   slotSearchPlaceholder: 'Cari akun… (Ctrl+F)',
   slotFilterStatus: 'Filter status',
@@ -862,6 +866,8 @@ const en: Dict = {
   slotTitle: 'Akun',
   navDashboard: 'Dashboard',
   accountList: 'Account',
+  accountSearchPlaceholder: 'Search accounts…',
+  accountSearchNoMatch: 'No accounts found.',
   accountDropdown: 'Show / hide the account list',
   slotSearchPlaceholder: 'Search accounts… (Ctrl+F)',
   slotFilterStatus: 'Status filter',

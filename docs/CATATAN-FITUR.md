@@ -298,7 +298,7 @@ docking seperti Proxy pool/VPS/Akun).
   konfirmasi; tombol yang sama juga ada di tampilan Daftar dan di detail slot.
 - **Dropdown akun di sidebar (permintaan user)**:
   - Tombol panel Accounts sekarang berlabel **Dashboard**.
-  - Di bawahnya ada tombol **Account** (ikon orang + jumlah akun + panah): klik membuka daftar akun **di dalam alur sidebar** (bukan dropdown melayang) sehingga Proxy pool/VPS terdorong ke bawah; daftar menampilkan avatar kecil + nama + titik status + badge unread; klik akun membuka/memfokuskan tabnya dari view mana pun lalu daftar menutup. Klik Dashboard/Proxy pool/VPS juga menutup daftar.
+  - Di bawahnya ada tombol **Account** (ikon orang + jumlah akun + panah): klik membuka daftar akun **di dalam alur sidebar** (bukan dropdown melayang) sehingga Proxy pool/VPS terdorong ke bawah; daftar menampilkan kotak **cari akun** (fokus otomatis saat dibuka, filter nama/id, `Esc` menutup), avatar kecil + nama + titik status + badge unread; klik akun membuka/memfokuskan tabnya dari view mana pun lalu daftar menutup (pencarian di-reset). Klik Dashboard/Proxy pool/VPS juga menutup daftar.
 
 - **Versi aplikasi**: versi Tauri sekarang **0.3.0** (lanjutan dari Electron
   terakhir 0.2.0 di `muse-core-bak/package.json`): `package.json`,

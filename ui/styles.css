@@ -3068,3 +3068,23 @@ html.views-hidden .slot-panel {
 .sidebar-acc-dot.on { background: var(--status-on); }
 .sidebar-acc-dot.off { background: var(--status-off); }
 .sidebar-acc-dot.sleep { background: var(--text-dim); opacity: 0.7; }
+
+/* Account search box inside the sidebar account list */
+.sidebar-acc-search {
+  padding: 0 2px 4px;
+}
+.sidebar-acc-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--input-bg);
+  border: 1px solid var(--sidebar-border);
+  border-radius: 7px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 5px 8px;
+  outline: none;
+}
+.sidebar-acc-search-input:focus {
+  border-color: var(--accent);
+}
