@@ -92,6 +92,13 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
   const [exitIp, setExitIp] = useState<VpsExitIpResult | null>(null)
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [showSecret, setShowSecret] = useState(false)
+  // Impor Webshare (fitur #2): API key hanya hidup di state lokal popup ini
+  // sampai permintaan impor selesai, lalu dikosongkan (tidak pernah disimpan).
+  const [webshareOpen, setWebshareOpen] = useState(false)
+  const [webshareKey, setWebshareKey] = useState('')
+  const [webshareCountry, setWebshareCountry] = useState('')
+  const [webshareBusy, setWebshareBusy] = useState(false)
+  const [webshareNote, setWebshareNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
   const online = status.state === 'online'
   const connecting = status.state === 'connecting'
@@ -128,6 +135,54 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
     setEditing(null)
     setNote(null)
     setExitIp(null)
+  }
+
+  const openWebshare = (): void => {
+    setWebshareKey('')
+    setWebshareCountry('')
+    setWebshareNote(null)
+    setWebshareOpen(true)
+  }
+
+  const closeWebshare = (): void => {
+    if (webshareBusy) return
+    setWebshareOpen(false)
+    setWebshareKey('')
+    setWebshareCountry('')
+    setWebshareNote(null)
+  }
+
+  /** Impor Webshare: API key dipakai sekali, lalu langsung dihapus dari memori UI. */
+  const runWebshare = async (): Promise<void> => {
+    if (webshareBusy) return
+    // Running the import again after a failure re-uses the same key only when
+    // it is still in the field; errors clear the field for the next paste.
+    if (!webshareKey.trim()) {
+      setWebshareNote({ kind: 'err', text: t.vpsWebshareApiKey })
+      return
+    }
+    setWebshareBusy(true)
+    setWebshareNote(null)
+    setPanelNote(null)
+    const key = webshareKey.trim()
+    try {
+      const next = await window.muse.importVpsWebshare(key, webshareCountry.trim() || undefined)
+      onVps(next)
+      setWebshareKey('')
+      setWebshareOpen(false)
+      const added = next.profiles.find((p) => p.id === next.selected) ?? next.profiles[next.profiles.length - 1]
+      setPanelNote({
+        kind: 'ok',
+        text: added ? `${t.vpsWebshareAdded} ${added.name}` : t.vpsSaved
+      })
+    } catch (err) {
+      // Keep the key out of React state after the attempt; the user pastes
+      // again (a Webshare key is shown once on the dashboard anyway).
+      setWebshareKey('')
+      setWebshareNote({ kind: 'err', text: String(err) })
+    } finally {
+      setWebshareBusy(false)
+    }
   }
 
   const changeMode = (mode: VpsMode): void => {
@@ -333,6 +388,15 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
         <div className="proxy-pool-head-actions">
           <button
             type="button"
+            className="pool-import-toggle vps-webshare-btn"
+            disabled={busy}
+            title={t.vpsWebshareHint}
+            onClick={openWebshare}
+          >
+            {t.vpsWebshare}
+          </button>
+          <button
+            type="button"
             className="pool-probe-all"
             disabled={busy}
             onClick={openAdd}
@@ -536,6 +600,93 @@ export function VpsPanel({ vps, status, onVps, onStatus, onClose }: Props): JSX.
               <span className="toggle-knob" />
             </button>
           </label>
+        </div>
+      ) : null}
+
+      {webshareOpen ? (
+        <div
+          className="modal-overlay vps-form-overlay"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeWebshare()
+          }}
+        >
+          <div className="modal vps-form-modal vps-webshare-modal" role="dialog" aria-modal="true">
+            <div className="modal-head">
+              <div className="modal-title">{t.vpsWebshareTitle}</div>
+              <button
+                type="button"
+                className="modal-close"
+                aria-label={t.close}
+                disabled={webshareBusy}
+                onClick={closeWebshare}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="vps-form">
+              <label className="modal-field-label" htmlFor="webshare-key">{t.vpsWebshareApiKey}</label>
+              <input
+                id="webshare-key"
+                className="modal-input"
+                type="password"
+                value={webshareKey}
+                onChange={(e) => setWebshareKey(e.target.value)}
+                placeholder={t.vpsWebshareApiKeyPlaceholder}
+                autoComplete="off"
+                spellCheck={false}
+                disabled={webshareBusy}
+              />
+              <div className="modal-hint vps-webshare-hint">{t.vpsWebshareApiKeyHint}</div>
+              <button
+                type="button"
+                className="vps-link"
+                disabled={webshareBusy}
+                onClick={() => void window.muse.openExternal('https://dashboard.webshare.io/userapi/keys')}
+              >
+                {t.vpsWebshareGetKey}
+              </button>
+
+              <label className="modal-field-label" htmlFor="webshare-country">{t.vpsWebshareCountry}</label>
+              <input
+                id="webshare-country"
+                className="modal-input"
+                value={webshareCountry}
+                maxLength={2}
+                onChange={(e) => setWebshareCountry(e.target.value.toUpperCase())}
+                placeholder={t.vpsWebshareCountryPlaceholder}
+                autoComplete="off"
+                spellCheck={false}
+                disabled={webshareBusy}
+              />
+              <div className="modal-hint vps-webshare-hint">{t.vpsWebshareCountryHint}</div>
+
+              {webshareNote ? (
+                <div className={`vps-note ${webshareNote.kind}`} role="status">
+                  {webshareNote.text}
+                </div>
+              ) : null}
+
+              <div className="vps-actions">
+                <button
+                  type="button"
+                  className="modal-btn primary"
+                  disabled={webshareBusy || !webshareKey.trim()}
+                  onClick={() => void runWebshare()}
+                >
+                  {webshareBusy ? t.vpsWebshareRunning : t.vpsWebshareRun}
+                </button>
+                <button
+                  type="button"
+                  className="modal-btn ghost"
+                  disabled={webshareBusy}
+                  onClick={closeWebshare}
+                >
+                  {t.cancel}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       ) : null}
 

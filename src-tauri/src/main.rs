@@ -22,6 +22,7 @@ mod tabs;
 mod tray;
 mod tunnel;
 mod vps;
+mod webshare;
 mod windows;
 
 use accounts::{Account, AccountInput, AccountPatch, AccountStore};
@@ -1444,6 +1445,35 @@ fn vps_status(app: AppHandle) -> tunnel::TunnelStatus {
 }
 
 /// Reads the exit IP + country through the active tunnel port.
+/// Impor Webshare (fitur #2): API key dipakai sekali untuk mengambil daftar
+/// proxy + kredensial dari Webshare, lalu disimpan sebagai profil VPS mode
+/// SOCKS5 (password disegel DPAPI). API key tidak pernah disimpan/di-emit.
+#[tauri::command]
+async fn vps_import_webshare(
+    app: AppHandle,
+    api_key: String,
+    country: Option<String>,
+) -> Result<vps::VpsStateView, String> {
+    let existing_names: Vec<String> = {
+        let state = app.state::<Vps>();
+        let store = state.0.lock().expect("vps store poisoned");
+        store.view().profiles.into_iter().map(|p| p.name).collect()
+    };
+    let country = country.unwrap_or_default();
+    let imported = tokio::task::spawn_blocking(move || {
+        webshare::fetch_profile(&api_key, &country, &existing_names)
+    })
+    .await
+    .map_err(|e| format!("impor Webshare gagal: {e}"))??;
+    let state = app.state::<Vps>();
+    let view = state
+        .0
+        .lock()
+        .expect("vps store poisoned")
+        .save_profile(&imported.input, Some(&imported.secret))?;
+    Ok(view)
+}
+
 #[tauri::command]
 async fn vps_test_exit_ip(app: AppHandle) -> Result<tunnel::ExitIpResult, String> {
     let status = app.state::<tunnel::Tunnel>().0.status();
@@ -1575,6 +1605,7 @@ fn main() {
             vps_connect,
             vps_disconnect,
             vps_status,
+            vps_import_webshare,
             vps_test_exit_ip,
             vps_answer_hostkey,
             vps_pending_hostkey,

@@ -166,6 +166,20 @@ export type Dict = {
   vpsColName: string
   vpsColUser: string
   vpsActions: string
+  // Impor Webshare (fitur #2)
+  vpsWebshare: string
+  vpsWebshareTitle: string
+  vpsWebshareApiKey: string
+  vpsWebshareApiKeyPlaceholder: string
+  vpsWebshareApiKeyHint: string
+  vpsWebshareCountry: string
+  vpsWebshareCountryPlaceholder: string
+  vpsWebshareCountryHint: string
+  vpsWebshareGetKey: string
+  vpsWebshareRun: string
+  vpsWebshareRunning: string
+  vpsWebshareHint: string
+  vpsWebshareAdded: string
   vpsNewProfile: string
   vpsThisDevice: string
   vpsTunnelNode: string
@@ -387,6 +401,19 @@ const id: Dict = {
   vpsColName: 'Nama profil',
   vpsColUser: 'User',
   vpsActions: 'Aksi',
+  vpsWebshare: 'Impor Webshare',
+  vpsWebshareTitle: 'Impor proxy Webshare',
+  vpsWebshareApiKey: 'API key Webshare',
+  vpsWebshareApiKeyPlaceholder: 'Tempel API key dari dashboard Webshare',
+  vpsWebshareApiKeyHint: 'API key hanya dipakai sekali untuk mengambil daftar proxy, tidak disimpan.',
+  vpsWebshareCountry: 'Kode negara (opsional)',
+  vpsWebshareCountryPlaceholder: 'mis. US — kosong = negara apa saja',
+  vpsWebshareCountryHint: 'ISO 2 huruf. Kosong atau ZZ berarti proxy mana saja yang tersedia.',
+  vpsWebshareGetKey: 'Ambil API key di dashboard Webshare',
+  vpsWebshareRun: 'Impor proxy',
+  vpsWebshareRunning: 'Mengimpor…',
+  vpsWebshareHint: 'Proxy pertama yang valid disimpan sebagai profil VPS mode SOCKS5 beserta kredensialnya.',
+  vpsWebshareAdded: 'Proxy Webshare diimpor:',
   vpsNewProfile: 'Profil baru',
   vpsThisDevice: 'Perangkat ini',
   vpsTunnelNode: 'VPS / Langsung',
@@ -606,6 +633,19 @@ const en: Dict = {
   vpsColName: 'Profile name',
   vpsColUser: 'User',
   vpsActions: 'Actions',
+  vpsWebshare: 'Import Webshare',
+  vpsWebshareTitle: 'Import a Webshare proxy',
+  vpsWebshareApiKey: 'Webshare API key',
+  vpsWebshareApiKeyPlaceholder: 'Paste the API key from your Webshare dashboard',
+  vpsWebshareApiKeyHint: 'The API key is used once to fetch the proxy list and is never stored.',
+  vpsWebshareCountry: 'Country code (optional)',
+  vpsWebshareCountryPlaceholder: 'e.g. US — empty = any country',
+  vpsWebshareCountryHint: '2-letter ISO code. Empty or ZZ means any available proxy.',
+  vpsWebshareGetKey: 'Get an API key on the Webshare dashboard',
+  vpsWebshareRun: 'Import proxy',
+  vpsWebshareRunning: 'Importing…',
+  vpsWebshareHint: 'The first valid proxy is saved as a SOCKS5 VPS profile with its credentials.',
+  vpsWebshareAdded: 'Webshare proxy imported:',
   vpsNewProfile: 'New profile',
   vpsThisDevice: 'This device',
   vpsTunnelNode: 'VPS / Direct',

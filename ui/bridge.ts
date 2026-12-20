@@ -169,9 +169,16 @@ const api = {
   clearVpsSecret: (id: string): Promise<VpsState> => invoke<VpsState>('vps_clear_secret', { id }),
   /** Native file dialog: path of the picked SSH private key, or null when canceled. */
   pickVpsKeyFile: (): Promise<string | null> => invoke<string | null>('vps_pick_key_file'),
-  /** Connects the selected (or given) profile; error message when it fails. */
+  /** Connects the (selected or given) profile; error message when it fails. */
   connectVps: (id?: string): Promise<VpsTunnelStatus> =>
     invoke<VpsTunnelStatus>('vps_connect', { id: id ?? null }),
+  /**
+   * Impor Webshare (fitur #2): API key dipakai sekali untuk mengambil proxy
+   * pertama (+ kode negara opsional) lalu disimpan sebagai profil SOCKS5.
+   * Mengembalikan state VPS terbaru; API key tidak pernah disimpan.
+   */
+  importVpsWebshare: (apiKey: string, country?: string): Promise<VpsState> =>
+    invoke<VpsState>('vps_import_webshare', { apiKey, country: country || null }),
   disconnectVps: (): Promise<void> => invoke('vps_disconnect'),
   getVpsStatus: (): Promise<VpsTunnelStatus> => invoke<VpsTunnelStatus>('vps_status'),
   testVpsExitIp: (): Promise<VpsExitIpResult> => invoke<VpsExitIpResult>('vps_test_exit_ip'),

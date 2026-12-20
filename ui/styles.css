@@ -2377,6 +2377,18 @@ html.views-hidden .proxy-pool-panel {
   z-index: 900;
 }
 
+.vps-webshare-modal {
+  max-width: 420px;
+}
+
+.vps-webshare-hint {
+  margin: -6px 0 10px;
+}
+
+.vps-webshare-modal .vps-link {
+  margin: -4px 0 10px;
+}
+
 .vps-form-modal {
   max-width: 500px;
   max-height: calc(100vh - 48px);
