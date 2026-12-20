@@ -20,6 +20,7 @@ import { SettingsModal } from './components/SettingsModal'
 import { VpsGateBanner } from './components/VpsGateBanner'
 import { VpsPanel } from './components/VpsPanel'
 import { HostkeyModal } from './components/HostkeyModal'
+import { SlotPanel } from './components/SlotPanel'
 import { watchTheme } from './theme'
 import { I18nContext } from './I18nContext'
 import { getDict } from './i18n'
@@ -50,6 +51,10 @@ export function App(): JSX.Element {
   const [poolOpen, setPoolOpen] = useState(false)
   /** VPS screen panel (docked like the proxy pool). */
   const [vpsOpen, setVpsOpen] = useState(false)
+  /** Slot akun screen (fitur #3), docked like the proxy pool. */
+  const [slotOpen, setSlotOpen] = useState(false)
+  /** Account ids with a standalone Muse window open (block slot delete). */
+  const [openWindowIds, setOpenWindowIds] = useState<string[]>([])
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
   const [snap, setSnap] = useState<TabsSnapshot>(EMPTY_SNAPSHOT)
   /** Header "Change IP": which account's connection popup is open. */
@@ -161,8 +166,24 @@ export function App(): JSX.Element {
   useEffect(() => {
     // The native Muse views are parked while any docked renderer panel (proxy
     // pool or VPS screen) owns the content area.
-    window.muse.hideViews(poolOpen || vpsOpen).catch(() => undefined)
-  }, [poolOpen, vpsOpen])
+    window.muse.hideViews(poolOpen || vpsOpen || slotOpen).catch(() => undefined)
+  }, [poolOpen, vpsOpen, slotOpen])
+
+  // Refresh which accounts have an open standalone Muse window whenever the
+  // panel is open or tabs change (the slot detail blocks deleting those).
+  useEffect(() => {
+    if (!slotOpen) return
+    const sync = (): void => {
+      window.muse.openAccountIds().then(setOpenWindowIds).catch(() => undefined)
+    }
+    sync()
+    const off = window.muse.onTabsChanged(() => sync())
+    const timer = window.setInterval(sync, 2000)
+    return () => {
+      off()
+      window.clearInterval(timer)
+    }
+  }, [slotOpen, tabs.length])
 
   // Adding an account: it is created right away but stays invisible until the
   // connection popup is confirmed, so Muse never loads through the plain
@@ -184,6 +205,7 @@ export function App(): JSX.Element {
       // Opening an account leaves the proxy pool panel: the Muse view is what
       // the user asked for.
       setPoolOpen(false)
+      setSlotOpen(false)
       try {
         await window.muse.showAccount(id)
       } catch (err) {
@@ -364,13 +386,22 @@ export function App(): JSX.Element {
 
   const togglePool = useCallback(() => {
     setVpsOpen(false)
+    setSlotOpen(false)
     setPoolOpen((v) => !v)
   }, [])
 
   /** Opens the VPS screen from the gate banner. */
   const toggleVps = useCallback(() => {
     setPoolOpen(false)
+    setSlotOpen(false)
     setVpsOpen((v) => !v)
+  }, [])
+
+  /** Slot akun screen (fitur #3), docked like the proxy pool/VPS. */
+  const toggleSlot = useCallback(() => {
+    setPoolOpen(false)
+    setVpsOpen(false)
+    setSlotOpen((v) => !v)
   }, [])
 
   return (
@@ -392,10 +423,24 @@ export function App(): JSX.Element {
           onToggleSleep={(id) => void toggleSleep(id)}
           onOpenProxyPool={togglePool}
           onOpenVps={toggleVps}
+          onOpenSlot={toggleSlot}
           vpsOnline={vpsStatus.state === 'online'}
         />
 
         {poolOpen && <ProxyPoolPanel onClose={() => setPoolOpen(false)} accounts={accounts} />}
+        {slotOpen && (
+          <SlotPanel
+            accounts={accounts}
+            openIds={new Set([...openWindowIds, ...tabs.map((tab) => tab.accountId)])}
+            onAccounts={setAccounts}
+            onShow={(id) => {
+              setSlotOpen(false)
+              void handleShow(id)
+            }}
+            onOpenWindow={(id) => void handleOpenWindow(id)}
+            onClose={() => setSlotOpen(false)}
+          />
+        )}
         {vpsOpen && (
           <VpsPanel
             vps={vps}

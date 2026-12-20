@@ -1,6 +1,7 @@
 import type { AppPanel } from '../types'
 import { useI18n } from '../I18nContext'
 import { ProxyChip } from './ProxyChip'
+import { avatarColorHex, initialOf } from '../avatar'
 
 type Props = {
   panels: AppPanel[]
@@ -12,8 +13,7 @@ type Props = {
 }
 
 function initial(label: string): string {
-  const trimmed = label.trim()
-  return trimmed ? trimmed.charAt(0).toUpperCase() : '?'
+  return initialOf(label)
 }
 
 /**
@@ -31,7 +31,10 @@ export function PanelHeaders({ panels, onClosePanel, onChangeIp, proxied }: Prop
           className="panel-header"
           style={{ left: panel.x, top: panel.y, width: panel.width }}
         >
-          <span className="panel-avatar">
+          <span
+            className="panel-avatar"
+            style={panel.avatar ? undefined : { background: avatarColorHex(panel.avatarColor) }}
+          >
             {panel.avatar ? <img src={panel.avatar} alt="" /> : <span>{initial(panel.label)}</span>}
           </span>
           <span className="panel-name">{panel.label}</span>

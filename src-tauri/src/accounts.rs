@@ -10,6 +10,64 @@ use std::path::{Path, PathBuf};
 
 pub const MUSE_URL: &str = "https://muse.ai";
 
+/// The 8 avatar colours (same ids as the UI swatches).
+pub const AVATAR_COLORS: [&str; 8] = [
+    "arang",
+    "biru",
+    "hutan",
+    "plum",
+    "burgundi",
+    "hijau_laut",
+    "tanah",
+    "baja",
+];
+/// Manual slot status choices; `None` follows the detected login state.
+pub const STATUS_MANUALS: [&str; 3] = ["aktif", "daftar_tunggu", "belum_login"];
+/// Custom avatar photo limit (feature #3: JPEG ≤ 256 KB).
+pub const MAX_AVATAR_PHOTO_BYTES: usize = 256 * 1024;
+
+pub fn default_avatar_color() -> String {
+    "arang".into()
+}
+
+fn validate_avatar_color(value: &str) -> Result<(), String> {
+    if AVATAR_COLORS.contains(&value) {
+        Ok(())
+    } else {
+        Err("Warna avatar tidak valid".into())
+    }
+}
+
+fn validate_status_manual(value: &str) -> Result<(), String> {
+    if STATUS_MANUALS.contains(&value) {
+        Ok(())
+    } else {
+        Err("Status manual tidak valid".into())
+    }
+}
+
+/// Validates a custom avatar photo data URL (`data:image/jpeg;base64,...`):
+/// JPEG magic bytes and at most 256 KB. Returns the decoded bytes.
+pub fn decode_avatar_photo(data_url: &str) -> Result<Vec<u8>, String> {
+    let body = data_url
+        .strip_prefix("data:image/jpeg;base64,")
+        .ok_or_else(|| "Foto harus berformat JPEG".to_string())?;
+    if body.is_empty() {
+        return Err("Foto kosong".into());
+    }
+    let bytes = crate::secrets::b64_decode(body).ok_or_else(|| "Data foto tidak valid".to_string())?;
+    if bytes.is_empty() {
+        return Err("Foto kosong".into());
+    }
+    if bytes.len() > MAX_AVATAR_PHOTO_BYTES {
+        return Err("Ukuran foto melebihi 256 KB".into());
+    }
+    if bytes.len() < 3 || bytes[0] != 0xFF || bytes[1] != 0xD8 || bytes[2] != 0xFF {
+        return Err("Foto harus berformat JPEG".into());
+    }
+    Ok(bytes)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Account {
@@ -17,6 +75,16 @@ pub struct Account {
     pub label: String,
     /// Avatar as a data URL, captured from the logged-in Muse account.
     pub avatar: Option<String>,
+    /// Chosen avatar colour (one of `AVATAR_COLORS`).
+    pub avatar_color: String,
+    /// Custom JPEG photo data URL (≤ 256 KB), takes priority over `avatar`.
+    pub avatar_photo: Option<String>,
+    /// Manual slot status override (`aktif` / `daftar_tunggu` / `belum_login`).
+    pub status_manual: Option<String>,
+    /// The one "Dipantau" (focal) account for the session monitor.
+    pub focal: bool,
+    /// ISO timestamp of the last time the account was opened.
+    pub last_opened_at: Option<String>,
     /// Folder name of this account's WebView2 profile, inside `sessions/`.
     pub partition: String,
     /// Last URL visited in this account.
@@ -41,6 +109,11 @@ impl Default for Account {
             id: String::new(),
             label: String::new(),
             avatar: None,
+            avatar_color: default_avatar_color(),
+            avatar_photo: None,
+            status_manual: None,
+            focal: false,
+            last_opened_at: None,
             partition: String::new(),
             last_url: MUSE_URL.to_string(),
             logged_in: false,
@@ -58,7 +131,16 @@ impl Account {
     /// Fields that were never stored get safe defaults (old files, new fields).
     /// Returns true when the stored value actually changed (needs saving).
     fn backfill(&mut self) -> bool {
-        let before = (self.label.clone(), self.profile_name.clone(), self.partition.clone(), self.id.clone(), self.last_url.clone());
+        let before = (
+            self.label.clone(),
+            self.profile_name.clone(),
+            self.partition.clone(),
+            self.id.clone(),
+            self.last_url.clone(),
+            self.avatar_color.clone(),
+            self.status_manual.clone(),
+            self.avatar_photo.clone(),
+        );
         if self.id.is_empty() {
             self.id = new_id();
         }
@@ -67,6 +149,17 @@ impl Account {
         }
         if self.last_url.is_empty() {
             self.last_url = MUSE_URL.to_string();
+        }
+        if !AVATAR_COLORS.contains(&self.avatar_color.as_str()) {
+            self.avatar_color = default_avatar_color();
+        }
+        if let Some(status) = &self.status_manual {
+            if !STATUS_MANUALS.contains(&status.as_str()) {
+                self.status_manual = None;
+            }
+        }
+        if self.avatar_photo.is_some() && decode_avatar_photo(self.avatar_photo.as_deref().unwrap_or("")).is_err() {
+            self.avatar_photo = None;
         }
         if self.label.is_empty() {
             self.label = format!("Akun {}", &self.id[..4.min(self.id.len())]);
@@ -81,7 +174,17 @@ impl Account {
             let cleaned = strip_title_prefix(name);
             self.profile_name = Some(cleaned);
         }
-        before != (self.label.clone(), self.profile_name.clone(), self.partition.clone(), self.id.clone(), self.last_url.clone())
+        before
+            != (
+                self.label.clone(),
+                self.profile_name.clone(),
+                self.partition.clone(),
+                self.id.clone(),
+                self.last_url.clone(),
+                self.avatar_color.clone(),
+                self.status_manual.clone(),
+                self.avatar_photo.clone(),
+            )
     }
 }
 
@@ -107,6 +210,14 @@ fn strip_title_prefix(value: &str) -> String {
 pub struct AccountPatch {
     pub label: Option<String>,
     pub avatar: Option<Option<String>>,
+    /// One of `AVATAR_COLORS`.
+    pub avatar_color: Option<String>,
+    /// JPEG data URL (validated ≤ 256 KB); empty string removes the photo.
+    pub avatar_photo: Option<String>,
+    /// Manual status (`aktif` / `daftar_tunggu` / `belum_login`); empty clears.
+    pub status_manual: Option<String>,
+    pub focal: Option<bool>,
+    pub last_opened_at: Option<String>,
     pub last_url: Option<String>,
     pub logged_in: Option<bool>,
     pub profile_name: Option<Option<String>>,
@@ -124,6 +235,7 @@ pub struct AccountInput {
     pub avatar: Option<String>,
     /// Defaults to `false`: a new account waits for the connection popup.
     pub siap: Option<bool>,
+    pub avatar_color: Option<String>,
 }
 
 pub struct AccountStore {
@@ -187,10 +299,18 @@ impl AccountStore {
             Some(l) if !l.is_empty() => l,
             _ => format!("Akun {}", self.list().len() + 1),
         };
+        let avatar_color = match input.avatar_color {
+            Some(color) if !color.is_empty() => {
+                validate_avatar_color(&color).map_err(invalid_input)?;
+                color
+            }
+            _ => default_avatar_color(),
+        };
         let account = Account {
             partition: format!("muse-{}", id),
             label,
             avatar: input.avatar,
+            avatar_color,
             id,
             siap: input.siap.unwrap_or(false),
             ..Account::default()
@@ -201,9 +321,16 @@ impl AccountStore {
     }
 
     pub fn update(&mut self, id: &str, patch: AccountPatch) -> std::io::Result<Option<Account>> {
-        let Some(account) = self.accounts.iter_mut().find(|a| a.id == id) else {
+        let Some(index) = self.accounts.iter().position(|a| a.id == id) else {
             return Ok(None);
         };
+        if patch.focal == Some(true) {
+            // Only one account can be "Dipantau" at a time.
+            for other in self.accounts.iter_mut() {
+                other.focal = false;
+            }
+        }
+        let account = &mut self.accounts[index];
         if let Some(label) = patch.label {
             let trimmed = label.trim();
             if !trimmed.is_empty() {
@@ -212,6 +339,32 @@ impl AccountStore {
         }
         if let Some(avatar) = patch.avatar {
             account.avatar = avatar;
+        }
+        if let Some(color) = patch.avatar_color {
+            validate_avatar_color(&color).map_err(invalid_input)?;
+            account.avatar_color = color;
+        }
+        if let Some(photo) = patch.avatar_photo {
+            if photo.trim().is_empty() {
+                account.avatar_photo = None;
+            } else {
+                decode_avatar_photo(&photo).map_err(invalid_input)?;
+                account.avatar_photo = Some(photo);
+            }
+        }
+        if let Some(status) = patch.status_manual {
+            if status.trim().is_empty() {
+                account.status_manual = None;
+            } else {
+                validate_status_manual(&status).map_err(invalid_input)?;
+                account.status_manual = Some(status);
+            }
+        }
+        if let Some(focal) = patch.focal {
+            account.focal = focal;
+        }
+        if let Some(when) = patch.last_opened_at {
+            account.last_opened_at = Some(when);
         }
         if let Some(url) = patch.last_url {
             account.last_url = url;
@@ -242,6 +395,17 @@ impl AccountStore {
         Ok(Some(updated))
     }
 
+    /// Sets `last_opened_at` to the current UTC time (ISO) and returns the record.
+    pub fn mark_opened(&mut self, id: &str) -> std::io::Result<Option<Account>> {
+        let Some(account) = self.accounts.iter_mut().find(|a| a.id == id) else {
+            return Ok(None);
+        };
+        account.last_opened_at = Some(crate::proxies::now_iso());
+        let updated = account.clone();
+        self.save()?;
+        Ok(Some(updated))
+    }
+
     pub fn remove(&mut self, id: &str) -> std::io::Result<Option<Account>> {
         let Some(index) = self.accounts.iter().position(|a| a.id == id) else {
             return Ok(None);
@@ -250,6 +414,10 @@ impl AccountStore {
         self.save()?;
         Ok(Some(removed))
     }
+}
+
+fn invalid_input(err: String) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, err)
 }
 
 /// Random UUID-v4-ish id without pulling in a crate.
@@ -356,5 +524,112 @@ mod tests {
         let a = store.create(AccountInput::default()).unwrap();
         let b = store.create(AccountInput::default()).unwrap();
         assert_ne!(a.id, b.id);
+    }
+
+    fn jpeg_data_url(size: usize) -> String {
+        let mut bytes = vec![0xFFu8, 0xD8, 0xFF, 0xE0];
+        bytes.resize(size, 0);
+        format!("data:image/jpeg;base64,{}", crate::secrets::b64_encode(&bytes))
+    }
+
+    #[test]
+    fn slot_fields_default_and_validate() {
+        let dir = temp_dir("slot-fields");
+        let mut store = AccountStore::load(&dir);
+        let a = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
+        assert_eq!(a.avatar_color, "arang");
+        assert!(a.avatar_photo.is_none());
+        assert!(a.status_manual.is_none());
+        assert!(!a.focal);
+        assert!(a.last_opened_at.is_none());
+
+        // Colour choices: all 8 accepted, anything else rejected.
+        for color in AVATAR_COLORS {
+            let updated = store
+                .update(&a.id, AccountPatch { avatar_color: Some(color.into()), ..Default::default() })
+                .unwrap()
+                .unwrap();
+            assert_eq!(updated.avatar_color, color);
+        }
+        assert!(store
+            .update(&a.id, AccountPatch { avatar_color: Some("ungu".into()), ..Default::default() })
+            .is_err());
+
+        // Manual status: valid values + clearing.
+        for status in STATUS_MANUALS {
+            let updated = store
+                .update(&a.id, AccountPatch { status_manual: Some(status.into()), ..Default::default() })
+                .unwrap()
+                .unwrap();
+            assert_eq!(updated.status_manual.as_deref(), Some(status));
+        }
+        assert!(store
+            .update(&a.id, AccountPatch { status_manual: Some("tidur".into()), ..Default::default() })
+            .is_err());
+        let cleared = store
+            .update(&a.id, AccountPatch { status_manual: Some(String::new()), ..Default::default() })
+            .unwrap()
+            .unwrap();
+        assert!(cleared.status_manual.is_none());
+    }
+
+    #[test]
+    fn avatar_photo_must_be_jpeg_within_256kb() {
+        let dir = temp_dir("slot-photo");
+        let mut store = AccountStore::load(&dir);
+        let a = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
+
+        let ok = jpeg_data_url(1024);
+        let updated = store
+            .update(&a.id, AccountPatch { avatar_photo: Some(ok.clone()), ..Default::default() })
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.avatar_photo.as_deref(), Some(ok.as_str()));
+
+        // Not JPEG / not a data URL / over 256 KB are rejected, stored photo kept.
+        assert!(decode_avatar_photo("data:image/png;base64,AAAA").is_err());
+        assert!(decode_avatar_photo("https://x/y.jpg").is_err());
+        assert!(decode_avatar_photo(&jpeg_data_url(MAX_AVATAR_PHOTO_BYTES + 1)).is_err());
+        assert!(decode_avatar_photo(&jpeg_data_url(MAX_AVATAR_PHOTO_BYTES)).is_ok());
+        assert!(store
+            .update(&a.id, AccountPatch { avatar_photo: Some(jpeg_data_url(MAX_AVATAR_PHOTO_BYTES + 1)), ..Default::default() })
+            .is_err());
+        assert_eq!(store.get(&a.id).unwrap().avatar_photo.as_deref(), Some(ok.as_str()));
+
+        // Removing works; an invalid photo in an old file is healed on load.
+        store.update(&a.id, AccountPatch { avatar_photo: Some(String::new()), ..Default::default() }).unwrap();
+        assert!(store.get(&a.id).unwrap().avatar_photo.is_none());
+        drop(store);
+
+        let dir2 = temp_dir("slot-photo-heal");
+        fs::write(
+            dir2.join("accounts.json"),
+            r#"[{"id":"x","label":"X","avatarColor":"ungu","avatarPhoto":"data:image/png;base64,AAAA","statusManual":"tidur","siap":true}]"#,
+        )
+        .unwrap();
+        let healed = AccountStore::load(&dir2);
+        let got = healed.get("x").unwrap();
+        assert_eq!(got.avatar_color, "arang");
+        assert!(got.avatar_photo.is_none());
+        assert!(got.status_manual.is_none());
+    }
+
+    #[test]
+    fn focal_is_exclusive_and_last_opened_is_marked() {
+        let dir = temp_dir("slot-focal");
+        let mut store = AccountStore::load(&dir);
+        let a = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
+        let b = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
+        store.update(&a.id, AccountPatch { focal: Some(true), ..Default::default() }).unwrap();
+        assert!(store.get(&a.id).unwrap().focal);
+        assert!(!store.get(&b.id).unwrap().focal);
+
+        store.update(&b.id, AccountPatch { focal: Some(true), ..Default::default() }).unwrap();
+        assert!(!store.get(&a.id).unwrap().focal, "only one account is monitored");
+        assert!(store.get(&b.id).unwrap().focal);
+
+        let opened = store.mark_opened(&b.id).unwrap().unwrap();
+        assert!(opened.last_opened_at.as_deref().is_some_and(|t| t.ends_with('Z') && t.len() == 20));
+        assert!(store.mark_opened("nope").unwrap().is_none());
     }
 }

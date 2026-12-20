@@ -202,3 +202,40 @@ tetap seperti sekarang.
      terbaca lewat DPAPI.
 - `cargo test` + `tsc --noEmit` + `cargo build --release` bersih; tidak
   mengubah perilaku jalur tanpa VPS.
+
+---
+
+# Catatan Desain — Slot Akun
+
+Status: **selesai** (commit terpisah setelah #2). Layar baru "Akun" di sidebar
+(tombol terpisah, docking seperti Proxy pool/VPS) + field baru di `accounts.json`.
+
+- **Model (`accounts.rs`)**: `avatarColor` (8 id: `arang`, `biru`, `hutan`,
+  `plum`, `burgundi`, `hijau_laut`, `tanah`, `baja`; default `arang`),
+  `avatarPhoto` (data URL `image/jpeg` ≤ 256 KB, validasi magic byte + ukuran
+  di core; string kosong = hapus), `statusManual` (`aktif` / `daftar_tunggu` /
+  `belum_login`; kosong = ikut login terdeteksi), `focal` (hanya satu akun,
+  setting satu melepas yang lain), `lastOpenedAt` (diisi `mark_opened` saat
+  `accounts_show` / `accounts_open`). Field lama di-backfill; file rusak
+  (warna/status/foto invalid) disembuhkan saat load.
+- **Avatar efektif**: `avatarPhoto` > `avatar` Muse > huruf awal di warna
+  `avatarColor`. Dipakai di sidebar, tab strip, panel header, dan layar Akun.
+  Tab/panel membawa `avatarColor` (tabs.rs).
+- **Command**: `accounts_update` sudah menerima field baru (validasi ketat,
+  errornya teks Indonesia), `accounts_open_ids` (akun dengan jendela Muse
+  terbuka, untuk blokir hapus slot).
+- **UI (`SlotPanel.tsx`)**: grid kartu (avatar besar, nama, status, jalur
+  koneksi, terakhir dibuka, bintang Dipantau) atau daftar padat; cari nama/id
+  (Ctrl/Cmd+F fokus otomatis), filter status, toggle Grid/Daftar, paginasi
+  48/halaman, tombol **Daftar** (`muse.ai/join`). Klik kartu → layar detail
+  slot: edit nama, 8 swatch warna + ‹ ›, foto kustom (pilih/ganti/hapus; foto
+  di-resize ke JPEG ≤ 256 KB di renderer sebelum dikirim), status manual +
+  Tandai login / Tandai belum login, info status sesi / terakhir dibuka /
+  jalur VPS global / koneksi pool, tombol Buka / Buka di jendela / Pantau /
+  Hapus slot (disabled saat akun punya jendela atau tab terbuka).
+- **Sidebar**: tombol "Akun" (ikon grid) di atas Proxy pool; kartu akun
+  menampilkan foto/warna baru + bintang kecil untuk akun dipantau; baris
+  status menampilkan "Daftar tunggu" bila diset manual.
+- ☑ `cargo test` (80 lulus) · `npm run build` · smoke test CDP (filter, cari,
+  grid/daftar, warna, foto JPEG asli, status manual, focal, rename, blokir
+  hapus saat tab terbuka, terakhir dibuka).

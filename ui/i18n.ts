@@ -247,6 +247,60 @@ export type Dict = {
   sshFingerprint: string
   sshTrust: string
   vpsChipActive: string
+  // Slot akun (fitur #3)
+  slotTitle: string
+  slotSearchPlaceholder: string
+  slotFilterStatus: string
+  slotViewMode: string
+  slotViewGrid: string
+  slotViewList: string
+  slotRegister: string
+  slotRegisterHint: string
+  slotNoMatch: string
+  slotStatusAktif: string
+  slotStatusWaitlist: string
+  slotStatusNotLoggedIn: string
+  slotStatusAutoBtn: string
+  slotFocal: string
+  slotFocalTitle: string
+  slotFocalHintOn: string
+  slotFocalHintOff: string
+  slotFocalOn: (label: string) => string
+  slotFocalOff: string
+  slotFocalOnLabel: string
+  slotFocalOffLabel: string
+  slotViaProxy: string
+  slotViaDirect: string
+  slotPhoto: string
+  slotPhotoPick: string
+  slotPhotoReplace: string
+  slotPhotoRemove: string
+  slotPhotoHint: string
+  slotPhotoSaved: string
+  slotPhotoRemoved: string
+  slotPhotoInvalid: string
+  slotName: string
+  slotNameSaved: string
+  slotAvatarColor: string
+  slotColorNames: Record<string, string>
+  slotManualStatus: string
+  slotStatusSaved: string
+  slotStatusAuto: string
+  slotMarkLogin: string
+  slotMarkLogout: string
+  slotMarkedLoggedIn: string
+  slotMarkedLoggedOut: string
+  slotDetailTitle: string
+  slotSessionStatus: string
+  slotLastOpened: string
+  slotVpsRoute: string
+  slotVpsRouteAuto: string
+  slotPoolRoute: string
+  slotOpen: string
+  slotDelete: string
+  slotDeleteBlocked: string
+  slotPageOf: (page: number, total: number) => string
+  slotTotal: (n: number) => string
 }
 
 
@@ -479,7 +533,69 @@ const id: Dict = {
   sshHost: 'Host',
   sshFingerprint: 'Fingerprint',
   sshTrust: 'Percaya',
-  vpsChipActive: 'Aktif'
+  vpsChipActive: 'Aktif',
+  slotTitle: 'Akun',
+  slotSearchPlaceholder: 'Cari akun… (Ctrl+F)',
+  slotFilterStatus: 'Filter status',
+  slotViewMode: 'Tampilan',
+  slotViewGrid: 'Grid',
+  slotViewList: 'Daftar',
+  slotRegister: 'Daftar',
+  slotRegisterHint: 'Buka halaman pendaftaran muse.ai/join di browser',
+  slotNoMatch: 'Tidak ada akun yang cocok dengan pencarian atau filter.',
+  slotStatusAktif: 'Aktif',
+  slotStatusWaitlist: 'Daftar tunggu',
+  slotStatusNotLoggedIn: 'Belum login',
+  slotStatusAutoBtn: 'Otomatis',
+  slotFocal: 'Dipantau',
+  slotFocalTitle: 'Akun yang dipantau',
+  slotFocalHintOn: 'Akun ini sedang dipantau. Klik untuk melepas.',
+  slotFocalHintOff: 'Pantau akun ini (satu akun dipantau).',
+  slotFocalOn: (label) => `${label} sekarang dipantau.`,
+  slotFocalOff: 'Pemantauan akun dilepas.',
+  slotFocalOnLabel: 'Sedang dipantau',
+  slotFocalOffLabel: 'Pantau akun',
+  slotViaProxy: 'lewat proxy pool',
+  slotViaDirect: 'langsung',
+  slotPhoto: 'Foto kustom',
+  slotPhotoPick: 'Pilih foto',
+  slotPhotoReplace: 'Ganti foto',
+  slotPhotoRemove: 'Hapus foto',
+  slotPhotoHint: 'JPEG maksimal 256 KB. Foto ini menggantikan avatar akun di sidebar.',
+  slotPhotoSaved: 'Foto kustom disimpan.',
+  slotPhotoRemoved: 'Foto kustom dihapus.',
+  slotPhotoInvalid: 'Foto tidak bisa dipakai. Unggah JPEG maksimal 256 KB.',
+  slotName: 'Nama slot',
+  slotNameSaved: 'Nama slot disimpan.',
+  slotAvatarColor: 'Warna avatar',
+  slotColorNames: {
+    arang: 'Arang',
+    biru: 'Biru Muse',
+    hutan: 'Hutan',
+    plum: 'Plum',
+    burgundi: 'Burgundi',
+    hijau_laut: 'Hijau Laut',
+    tanah: 'Tanah',
+    baja: 'Baja'
+  },
+  slotManualStatus: 'Status manual',
+  slotStatusSaved: 'Status manual disimpan.',
+  slotStatusAuto: 'Status mengikuti login terdeteksi.',
+  slotMarkLogin: 'Tandai login',
+  slotMarkLogout: 'Tandai belum login',
+  slotMarkedLoggedIn: 'Akun ditandai login.',
+  slotMarkedLoggedOut: 'Akun ditandai belum login.',
+  slotDetailTitle: 'Detail slot',
+  slotSessionStatus: 'Status sesi',
+  slotLastOpened: 'Terakhir dibuka',
+  slotVpsRoute: 'Jalur VPS',
+  slotVpsRouteAuto: 'Ikut rute VPS global (otomatis)',
+  slotPoolRoute: 'Koneksi',
+  slotOpen: 'Buka',
+  slotDelete: 'Hapus slot',
+  slotDeleteBlocked: 'Tutup jendela atau tab akun ini dulu sebelum menghapus slot.',
+  slotPageOf: (page, total) => `Halaman ${page} / ${total}`,
+  slotTotal: (n) => `${n} akun`
 }
 
 const en: Dict = {
@@ -711,7 +827,69 @@ const en: Dict = {
   sshHost: 'Host',
   sshFingerprint: 'Fingerprint',
   sshTrust: 'Trust',
-  vpsChipActive: 'Active'
+  vpsChipActive: 'Active',
+  slotTitle: 'Accounts',
+  slotSearchPlaceholder: 'Search accounts… (Ctrl+F)',
+  slotFilterStatus: 'Status filter',
+  slotViewMode: 'View',
+  slotViewGrid: 'Grid',
+  slotViewList: 'List',
+  slotRegister: 'Register',
+  slotRegisterHint: 'Open the muse.ai/join signup page in your browser',
+  slotNoMatch: 'No accounts match the search or filter.',
+  slotStatusAktif: 'Active',
+  slotStatusWaitlist: 'Waitlist',
+  slotStatusNotLoggedIn: 'Not logged in',
+  slotStatusAutoBtn: 'Auto',
+  slotFocal: 'Monitored',
+  slotFocalTitle: 'Monitored account',
+  slotFocalHintOn: 'This account is being monitored. Click to stop.',
+  slotFocalHintOff: 'Monitor this account (one monitored account).',
+  slotFocalOn: (label) => `Now monitoring ${label}.`,
+  slotFocalOff: 'Monitoring stopped.',
+  slotFocalOnLabel: 'Monitoring',
+  slotFocalOffLabel: 'Monitor account',
+  slotViaProxy: 'via proxy pool',
+  slotViaDirect: 'direct',
+  slotPhoto: 'Custom photo',
+  slotPhotoPick: 'Pick photo',
+  slotPhotoReplace: 'Replace photo',
+  slotPhotoRemove: 'Remove photo',
+  slotPhotoHint: 'JPEG up to 256 KB. Replaces the account avatar in the sidebar.',
+  slotPhotoSaved: 'Custom photo saved.',
+  slotPhotoRemoved: 'Custom photo removed.',
+  slotPhotoInvalid: 'That photo could not be used. Pick a JPEG up to 256 KB.',
+  slotName: 'Slot name',
+  slotNameSaved: 'Slot name saved.',
+  slotAvatarColor: 'Avatar colour',
+  slotColorNames: {
+    arang: 'Charcoal',
+    biru: 'Muse Blue',
+    hutan: 'Forest',
+    plum: 'Plum',
+    burgundi: 'Burgundy',
+    hijau_laut: 'Teal',
+    tanah: 'Clay',
+    baja: 'Steel'
+  },
+  slotManualStatus: 'Manual status',
+  slotStatusSaved: 'Manual status saved.',
+  slotStatusAuto: 'Status follows the detected login.',
+  slotMarkLogin: 'Mark logged in',
+  slotMarkLogout: 'Mark not logged in',
+  slotMarkedLoggedIn: 'Account marked as logged in.',
+  slotMarkedLoggedOut: 'Account marked as not logged in.',
+  slotDetailTitle: 'Slot detail',
+  slotSessionStatus: 'Session status',
+  slotLastOpened: 'Last opened',
+  slotVpsRoute: 'VPS route',
+  slotVpsRouteAuto: 'Follow the global VPS route (automatic)',
+  slotPoolRoute: 'Connection',
+  slotOpen: 'Open',
+  slotDelete: 'Delete slot',
+  slotDeleteBlocked: 'Close this account’s window or tab before deleting the slot.',
+  slotPageOf: (page, total) => `Page ${page} / ${total}`,
+  slotTotal: (n) => `${n} accounts`
 }
 
 

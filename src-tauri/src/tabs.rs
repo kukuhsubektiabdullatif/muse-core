@@ -88,6 +88,8 @@ pub struct TabView {
     pub account_id: String,
     pub label: String,
     pub avatar: Option<String>,
+    /// Avatar colour of the account (used when there is no photo).
+    pub avatar_color: String,
     /// `muse.ai` or `meta.ai`.
     pub site: String,
     pub active: bool,
@@ -104,6 +106,7 @@ pub struct PanelView {
     pub account_id: String,
     pub label: String,
     pub avatar: Option<String>,
+    pub avatar_color: String,
     pub site: String,
     pub unread: i32,
     pub loading: bool,
@@ -1735,7 +1738,8 @@ pub fn snapshot(app: &AppHandle) -> TabsSnapshot {
     for (id, account_id, url, _loading, _can_back, _can_forward) in entries.iter() {
         let account = accounts.iter().find(|a| &a.id == account_id);
         let label = account.map(|a| a.label.clone()).unwrap_or_else(|| account_id.clone());
-        let avatar = account.and_then(|a| a.avatar.clone());
+        let avatar = account.and_then(|a| a.avatar_photo.clone().or_else(|| a.avatar.clone()));
+        let avatar_color = account.map(|a| a.avatar_color.clone()).unwrap_or_default();
         let unread = account.map(|a| a.unread).unwrap_or(0);
         let proxy = account.map(|a| ViewProxy::of(a, &entries_proxy)).unwrap_or_else(ViewProxy::none);
         let site = site_of(url);
@@ -1744,6 +1748,7 @@ pub fn snapshot(app: &AppHandle) -> TabsSnapshot {
             account_id: account_id.clone(),
             label: label.clone(),
             avatar: avatar.clone(),
+            avatar_color,
             site: site.clone(),
             active: active_id.as_deref() == Some(id.as_str()),
             unread,
@@ -1758,7 +1763,8 @@ pub fn snapshot(app: &AppHandle) -> TabsSnapshot {
             if let Some((_, account_id, url, loading, _can_back, _can_forward)) = entries.iter().find(|(eid, ..)| eid == id) {
                 let account = accounts.iter().find(|a| &a.id == account_id);
                 let label = account.map(|a| a.label.clone()).unwrap_or_else(|| account_id.clone());
-                let avatar = account.and_then(|a| a.avatar.clone());
+                let avatar = account.and_then(|a| a.avatar_photo.clone().or_else(|| a.avatar.clone()));
+                let avatar_color = account.map(|a| a.avatar_color.clone()).unwrap_or_default();
                 let unread = account.map(|a| a.unread).unwrap_or(0);
                 let proxy = account.map(|a| ViewProxy::of(a, &entries_proxy)).unwrap_or_else(ViewProxy::none);
                 let site = site_of(url);
@@ -1768,6 +1774,7 @@ pub fn snapshot(app: &AppHandle) -> TabsSnapshot {
                     account_id: account_id.clone(),
                     label,
                     avatar,
+                    avatar_color,
                     site,
                     unread,
                     loading: *loading,

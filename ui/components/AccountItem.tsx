@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Account } from '../types'
 import { useI18n } from '../I18nContext'
+import { avatarColorHex, avatarImage, initialOf } from '../avatar'
 
 type Props = {
   account: Account
@@ -13,11 +14,6 @@ type Props = {
   onCommitEdit: (label: string) => void
   onOpenWindow: () => void
   onToggleSleep: () => void
-}
-
-function initial(label: string): string {
-  const trimmed = label.trim()
-  return trimmed ? trimmed.charAt(0).toUpperCase() : '?'
 }
 
 export function AccountItem({
@@ -95,12 +91,16 @@ export function AccountItem({
       </div>
 
       <div className="account-body">
-        <div className={`avatar ${account.loggedIn ? 'logged-in' : ''}`}>
-          {account.avatar ? (
-            <img src={account.avatar} alt={account.label} />
+        <div
+          className={`avatar ${account.loggedIn ? 'logged-in' : ''} ${avatarImage(account) ? 'has-photo' : ''}`}
+          style={avatarImage(account) ? undefined : { background: avatarColorHex(account.avatarColor) }}
+        >
+          {avatarImage(account) ? (
+            <img src={avatarImage(account) as string} alt={account.label} />
           ) : (
-            <span>{initial(account.label)}</span>
+            <span>{initialOf(account.label)}</span>
           )}
+          {account.focal ? <span className="avatar-focal-dot" title={t.slotFocalTitle}>★</span> : null}
           {(account.unread ?? 0) > 0 && (
             <span className="unread-badge" title={t.unreadTooltip(account.unread)}>
               {account.unread > 99 ? '99+' : account.unread}
@@ -136,11 +136,13 @@ export function AccountItem({
             </div>
           )}
           <div className="account-site">
-            {account.asleep
-              ? t.asleepStatus
-              : account.loggedIn
-                ? t.loggedIn
-                : t.loggedOut}{' '}
+            {account.statusManual === 'daftar_tunggu'
+              ? t.slotStatusWaitlist
+              : account.asleep
+                ? t.asleepStatus
+                : account.loggedIn
+                  ? t.loggedIn
+                  : t.loggedOut}{' '}
             · {account.lastUrl.startsWith('https://meta.ai') ? 'meta.ai' : 'muse.ai'}
           </div>
         </div>

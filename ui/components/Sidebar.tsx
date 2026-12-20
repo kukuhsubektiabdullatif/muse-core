@@ -17,6 +17,8 @@ type Props = {
   onOpenWindow: (id: string) => void
   onOpenSettings: () => void
   onToggleSleep: (id: string) => void
+  /** Slot akun screen (fitur #3), docked like the proxy pool/VPS. */
+  onOpenSlot: () => void
   onOpenProxyPool: () => void
   onOpenVps: () => void
   /** Tunnel is online for the VPS screen's nav indicator. */
@@ -39,6 +41,7 @@ export function Sidebar({
   onToggleSleep,
   onOpenProxyPool,
   onOpenVps,
+  onOpenSlot,
   vpsOnline
 }: Props): JSX.Element {
   const { t } = useI18n()
@@ -70,6 +73,16 @@ export function Sidebar({
 
       <button type="button" className="add-account-btn" onClick={onAdd} disabled={adding}>
         <span className="plus">+</span> {adding ? t.adding : t.addAccount}
+      </button>
+
+      <button type="button" className="proxy-pool-btn slot-nav-btn" onClick={onOpenSlot}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+          <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+          <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+          <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+        </svg>
+        {t.slotTitle}
       </button>
 
       <button type="button" className="proxy-pool-btn" onClick={onOpenProxyPool}>

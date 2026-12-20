@@ -147,6 +147,9 @@ fn accounts_update(app: AppHandle, accounts: State<'_, Accounts>, id: String, pa
     if let Some(ref acc) = updated {
         let _ = app.emit("accounts:changed", acc);
     }
+    // Slot fields (colour/photo/status/focal) also change the account list
+    // view and the session monitor; push the whole list + refresh watchers.
+    notify_list_changed(&app);
     Ok(updated)
 }
 
@@ -342,7 +345,18 @@ async fn accounts_show(app: AppHandle, id: String) -> Result<String, String> {
     }
     // `tabs::open` pushes tabs:changed + accounts:active-changed and clears unread.
     crate::route::gate(&app)?;
-    tabs::open(&app, &id).await
+    let tab = tabs::open(&app, &id).await?;
+    // "Terakhir dibuka" for the account slot detail.
+    let opened = {
+        let accounts = app.state::<Accounts>();
+        let mut store = accounts.0.lock().expect("account store poisoned");
+        store.mark_opened(&id).ok().flatten()
+    };
+    if let Some(acc) = opened {
+        let _ = app.emit("accounts:changed", acc);
+        notify_list_changed(&app);
+    }
+    Ok(tab)
 }
 
 /// Header "Open in a new window" / sidebar: the standalone Muse window.
@@ -384,7 +398,18 @@ async fn accounts_open(app: AppHandle, id: String) -> Result<String, String> {
         upstream,
         data_dir: None,
     };
-    windows.open(&app, spec).await
+    let label = windows.open(&app, spec).await?;
+    // Opening the standalone window counts as "Terakhir dibuka" as well.
+    let opened = {
+        let accounts = app.state::<Accounts>();
+        let mut store = accounts.0.lock().expect("account store poisoned");
+        store.mark_opened(&account.id).ok().flatten()
+    };
+    if let Some(acc) = opened {
+        let _ = app.emit("accounts:changed", acc);
+        notify_list_changed(&app);
+    }
+    Ok(label)
 }
 
 /// Account shown in the focused tab (Electron `accounts:active`).
@@ -406,6 +431,23 @@ fn accounts_open_windows(app: AppHandle, id: String) -> Vec<String> {
 #[tauri::command]
 async fn accounts_close(app: AppHandle, id: String) -> Result<usize, String> {
     Ok(close_account_windows(&app, &id).await)
+}
+
+/// Account ids that currently have at least one standalone Muse window open
+/// (the account slot detail blocks deleting those slots).
+#[tauri::command]
+fn accounts_open_ids(app: AppHandle) -> Vec<String> {
+    let ids: Vec<String> = {
+        let accounts = app.state::<Accounts>();
+        let store = accounts.0.lock().expect("account store poisoned");
+        store.list().into_iter().map(|a| a.id.clone()).collect()
+    };
+    let Some(windows) = app.try_state::<AccountWindows>() else {
+        return Vec::new();
+    };
+    ids.into_iter()
+        .filter(|id| windows.open_labels(id).iter().any(|label| app.get_webview_window(label).is_some()))
+        .collect()
 }
 
 /// Result of the connection popup: `{ ok: true, entry? }` or
@@ -1577,6 +1619,7 @@ fn main() {
             accounts_active,
             accounts_open,
             accounts_open_windows,
+            accounts_open_ids,
             accounts_close,
             accounts_connect,
             accounts_cancel,

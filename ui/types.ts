@@ -42,11 +42,45 @@ export type SettingsPatch = Partial<AppSettings>
  * Sleep (freezing an account's views) arrives in a later step: `asleep` is
  * stored but nothing writes to it yet.
  */
+export type AvatarColor =
+  | 'arang'
+  | 'biru'
+  | 'hutan'
+  | 'plum'
+  | 'burgundi'
+  | 'hijau_laut'
+  | 'tanah'
+  | 'baja'
+
+export const AVATAR_COLORS: AvatarColor[] = [
+  'arang',
+  'biru',
+  'hutan',
+  'plum',
+  'burgundi',
+  'hijau_laut',
+  'tanah',
+  'baja'
+]
+
+export const SLOT_STATUSES = ['aktif', 'daftar_tunggu', 'belum_login'] as const
+export type SlotStatus = (typeof SLOT_STATUSES)[number]
+
 export type Account = {
   id: string
   label: string
   /** Avatar as a data URL, captured from the logged-in Muse account. */
   avatar: string | null
+  /** Chosen avatar colour; used when there is no custom photo. */
+  avatarColor: string
+  /** Custom JPEG photo data URL (≤ 256 KB); takes priority over `avatar`. */
+  avatarPhoto: string | null
+  /** Manual slot status override (`aktif` / `daftar_tunggu` / `belum_login`). */
+  statusManual: SlotStatus | null
+  /** The one "Dipantau" (focal) account for the session monitor. */
+  focal: boolean
+  /** ISO timestamp of the last time the account was opened. */
+  lastOpenedAt: string | null
   /** Profile folder name, `muse-<id>`; one per account. */
   partition: string
   /** Last URL visited in this account. */
@@ -70,6 +104,7 @@ export type Account = {
 export type AccountInput = {
   label?: string
   avatar?: string
+  avatarColor?: AvatarColor
   siap?: boolean
 }
 
@@ -272,6 +307,7 @@ export type ViewHeader = {
   accountId: string
   label: string
   avatar: string | null
+  avatarColor?: string
   site: 'muse.ai' | 'meta.ai'
   unread: number
   /** The view is loading (panel spinner). */
@@ -309,6 +345,7 @@ export type AppTab = {
   accountId: string
   label: string
   avatar: string | null
+  avatarColor?: string
   site: 'muse.ai' | 'meta.ai'
   active: boolean
   /** Unread replies for this tab's account (drives the neon dot). */

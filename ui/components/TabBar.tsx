@@ -3,6 +3,7 @@ import type { AppTab } from '../types'
 import { useI18n } from '../I18nContext'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { ProxyChip } from './ProxyChip'
+import { avatarColorHex, initialOf } from '../avatar'
 
 type Props = {
   tabs: AppTab[]
@@ -17,8 +18,7 @@ type Props = {
 }
 
 function initial(label: string): string {
-  const trimmed = label.trim()
-  return trimmed ? trimmed.charAt(0).toUpperCase() : '?'
+  return initialOf(label)
 }
 
 export function TabBar({
@@ -113,7 +113,10 @@ export function TabBar({
             }}
           >
             <span className="tab-avatar-wrap">
-              <span className="tab-avatar">
+              <span
+                className="tab-avatar"
+                style={tab.avatar ? undefined : { background: avatarColorHex(tab.avatarColor) }}
+              >
                 {tab.avatar ? <img src={tab.avatar} alt="" /> : <span>{initial(tab.label)}</span>}
               </span>
               {tab.unread > 0 && <span className="tab-unread" aria-label={`${tab.unread}`} />}
