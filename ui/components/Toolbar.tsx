@@ -4,6 +4,12 @@ import { useI18n } from '../I18nContext'
 type Props = {
   settings: AppSettings
   onToggleSidebar: () => void
+  /** Tunnel VPS is online (small chip). */
+  vpsOnline: boolean
+  /** "Wajib lewat VPS" is on (chip stays visible while offline). */
+  vpsRequired: boolean
+  /** Opens the VPS screen. */
+  onOpenVps: () => void
   split: boolean
   canSplit: boolean
   onToggleSplit: () => void
@@ -12,6 +18,9 @@ type Props = {
 export function Toolbar({
   settings,
   onToggleSidebar,
+  vpsOnline,
+  vpsRequired,
+  onOpenVps,
   split,
   canSplit,
   onToggleSplit
@@ -55,6 +64,17 @@ export function Toolbar({
         ⟳
       </button>
       <div className="toolbar-spacer" />
+      {vpsOnline || vpsRequired ? (
+        <button
+          type="button"
+          className={`site-toggle vps-toolbar-chip ${vpsOnline ? 'on' : ''}`}
+          title={vpsOnline ? t.vpsOnline : t.vpsRequired}
+          onClick={onOpenVps}
+        >
+          <span className={`vps-toolbar-dot ${vpsOnline ? 'on' : ''}`} />
+          VPS
+        </button>
+      ) : null}
       <button className="site-toggle" title={t.toggleSite} onClick={() => window.muse.toggleSite()}>
         muse.ai ⇄ meta.ai
       </button>

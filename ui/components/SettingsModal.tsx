@@ -1,10 +1,16 @@
 import { useEffect, useState } from 'react'
-import type { AppSettings, ThemeMode } from '../types'
+import type { Account, AppSettings, ThemeMode, VpsState, VpsTunnelStatus } from '../types'
 import { applyTheme } from '../theme'
 import { useI18n } from '../I18nContext'
+import { VpsSettingsSection } from './VpsSettingsSection'
 
 type Props = {
   onClose: () => void
+  vps: VpsState
+  vpsStatus: VpsTunnelStatus
+  accounts: Account[]
+  onVps: (next: VpsState) => void
+  onStatus: (next: VpsTunnelStatus) => void
 }
 
 const THEMES: { value: ThemeMode; key: 'themeDark' | 'themeLight' | 'themeSystem' }[] = [
@@ -18,7 +24,7 @@ const LANGS: { value: AppSettings['language']; key: 'languageId' | 'languageEn' 
   { value: 'en', key: 'languageEn' }
 ]
 
-export function SettingsModal({ onClose }: Props): JSX.Element {
+export function SettingsModal({ onClose, vps, vpsStatus, accounts, onVps, onStatus }: Props): JSX.Element {
   const { t } = useI18n()
   const [settings, setSettings] = useState<AppSettings>({
     notificationsEnabled: true,
@@ -122,6 +128,14 @@ export function SettingsModal({ onClose }: Props): JSX.Element {
             <span className="toggle-knob" />
           </button>
         </label>
+
+        <VpsSettingsSection
+          vps={vps}
+          status={vpsStatus}
+          accounts={accounts}
+          onVps={onVps}
+          onStatus={onStatus}
+        />
 
         <div className="settings-section about-section">
           <div className="settings-section-title">{t.about}</div>

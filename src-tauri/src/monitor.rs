@@ -40,6 +40,13 @@ impl Monitor {
     /// Brings the set of hidden tabs in line with the current account list
     /// (Electron `AccountMonitor.start`).
     pub fn start(&self, app: &AppHandle) {
+        // "Wajib lewat VPS": no hidden Muse view while the tunnel is offline
+        // (it would load through the pool relay/direct route). Everything
+        // stops here and comes back when the route is allowed again.
+        if crate::route::gate(app).is_err() {
+            self.destroy_all(app);
+            return;
+        }
         let Some(store) = app.try_state::<Accounts>() else {
             return;
         };
@@ -145,6 +152,9 @@ impl Monitor {
 
     /// Is this account still logged in, awake and not open in a tab?
     fn is_wanted(&self, app: &AppHandle, account_id: &str) -> bool {
+        if crate::route::gate(app).is_err() {
+            return false;
+        }
         let Some(store) = app.try_state::<Accounts>() else {
             return false;
         };
@@ -186,7 +196,7 @@ impl Monitor {
             let Some(windows) = app_for_args.try_state::<AccountWindows>() else {
                 return;
             };
-            let args = match windows.proxy_args(&account_id, upstream).await {
+            let args = match windows.view_args(&app_for_args, &account_id, upstream).await {
                 Ok(args) => args,
                 Err(err) => {
                     eprintln!("[musecore] monitor relay: {err}");

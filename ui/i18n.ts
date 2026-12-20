@@ -150,6 +150,89 @@ export type Dict = {
   updateReady: (v: string) => string
   updateDownloading: (p: number) => string
   updateAvailable: (v: string) => string
+  // "Wajib lewat VPS" banner
+  vpsRequiredBanner: (name: string) => string
+  vpsConnectNow: string
+  vpsConnecting: string
+  vpsFailed: string
+  vpsNoProfile: string
+  // VPS screen
+  vpsTitle: string
+  vpsAdd: string
+  vpsAddTitle: string
+  vpsEditTitle: string
+  vpsEdit: string
+  vpsEmpty: string
+  vpsColName: string
+  vpsColUser: string
+  vpsActions: string
+  vpsNewProfile: string
+  vpsThisDevice: string
+  vpsTunnelNode: string
+  vpsOnline: string
+  vpsOff: string
+  vpsActiveBanner: string
+  vpsName: string
+  vpsNamePlaceholder: string
+  vpsMode: string
+  vpsModeSsh: string
+  vpsModeSocks: string
+  vpsModeHttp: string
+  vpsHost: string
+  vpsPort: string
+  vpsUser: string
+  vpsAuth: string
+  vpsAuthPassword: string
+  vpsAuthKey: string
+  vpsAuthAgent: string
+  vpsKeyFile: string
+  vpsBrowse: string
+  vpsPassword: string
+  vpsProxySecret: string
+  vpsSecretPlaceholder: string
+  vpsSecretStoredPlaceholder: string
+  vpsShow: string
+  vpsHide: string
+  vpsClearSecret: string
+  vpsLocalPort: string
+  vpsLocalPortHint: string
+  vpsRequired: string
+  vpsRequiredHint: string
+  vpsAutoConnect: string
+  vpsAutoConnectHint: string
+  vpsSave: string
+  vpsSaveConnect: string
+  vpsTestExitIp: string
+  vpsNeedOnline: string
+  vpsDisconnect: string
+  vpsReconnect: string
+  vpsDisconnectFirst: string
+  vpsError: string
+  vpsCleared: string
+  vpsClear: string
+  vpsClearHint: string
+  vpsClearConfirmTitle: string
+  vpsClearConfirmMessage: string
+  vpsClearSecretHint: string
+  vpsDelete: string
+  vpsDeleteProfile: string
+  vpsConnect: string
+  vpsSaved: string
+  vpsDeleted: string
+  vpsSecretCleared: string
+  vpsExitIp: string
+  vpsExitIpFailed: string
+  vpsDeleteConfirmTitle: (name: string) => string
+  vpsDeleteConfirmMessage: string
+  vpsClearSecretConfirmTitle: string
+  vpsClearSecretConfirmMessage: string
+  // SSH host-key dialog
+  sshAuthTitle: string
+  sshAuthHint: string
+  sshHost: string
+  sshFingerprint: string
+  sshTrust: string
+  vpsChipActive: string
 }
 
 
@@ -289,7 +372,87 @@ const id: Dict = {
   ctxCloseRight: 'Tutup tab di kanan',
   updateReady: (v) => `Pembaruan ${v} siap — mulai ulang`,
   updateDownloading: (p) => `Mengunduh pembaruan… ${p}%`,
-  updateAvailable: (v) => `Pembaruan ${v} tersedia…`
+  updateAvailable: (v) => `Pembaruan ${v} tersedia…`,
+  vpsRequiredBanner: (name) => `Mode wajib VPS aktif. Profil terpilih: ${name}.`,
+  vpsConnectNow: 'Sambungkan VPS',
+  vpsConnecting: 'Menyambungkan VPS…',
+  vpsFailed: 'Tunnel VPS gagal tersambung.',
+  vpsNoProfile: 'Belum ada profil VPS terpilih.',
+  vpsTitle: 'VPS',
+  vpsAdd: 'Tambah VPS',
+  vpsAddTitle: 'Tambah VPS',
+  vpsEditTitle: 'Edit profil VPS',
+  vpsEdit: 'Edit profil',
+  vpsEmpty: 'Belum ada VPS. Tekan "Tambah VPS" untuk menambahkan profil.',
+  vpsColName: 'Nama profil',
+  vpsColUser: 'User',
+  vpsActions: 'Aksi',
+  vpsNewProfile: 'Profil baru',
+  vpsThisDevice: 'Perangkat ini',
+  vpsTunnelNode: 'VPS / Langsung',
+  vpsOnline: 'Tersambung',
+  vpsOff: 'Tidak aktif',
+  vpsActiveBanner: 'Tunnel sedang aktif —',
+  vpsName: 'Nama profil',
+  vpsNamePlaceholder: 'VPS Tokyo',
+  vpsMode: 'Mode',
+  vpsModeSsh: 'Tunnel SSH',
+  vpsModeSocks: 'Proxy SOCKS5',
+  vpsModeHttp: 'Proxy HTTP',
+  vpsHost: 'Host',
+  vpsPort: 'Port',
+  vpsUser: 'Username SSH',
+  vpsAuth: 'Autentikasi',
+  vpsAuthPassword: 'Password SSH',
+  vpsAuthKey: 'Private Key',
+  vpsAuthAgent: 'SSH Agent',
+  vpsKeyFile: 'File private key',
+  vpsBrowse: 'Pilih…',
+  vpsPassword: 'Password',
+  vpsProxySecret: 'Password proxy (opsional)',
+  vpsSecretPlaceholder: 'Masukkan password',
+  vpsSecretStoredPlaceholder: 'Sudah tersimpan terenkripsi',
+  vpsShow: 'Tampilkan',
+  vpsHide: 'Sembunyikan',
+  vpsClearSecret: 'Hapus password tersimpan',
+  vpsLocalPort: 'Port SOCKS lokal',
+  vpsLocalPortHint: '0 = pilih port bebas otomatis. Dipakai semua tampilan akun saat tunnel aktif.',
+  vpsRequired: 'Wajib lewat VPS',
+  vpsRequiredHint: 'Blokir Muse saat tunnel belum tersambung.',
+  vpsAutoConnect: 'Sambungkan otomatis & tetap aktif di latar belakang',
+  vpsAutoConnectHint: 'Pertahankan tunnel saat jendela ditutup ke tray.',
+  vpsSave: 'Simpan',
+  vpsSaveConnect: 'Simpan & Hubungkan',
+  vpsTestExitIp: 'Tes IP keluar',
+  vpsNeedOnline: 'Sambungkan tunnel dulu',
+  vpsDisconnect: 'Putuskan',
+  vpsReconnect: 'Sambung ulang',
+  vpsDisconnectFirst: 'Putuskan koneksi terlebih dahulu untuk mengubah profil atau mode wajib VPS.',
+  vpsError: 'Gagal',
+  vpsCleared: 'Tunnel diputus; akun kembali ke proxy pool / langsung.',
+  vpsClear: 'Putuskan tunnel & bersihkan proxy',
+  vpsClearHint: 'Memutus tunnel VPS dan mengembalikan semua akun ke rute proxy pool / langsung.',
+  vpsClearConfirmTitle: 'Putuskan tunnel & bersihkan rute proxy?',
+  vpsClearConfirmMessage: 'Tunnel VPS dihentikan dan semua tampilan akun kembali ke proxy pool masing-masing atau koneksi langsung.',
+  vpsClearSecretHint: 'Menghapus password VPS terenkripsi milik profil terpilih.',
+  vpsDelete: 'Hapus profil',
+  vpsDeleteProfile: 'Hapus profil',
+  vpsConnect: 'Hubungkan profil',
+  vpsSaved: 'Profil VPS tersimpan.',
+  vpsDeleted: 'Profil VPS dihapus.',
+  vpsSecretCleared: 'Password tersimpan dihapus.',
+  vpsExitIp: 'IP keluar',
+  vpsExitIpFailed: 'Tes IP keluar gagal.',
+  vpsDeleteConfirmTitle: (name) => `Hapus profil VPS "${name}"?`,
+  vpsDeleteConfirmMessage: 'Password tersimpan ikut terhapus. Tunnel memakai profil ini tidak ikut diputus.',
+  vpsClearSecretConfirmTitle: 'Hapus password VPS tersimpan?',
+  vpsClearSecretConfirmMessage: 'Password terenkripsi untuk profil ini akan dihapus. Isi lagi saat menyimpan bila perlu.',
+  sshAuthTitle: 'Autentikasi SSH',
+  sshAuthHint: 'Cocokkan fingerprint dengan panel VPS Anda. Tekan Percaya untuk menyimpan host ini di known_hosts, atau Batal untuk menghentikan tunnel.',
+  sshHost: 'Host',
+  sshFingerprint: 'Fingerprint',
+  sshTrust: 'Percaya',
+  vpsChipActive: 'Aktif'
 }
 
 const en: Dict = {
@@ -428,7 +591,87 @@ const en: Dict = {
   ctxCloseRight: 'Close tabs to the right',
   updateReady: (v) => `Update ${v} ready — restart`,
   updateDownloading: (p) => `Downloading update… ${p}%`,
-  updateAvailable: (v) => `Update ${v} available…`
+  updateAvailable: (v) => `Update ${v} available…`,
+  vpsRequiredBanner: (name) => `VPS-required mode is on. Selected profile: ${name}.`,
+  vpsConnectNow: 'Connect VPS',
+  vpsConnecting: 'Connecting VPS…',
+  vpsFailed: 'The VPS tunnel could not connect.',
+  vpsNoProfile: 'No VPS profile is selected yet.',
+  vpsTitle: 'VPS',
+  vpsAdd: 'Add VPS',
+  vpsAddTitle: 'Add VPS',
+  vpsEditTitle: 'Edit VPS profile',
+  vpsEdit: 'Edit profile',
+  vpsEmpty: 'No VPS yet. Press "Add VPS" to add a profile.',
+  vpsColName: 'Profile name',
+  vpsColUser: 'User',
+  vpsActions: 'Actions',
+  vpsNewProfile: 'New profile',
+  vpsThisDevice: 'This device',
+  vpsTunnelNode: 'VPS / Direct',
+  vpsOnline: 'Connected',
+  vpsOff: 'Inactive',
+  vpsActiveBanner: 'Tunnel is active —',
+  vpsName: 'Profile name',
+  vpsNamePlaceholder: 'Tokyo VPS',
+  vpsMode: 'Mode',
+  vpsModeSsh: 'SSH tunnel',
+  vpsModeSocks: 'SOCKS5 proxy',
+  vpsModeHttp: 'HTTP proxy',
+  vpsHost: 'Host',
+  vpsPort: 'Port',
+  vpsUser: 'SSH username',
+  vpsAuth: 'Authentication',
+  vpsAuthPassword: 'SSH password',
+  vpsAuthKey: 'Private key',
+  vpsAuthAgent: 'SSH agent',
+  vpsKeyFile: 'Private key file',
+  vpsBrowse: 'Browse…',
+  vpsPassword: 'Password',
+  vpsProxySecret: 'Proxy password (optional)',
+  vpsSecretPlaceholder: 'Enter password',
+  vpsSecretStoredPlaceholder: 'Already stored encrypted',
+  vpsShow: 'Show',
+  vpsHide: 'Hide',
+  vpsClearSecret: 'Remove stored password',
+  vpsLocalPort: 'Local SOCKS port',
+  vpsLocalPortHint: '0 = pick a free port automatically. Shared by every account view while the tunnel is active.',
+  vpsRequired: 'Require VPS',
+  vpsRequiredHint: 'Block Muse while the tunnel is not connected.',
+  vpsAutoConnect: 'Auto-connect & stay active in the background',
+  vpsAutoConnectHint: 'Keep the tunnel alive when the window is closed to the tray.',
+  vpsSave: 'Save',
+  vpsSaveConnect: 'Save & Connect',
+  vpsTestExitIp: 'Test exit IP',
+  vpsNeedOnline: 'Connect the tunnel first',
+  vpsDisconnect: 'Disconnect',
+  vpsReconnect: 'Reconnect',
+  vpsDisconnectFirst: 'Disconnect the tunnel first to change the profile or the required mode.',
+  vpsError: 'Failed',
+  vpsCleared: 'Tunnel disconnected; accounts are back on their pool proxy / direct.',
+  vpsClear: 'Disconnect tunnel & clear proxy',
+  vpsClearHint: 'Disconnects the VPS tunnel and returns every account to its pool proxy / direct route.',
+  vpsClearConfirmTitle: 'Disconnect the tunnel & clear the proxy route?',
+  vpsClearConfirmMessage: 'The VPS tunnel stops and every account view goes back to its own pool proxy or a direct connection.',
+  vpsClearSecretHint: 'Removes the encrypted VPS password of the selected profile.',
+  vpsDelete: 'Delete profile',
+  vpsDeleteProfile: 'Delete profile',
+  vpsConnect: 'Connect profile',
+  vpsSaved: 'VPS profile saved.',
+  vpsDeleted: 'VPS profile deleted.',
+  vpsSecretCleared: 'Stored password removed.',
+  vpsExitIp: 'Exit IP',
+  vpsExitIpFailed: 'Exit IP test failed.',
+  vpsDeleteConfirmTitle: (name) => `Delete VPS profile "${name}"?`,
+  vpsDeleteConfirmMessage: 'The stored password is removed too. A tunnel using this profile is not disconnected.',
+  vpsClearSecretConfirmTitle: 'Remove the stored VPS password?',
+  vpsClearSecretConfirmMessage: 'The encrypted password for this profile will be removed. Enter a new one when saving if needed.',
+  sshAuthTitle: 'SSH authentication',
+  sshAuthHint: 'Match the fingerprint with your VPS panel. Press Trust to save this host in known_hosts, or Cancel to stop the tunnel.',
+  sshHost: 'Host',
+  sshFingerprint: 'Fingerprint',
+  sshTrust: 'Trust',
+  vpsChipActive: 'Active'
 }
 
 

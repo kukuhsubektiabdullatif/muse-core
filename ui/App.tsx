@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Account, AppSettings, ChangeProxyResult, TabsSnapshot } from './types'
+import type {
+  Account,
+  AppSettings,
+  ChangeProxyResult,
+  TabsSnapshot,
+  VpsHostkeyPrompt,
+  VpsState,
+  VpsTunnelStatus
+} from './types'
 import { Sidebar } from './components/Sidebar'
 import { Toolbar } from './components/Toolbar'
 import { TabBar } from './components/TabBar'
@@ -9,6 +17,9 @@ import { ProxySetupModal } from './components/ProxySetupModal'
 import { ChangeProxyModal } from './components/ChangeProxyModal'
 import { ProxyPoolPanel } from './components/ProxyPoolPanel'
 import { SettingsModal } from './components/SettingsModal'
+import { VpsGateBanner } from './components/VpsGateBanner'
+import { VpsPanel } from './components/VpsPanel'
+import { HostkeyModal } from './components/HostkeyModal'
 import { watchTheme } from './theme'
 import { I18nContext } from './I18nContext'
 import { getDict } from './i18n'
@@ -37,11 +48,25 @@ export function App(): JSX.Element {
   /** Connection popup + the account it is being set up for (created on open). */
   const [proxy, setProxy] = useState<{ accountId: string } | null>(null)
   const [poolOpen, setPoolOpen] = useState(false)
+  /** VPS screen panel (docked like the proxy pool). */
+  const [vpsOpen, setVpsOpen] = useState(false)
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
   const [snap, setSnap] = useState<TabsSnapshot>(EMPTY_SNAPSHOT)
   /** Header "Change IP": which account's connection popup is open. */
   const [changeIp, setChangeIp] = useState<string | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
+  /** VPS profiles + "Wajib lewat VPS" (`vps.json`). */
+  const [vps, setVps] = useState<VpsState>({ profiles: [], selected: null, required: false, autoConnect: false })
+  const [vpsStatus, setVpsStatus] = useState<VpsTunnelStatus>({
+    state: 'off',
+    profileId: null,
+    host: null,
+    port: null,
+    error: null
+  })
+  const [vpsHostkey, setVpsHostkey] = useState<VpsHostkeyPrompt | null>(null)
+  const [vpsBusy, setVpsBusy] = useState(false)
+  const [vpsError, setVpsError] = useState<string | null>(null)
   const t = getDict(appSettings.language)
   const { tabs, panels, split } = snap
 
@@ -82,6 +107,26 @@ export function App(): JSX.Element {
     }
   }, [refresh])
 
+  // VPS gate: blocked while "Wajib lewat VPS" is on and the tunnel is not
+  // online. The banner names the selected profile and connects it in place.
+  useEffect(() => {
+    const syncVps = (): void => {
+      window.muse.getVps().then(setVps).catch(() => undefined)
+      window.muse.getVpsStatus().then(setVpsStatus).catch(() => undefined)
+      window.muse.getPendingVpsHostkey().then(setVpsHostkey).catch(() => undefined)
+    }
+    syncVps()
+    const offStatus = window.muse.onVpsStatus((status) => {
+      setVpsStatus(status)
+      if (status.state === 'online') setVpsError(null)
+    })
+    const offPrompt = window.muse.onVpsHostkeyPrompt((prompt) => setVpsHostkey(prompt))
+    return () => {
+      offStatus()
+      offPrompt()
+    }
+  }, [])
+
   // Apply the saved theme on startup and keep it in sync when changed elsewhere.
   useEffect(() => {
     let off = watchTheme('dark')
@@ -114,8 +159,10 @@ export function App(): JSX.Element {
   }, [])
 
   useEffect(() => {
-    window.muse.hideViews(poolOpen).catch(() => undefined)
-  }, [poolOpen])
+    // The native Muse views are parked while any docked renderer panel (proxy
+    // pool or VPS screen) owns the content area.
+    window.muse.hideViews(poolOpen || vpsOpen).catch(() => undefined)
+  }, [poolOpen, vpsOpen])
 
   // Adding an account: it is created right away but stays invisible until the
   // connection popup is confirmed, so Muse never loads through the plain
@@ -137,7 +184,14 @@ export function App(): JSX.Element {
       // Opening an account leaves the proxy pool panel: the Muse view is what
       // the user asked for.
       setPoolOpen(false)
-      await window.muse.showAccount(id)
+      try {
+        await window.muse.showAccount(id)
+      } catch (err) {
+        // "Wajib lewat VPS": the core refused (tunnel offline); the banner
+        // already tells the user why and offers Connect VPS.
+        console.warn('accounts_show refused:', err)
+        return
+      }
       setActiveId(id)
     },
     [accounts]
@@ -276,6 +330,49 @@ export function App(): JSX.Element {
 
   const openChangeIp = useCallback((accountId: string) => setChangeIp(accountId), [])
 
+  const vpsSelected = useMemo(
+    () => vps.profiles.find((p) => p.id === vps.selected) ?? null,
+    [vps]
+  )
+  const vpsBlocked = vps.required && vpsStatus.state !== 'online'
+
+  /** Banner button: connects the selected VPS profile. */
+  const connectVpsNow = useCallback(async () => {
+    if (vpsBusy) return
+    setVpsBusy(true)
+    setVpsError(null)
+    try {
+      const status = await window.muse.connectVps()
+      setVpsStatus(status)
+    } catch (err) {
+      setVpsError(String(err))
+      window.muse.getVpsStatus().then(setVpsStatus).catch(() => undefined)
+    } finally {
+      setVpsBusy(false)
+    }
+  }, [vpsBusy])
+
+  /** Host-key dialog: trust (`yes`) or refuse (`no`, the core disconnects). */
+  const answerHostkey = useCallback(async (accept: boolean) => {
+    try {
+      await window.muse.answerVpsHostkey(accept)
+    } catch {
+      // The prompt may have timed out in ssh already; the status event covers it.
+    }
+    setVpsHostkey(null)
+  }, [])
+
+  const togglePool = useCallback(() => {
+    setVpsOpen(false)
+    setPoolOpen((v) => !v)
+  }, [])
+
+  /** Opens the VPS screen from the gate banner. */
+  const toggleVps = useCallback(() => {
+    setPoolOpen(false)
+    setVpsOpen((v) => !v)
+  }, [])
+
   return (
     <I18nContext.Provider value={{ lang: appSettings.language, t }}>
       <div className={`app ${appSettings.sidebarHidden ? 'sidebar-collapsed' : ''} ${poolOpen && !appSettings.sidebarHidden ? 'pool-open' : ''}`}>
@@ -293,16 +390,30 @@ export function App(): JSX.Element {
           onOpenWindow={handleOpenWindow}
           onOpenSettings={() => setSettingsOpen(true)}
           onToggleSleep={(id) => void toggleSleep(id)}
-          onOpenProxyPool={() => setPoolOpen((v) => !v)}
+          onOpenProxyPool={togglePool}
+          onOpenVps={toggleVps}
+          vpsOnline={vpsStatus.state === 'online'}
         />
 
         {poolOpen && <ProxyPoolPanel onClose={() => setPoolOpen(false)} accounts={accounts} />}
+        {vpsOpen && (
+          <VpsPanel
+            vps={vps}
+            status={vpsStatus}
+            onVps={setVps}
+            onStatus={setVpsStatus}
+            onClose={() => setVpsOpen(false)}
+          />
+        )}
         {accounts.length > 0 ? (
           <Toolbar
             settings={appSettings}
             onToggleSidebar={() => window.muse.setSettings({ sidebarHidden: !appSettings.sidebarHidden })}
             split={split}
             canSplit={tabs.length > 1}
+            vpsOnline={vpsStatus.state === 'online'}
+            vpsRequired={vps.required}
+            onOpenVps={toggleVps}
             onToggleSplit={toggleSplit}
           />
         ) : null}
@@ -325,6 +436,16 @@ export function App(): JSX.Element {
             proxied={proxiedIds}
           />
         ) : null}
+
+        {vpsBlocked && !poolOpen && !vpsOpen && (
+          <VpsGateBanner
+            profileName={vpsSelected?.name ?? ''}
+            connecting={vpsBusy || vpsStatus.state === 'connecting'}
+            error={vpsError ?? vpsStatus.error}
+            noProfile={!vpsSelected}
+            onConnect={() => toggleVps()}
+          />
+        )}
 
         {del && (
           <ConfirmModal
@@ -354,7 +475,20 @@ export function App(): JSX.Element {
           />
         )}
 
-        {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+        {settingsOpen && (
+          <SettingsModal
+            onClose={() => setSettingsOpen(false)}
+            vps={vps}
+            vpsStatus={vpsStatus}
+            accounts={accounts}
+            onVps={setVps}
+            onStatus={setVpsStatus}
+          />
+        )}
+
+        {vpsHostkey && (
+          <HostkeyModal prompt={vpsHostkey} onAnswer={(accept) => void answerHostkey(accept)} />
+        )}
       </div>
     </I18nContext.Provider>
   )

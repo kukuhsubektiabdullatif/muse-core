@@ -1,0 +1,204 @@
+# Catatan Fitur & Rencana Pengembangan Musecore
+
+Dokumen ini merangkum fitur yang sedang direncanakan/dikembangkan di Musecore
+beserta catatan desainnya. Terinspirasi oleh aplikasi pengelola akun Muse lain
+di komunitas (terima kasih untuk inspirasinya), lalu disesuaikan dengan
+kebutuhan dan arsitektur Musecore.
+
+## Fitur yang direncanakan / dikembangkan
+
+1. **VPS / SSH Tunnel** — profil VPS (nama, mode Tunnel SSH / Proxy SOCKS5 /
+   Proxy HTTP, host, port, user, autentikasi Password / Private Key / SSH Agent,
+   port SOCKS lokal 0 = otomatis). Satu profil aktif dipakai semua akun:
+   tunnel `ssh.exe -D 127.0.0.1:<port>` atau proxy langsung → satu port SOCKS
+   lokal. Ada: konfirmasi fingerprint SSH (Masuk/Percaya/Batal), `known_hosts`,
+   `SSH_ASKPASS` untuk password, timeout + auto-reconnect, "Wajib lewat VPS"
+   (blokir Muse saat tunnel belum tersambung), "Sambungkan otomatis & tetap
+   aktif di latar belakang" (tutup jendela → tetap hidup di tray, reaksi
+   sleep/resume PC), "Tes IP keluar" (ipwho.is), "Putuskan tunnel & bersihkan
+   proxy", "Hapus password VPS tersimpan", hapus profil, indikator jalur
+   `Perangkat ini → VPS → Muse`.
+2. **Impor Webshare** — modal API key Webshare + kode negara (opsional) →
+   otomatis jadi profil SOCKS5; API key hanya dipakai sekali.
+3. **Slot akun (fitur Akun)** — warna avatar (8 pilihan: Arang, Biru Muse,
+   Hutan, Plum, Burgundi, Hijau Laut, Tanah, Baja) + foto kustom JPEG ≤ 256 KB
+   (ganti/hapus); status manual Aktif / Daftar tunggu / Belum login + tombol
+   Tandai login / Tandai belum login; satu akun "Dipantau" (focal); pencarian
+   akun (Ctrl/Cmd+F), filter status, toggle tampilan Grid / Daftar padat,
+   paginasi 48/halaman, layar detail slot (status sesi, terakhir dibuka, jalur
+   VPS, edit nama/warna/foto, hapus slot diblokir saat jendela akun terbuka),
+   tombol Daftar (`muse.ai/join`), info "Terakhir dibuka".
+4. **Layar Monitor sesi** — tab khusus: urutan aktivitas akun dipantau & waktu
+   terakhir dibuka, filter Semua / Dipantau / Login terdeteksi, pencarian,
+   kartu akun dengan aksi Buka / Pantau / Detail, paginasi.
+5. **Lain-lain** — Periksa pembaruan in-app dari GitHub Releases + banner
+   update (Download / Nanti / Lewati versi) + Versi aplikasi; shortcut
+   Ctrl/Cmd+1–4 untuk pindah tab dashboard, Ctrl/Cmd+F cari.
+
+Catatan pembanding: Musecore sudah punya tab bar + split view, panel Proxy
+pool penuh (probe/cancel, tag_salah/mati, lock/hold per akun, Export/Import
+JSON, relay SOCKS5 ber-kredensial per akun), Change IP per akun + rollback,
+deteksi profil/avatar/nama Muse otomatis, toast + unread, sleep/wake per akun,
+ganti bahasa ID/EN, sembunyikan sidebar.
+
+---
+
+# Catatan Desain — VPS / SSH Tunnel
+
+Prinsip: jangan merusak jalur proxy pool per akun yang sudah jalan. VPS adalah
+**jalur global opsional** di atasnya; kalau tidak aktif, perilaku Musecore
+tetap seperti sekarang.
+
+## Keputusan desain awal
+
+- **Penyimpanan**: file `vps.json` di `%APPDATA%\id.noobicore.musecore`
+  (tulis atomik seperti `accounts.json`/`pool.json`), berisi `profiles`,
+  `selected`, `required`, `autoConnect`. Password SSH/proxy disimpan sebagai
+  `enc:<base64>` memakai DPAPI yang sudah ada di `proxies.rs` (ekstrak ke
+  helper bersama, mis. `secrets.rs`: `seal`/`unseal`/`dpapi_protect`/
+  `dpapi_unprotect`; `proxies.rs` memakainya juga). Key privat SSH disimpan
+  sebagai path file (tidak disalin), file dicek ada saat menghubungkan.
+- **Mode koneksi**: `ssh` (default, port 22), `socks` (port 1080), `http`
+  (port 8080).
+- **Satu tunnel aktif** untuk semua akun. Saat tunnel aktif, semua view
+  akun (tab & jendela) memakai `socks5://127.0.0.1:<port>`; saat tidak aktif,
+  akun kembali ke proxy pool masing-masing / langsung.
+- **Prioritas rute**: bila tunnel VPS aktif → rute VPS menang atas proxy pool
+  per akun (semua akun berbagi satu IP keluar). Saat VPS
+  diputus → akun kembali ke proxy pool / langsung. Perubahan rute memicu
+  `reopen_on_new_route`/recreate view seperti ganti proxy.
+- **SSH**: pakai `%SystemRoot%\System32\OpenSSH\ssh.exe` dengan argumen:
+  `-F none -N -T -D 127.0.0.1:<port>` + `ExitOnForwardFailure=yes`,
+  `ConnectTimeout=15`, `TCPKeepAlive=yes`, `ServerAliveInterval=20`,
+  `ServerAliveCountMax=6`, `NumberOfPasswordPrompts=1`, `ForwardAgent=no`,
+  `PreferredAuthentications=publickey,password,keyboard-interactive`,
+  `IdentitiesOnly=yes`, `-i <key>` untuk auth key. Password lewat
+  `SSH_ASKPASS` (`SSH_ASKPASS_REQUIRE=force`, `DISPLAY` diisi) yang menunjuk
+  ke `musecore.exe --ssh-askpass` (mode khusus di `main`) dengan secret dari
+  environment sementara; `known_hosts` disimpan di folder data app.
+  Konfirmasi host key: prompt yes/no dari ssh ditangkap lewat askpass helper,
+  UI menampilkan dialog "Autentikasi SSH — Cocokkan fingerprint dengan panel
+  VPS" (Masuk / Percaya / Batal); setuju → `StrictHostKeyChecking=ask`
+  diteruskan dengan jawaban `yes`, batal → tunnel dihentikan.
+- **Mode socks/http**: pakai relay lokal yang sudah ada (`relay.rs`) dengan
+  upstream dari profil VPS (SOCKS5/HTTP + kredensial) → port SOCKS lokal
+  untuk semua view. Tidak perlu `ssh.exe`.
+- **Port lokal**: `local == 0` → pilih port bebas (bind `127.0.0.1:0` lalu
+  tutup untuk membaca nomor; atau loop 20000–40000). Port pilihan user dicek
+  tidak dipakai.
+
+## Tahap 1 — Model data + penyimpanan + secret
+
+- `src-tauri/src/vps.rs`: struct `VpsProfile { id, name, mode, host, port,
+  user, auth, keyPath, localPort, hasSecret }`, `VpsState { profiles,
+  selected, required, autoConnect }`, `VpsStore::{load, save, list_view,
+  add/update/delete/select/set_required/set_auto_connect/set_secret}`.
+- Secret disimpan terpisah per profil (`secretEnc`) dan tidak pernah dikirim
+  ke UI — hanya `hasSecret: bool` (seperti `berKredensial` di pool).
+- Pindahkan helper DPAPI `seal`/`unseal`/`dpapi_*` dari `proxies.rs` ke
+  `secrets.rs`; `proxies.rs` memakainya (tanpa ubah format `enc:`/`plain:`).
+- Command: `vps_list`, `vps_save(profile, secret?)`, `vps_delete(id)`,
+  `vps_select(id)`, `vps_set_required(enabled)`,
+  `vps_set_auto_connect(enabled)`, `vps_clear_secret(id)`.
+- Validasi: nama 1–60, host wajib (IP/hostname valid), port 1–65535, SSH user
+  wajib untuk mode ssh, key file harus ada untuk auth key, `local` 0–65535
+  (0 = otomatis), mode hanya ssh/socks/http.
+- Tes Rust: simpan/muat, secret DPAPI bulat-balik + tidak bocor di list,
+  migrasi/toleransi file rusak, validasi.
+
+## Tahap 2 — Runner tunnel (`tunnel.rs`) + status
+
+- `VpsTunnel` (state Tauri): status `{ state: 'off' | 'connecting' |
+  'online' | 'error', profileId?, host?, port?, error? }`, proses `ssh`
+  (`Child`) atau relay (untuk socks/http), port lokal aktif, generation
+  counter untuk membatalkan start lama.
+- `connect(app, profile)`:
+  - mode ssh: cek `ssh.exe`, pilih port, spawn ssh dengan env askpass +
+    secret, tunggu port lokal siap (TCP connect 127.0.0.1:port berhasil =
+    online; timeout ~20 dtk → error dengan pesan jelas), pantau
+    `child.wait()` → kalau mati tak sengaja → status error / coba reconnect.
+  - mode socks/http: `relay::start(upstream, rx)` → port relay = port lokal,
+    status online; stop = kirim shutdown.
+- `disconnect(app)`: hentikan proses/relay, tutup port, status off, emit
+  `vps:status-changed`.
+- Auto-reconnect: saat proses ssh mati dan `autoConnect`/pernah online,
+  coba ulang bertahap (2, 5, 10, 20 dtk, reset saat sukses).
+- Reaksi PC resume (`WM_POWERBROADCAST`/tauri event PowerModeChanged tidak
+  tersedia langsung → timer health check / retry loop tetap jalan; saat resume
+  dan status error coba connect ulang).
+- Command: `vps_connect`, `vps_disconnect`, `vps_status`, `vps_test_exit_ip`
+  (GET `http://ipwho.is/` lewat tunnel → `{ ip, country }`), `vps_answer_hostkey`
+  (terima/tolak fingerprint yang tertunda), `vps_event` emit
+  `vps:status-changed`, `vps:hostkey-prompt`.
+- Askpass helper: di `main()` sebelum builder, kalau `argv` berisi
+  `--ssh-askpass` → baca prompt dari `SSH_ASKPASS_PROMPT`/argv; untuk prompt
+  password cetak secret dari env `MUSECORE_SSH_SECRET`, untuk prompt
+  yes/no cetak jawaban dari file keputusan (env `MUSECORE_SSH_ANSWER`) lalu
+  keluar; tidak menjalankan GUI.
+
+## Tahap 3 — Integrasi rute ke view akun + aturan "Wajib lewat VPS"
+
+- `windows.rs::proxy_args` dan `tabs.rs::embedded_view`: rute akun =
+  - jika tunnel VPS `online` → `--proxy-server=socks5://127.0.0.1:<vpsPort>
+    --proxy-bypass-list=<-loopback>` (tanpa relay pool);
+  - selain itu → perilaku sekarang (relay proxy pool per akun atau langsung).
+- Perubahan status VPS (online/off) → `tabs::place/emit` + reopen view tab &
+  jendela akun yang terbuka agar memakai rute baru (seperti
+  `reopen_on_new_route`, tapi semua akun sekaligus; view tab di-recreate
+  dengan argumen baru).
+- `required == true` dan status bukan `online`:
+  - `tabs::open` / `accounts_show` menolak membuka akun (Muse tidak dimuat);
+  - `accounts_open` (jendela akun) ditolak;
+  - UI menampilkan banner "Mode wajib VPS aktif. Profil terpilih: <nama>."
+    dan tombol diarahkan ke layar VPS.
+- Saat tunnel online lagi → view yang tertunda bisa dibuka normal.
+- Monitor latar (hidden view) juga memakai argumen rute VPS saat online;
+  saat tunnel berubah, hidden view di-recreate.
+- Tes unit: penentuan rute (VPS online menang; off kembali ke pool), port
+  parsing, aturan required.
+
+## Tahap 4 — UI layar VPS + dialog fingerprint
+
+- Tambah panel/tab VPS di UI (mengikuti gaya Musecore; layar "VPS" berisi):
+  - daftar chip profil VPS (pilih, "+ Profil baru", "Webshare" — fitur #2
+    menyusul), 
+  - indikator jalur `Perangkat ini → <VPS/Langsung> → Muse` + status
+    connecting/online/error + banner "Tunnel sedang aktif — Putuskan",
+  - form: Nama profil, mode segment (Tunnel SSH / Proxy SOCKS5 / Proxy HTTP),
+    host, port, user / username, autentikasi (Password SSH / Private Key /
+    SSH Agent) + pilih file key, password (dengan tombol tampil/sembunyi,
+    placeholder "Sudah tersimpan terenkripsi"), port SOCKS lokal (details),
+    switch "Wajib lewat VPS", switch "Sambungkan otomatis & tetap aktif di
+    latar belakang",
+  - aksi: **Simpan & Hubungkan**, **Simpan**, **Tes IP keluar** (hasil IP +
+    negara), **Putuskan**, **Hapus profil** (konfirmasi), di halaman Atur /
+    pengaturan: **Putuskan tunnel & bersihkan proxy**, **Hapus password VPS
+    tersimpan**.
+  - dialog konfirmasi fingerprint SSH (fingerprint + Masuk / Percaya / Batal).
+- `ui/bridge.ts`: API `vps*` + event `onVpsStatus`, `onVpsHostkeyPrompt`.
+- i18n ID/EN untuk semua teks baru; stylesheet mengikuti tema gelap/terang.
+- Status di toolbar/sidebar (chip kecil) agar user tahu VPS sedang aktif.
+
+## Tahap 5 — Lifecycle, auto-connect, tray, dan tes akhir
+
+- Auto-connect saat start (jika `autoConnect` dan ada profil terpilih) dan
+  tetap aktif saat jendela ditutup ke tray; quit penuh lewat tray harus
+  mematikan tunnel/relay (tidak meninggalkan `ssh.exe` yatim; matikan child
+  process saat app exit).
+- Health check berkala; reconnect otomatis; saat resume dari sleep dan PC
+  bangun, cek port lokal lalu reconnect bila perlu.
+- `vps_select` saat tunnel aktif: tolak/tampilkan pesan "Putuskan koneksi
+  terlebih dahulu untuk mengubah profil atau mode wajib VPS".
+- Semua pembukaan akun (tab, jendela, monitor) menghormati status VPS dan
+  `required`.
+- Tes end-to-end dengan VPS/SSH nyata (atau proxy SOCKS5 langsung):
+  1) Simpan profil SSH password/key → Connect → status online → buka akun →
+     cek IP keluar lewat tunnel (Tes IP keluar / halaman ipwho.is di view) =
+     IP VPS; 2) Putuskan → akun kembali ke proxy pool/direct; 3) Wajib lewat
+     VPS aktif + tunnel mati → akun tidak bisa dibuka; 4) autoConnect +
+     tutup jendela → tunnel tetap hidup, buka lagi langsung online;
+     5) hapus password tersimpan → `hasSecret=false`, connect gagal minta
+     password; 6) restart app → profil & pengaturan bertahan, secret masih
+     terbaca lewat DPAPI.
+- `cargo test` + `tsc --noEmit` + `cargo build --release` bersih; tidak
+  mengubah perilaku jalur tanpa VPS.

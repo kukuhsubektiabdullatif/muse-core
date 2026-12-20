@@ -18,6 +18,9 @@ type Props = {
   onOpenSettings: () => void
   onToggleSleep: (id: string) => void
   onOpenProxyPool: () => void
+  onOpenVps: () => void
+  /** Tunnel is online for the VPS screen's nav indicator. */
+  vpsOnline: boolean
 }
 
 export function Sidebar({
@@ -34,7 +37,9 @@ export function Sidebar({
   onOpenWindow,
   onOpenSettings,
   onToggleSleep,
-  onOpenProxyPool
+  onOpenProxyPool,
+  onOpenVps,
+  vpsOnline
 }: Props): JSX.Element {
   const { t } = useI18n()
   return (
@@ -75,6 +80,20 @@ export function Sidebar({
           <circle cx="7.2" cy="17" r="1" fill="currentColor" />
         </svg>
         {t.proxyPool}
+      </button>
+
+      <button type="button" className={`proxy-pool-btn vps-nav-btn ${vpsOnline ? 'online' : ''}`} onClick={onOpenVps}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path
+            d="M12 3l7 3v5c0 4.4-2.9 8.4-7 9.5C7.9 19.4 5 15.4 5 11V6l7-3z"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+          <path d="M9 11.5l2 2 4-4.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        {t.vpsTitle}
+        {vpsOnline ? <span className="vps-nav-dot" title={t.vpsOnline} /> : null}
       </button>
 
       <UpdateBadge />

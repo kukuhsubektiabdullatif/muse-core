@@ -258,6 +258,8 @@ pub fn toggle_main(app: &AppHandle) {
 /// Quits the app (tray Quit item / `app:quit`).
 pub fn quit(app: &AppHandle) {
     QUITTING.store(true, Ordering::SeqCst);
+    // Kill any running tunnel/ssh child before leaving (no orphans).
+    crate::tunnel::shutdown_sync(app);
     destroy(app);
     app.exit(0);
 }

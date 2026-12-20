@@ -24,7 +24,12 @@ import type {
   NavAction,
   ProxyRemoveResult,
   TabsSnapshot,
-  UpdateStatus
+  UpdateStatus,
+  VpsExitIpResult,
+  VpsHostkeyPrompt,
+  VpsInput,
+  VpsState,
+  VpsTunnelStatus
 } from './types'
 
 // ---------------------------------------------------------------------------
@@ -145,6 +150,39 @@ const api = {
     on<ProxyProbeStatus>('pool:probe-progress', cb),
   onProxyChanged: (cb: (entry: ProxyEntryView) => void): (() => void) =>
     on<ProxyEntryView>('pool:entry-changed', cb),
+
+  // ---- VPS / SSH tunnel ---------------------------------------------------
+  /** Whole VPS state (profiles without secrets + settings). */
+  getVps: (): Promise<VpsState> => invoke<VpsState>('vps_list'),
+  /**
+   * Creates (no `id`) or updates a profile. A non-empty `secret` replaces the
+   * stored password; omitting it keeps the stored one.
+   */
+  saveVps: (profile: VpsInput, secret?: string): Promise<VpsState> =>
+    invoke<VpsState>('vps_save', { profile, secret: secret || null }),
+  deleteVps: (id: string): Promise<VpsState> => invoke<VpsState>('vps_delete', { id }),
+  selectVps: (id: string | null): Promise<VpsState> => invoke<VpsState>('vps_select', { id }),
+  setVpsRequired: (enabled: boolean): Promise<VpsState> =>
+    invoke<VpsState>('vps_set_required', { enabled }),
+  setVpsAutoConnect: (enabled: boolean): Promise<VpsState> =>
+    invoke<VpsState>('vps_set_auto_connect', { enabled }),
+  clearVpsSecret: (id: string): Promise<VpsState> => invoke<VpsState>('vps_clear_secret', { id }),
+  /** Native file dialog: path of the picked SSH private key, or null when canceled. */
+  pickVpsKeyFile: (): Promise<string | null> => invoke<string | null>('vps_pick_key_file'),
+  /** Connects the selected (or given) profile; error message when it fails. */
+  connectVps: (id?: string): Promise<VpsTunnelStatus> =>
+    invoke<VpsTunnelStatus>('vps_connect', { id: id ?? null }),
+  disconnectVps: (): Promise<void> => invoke('vps_disconnect'),
+  getVpsStatus: (): Promise<VpsTunnelStatus> => invoke<VpsTunnelStatus>('vps_status'),
+  testVpsExitIp: (): Promise<VpsExitIpResult> => invoke<VpsExitIpResult>('vps_test_exit_ip'),
+  answerVpsHostkey: (accept: boolean): Promise<void> =>
+    invoke('vps_answer_hostkey', { accept }),
+  getPendingVpsHostkey: (): Promise<VpsHostkeyPrompt | null> =>
+    invoke<VpsHostkeyPrompt | null>('vps_pending_hostkey'),
+  onVpsStatus: (cb: (status: VpsTunnelStatus) => void): (() => void) =>
+    on<VpsTunnelStatus>('vps:status-changed', cb),
+  onVpsHostkeyPrompt: (cb: (prompt: VpsHostkeyPrompt | null) => void): (() => void) =>
+    on<VpsHostkeyPrompt | null>('vps:hostkey-prompt', cb),
 
   // ---- Tabs / split view --------------------------------------------------
   listTabs: (): Promise<TabsSnapshot> => invoke<TabsSnapshot>('tabs_list'),

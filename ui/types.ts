@@ -13,6 +13,12 @@ export type ProxyScheme = 'socks5' | 'http'
 /** Pool status as shown in the table. */
 export type ProxyStatus = 'bebas' | 'dipegang' | 'mati' | 'tag_salah'
 
+/** VPS connection mode (same ids as Gemuse). */
+export type VpsMode = 'ssh' | 'socks' | 'http'
+
+/** VPS SSH authentication method. */
+export type VpsAuth = 'password' | 'key' | 'agent'
+
 /** Theme pick. `system` follows Windows. */
 export type ThemeMode = 'system' | 'dark' | 'light'
 
@@ -188,6 +194,72 @@ export type ProxyProbeStatus = {
   warning: number
   /** Entry currently being probed, for the progress line. */
   current: string | null
+}
+
+/** VPS profile as seen by the UI; the stored secret never leaves the core. */
+export type VpsProfileView = {
+  id: string
+  name: string
+  mode: VpsMode
+  host: string
+  port: number
+  user: string
+  auth: VpsAuth
+  /** Path to the SSH private key file (only for `mode: 'ssh'`, `auth: 'key'`). */
+  keyPath: string
+  /** Local SOCKS port; `0` = pick a free port automatically. */
+  localPort: number
+  /** A password/secret is stored (the value itself is never sent here). */
+  hasSecret: boolean
+}
+
+/** Whole `vps.json` state as seen by the UI. */
+export type VpsState = {
+  profiles: VpsProfileView[]
+  selected: string | null
+  /** Block Muse while the tunnel is not online. */
+  required: boolean
+  /** Connect automatically and stay alive in the background. */
+  autoConnect: boolean
+}
+
+/** Profile form input for `vps_save`; `id` absent/empty = create new. */
+export type VpsInput = {
+  id?: string | null
+  name: string
+  mode: VpsMode
+  host: string
+  port: number
+  user: string
+  auth: VpsAuth
+  keyPath: string
+  localPort: number
+}
+
+/** Live VPS tunnel status (`vps:status-changed`). */
+export type VpsTunnelStatus = {
+  state: 'off' | 'connecting' | 'online' | 'error'
+  profileId: string | null
+  host: string | null
+  /** Local SOCKS5 port while online. */
+  port: number | null
+  error: string | null
+}
+
+/** Pending SSH host-key confirmation (`vps:hostkey-prompt`). */
+export type VpsHostkeyPrompt = {
+  profileId: string
+  host: string
+  /** Raw ssh prompt with the fingerprint. */
+  prompt: string
+}
+
+/** Result of `vps_test_exit_ip`. */
+export type VpsExitIpResult = {
+  ok: boolean
+  ip: string | null
+  country: string | null
+  error: string | null
 }
 
 /**

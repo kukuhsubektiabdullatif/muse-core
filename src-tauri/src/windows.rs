@@ -103,6 +103,28 @@ impl AccountWindows {
         false
     }
 
+    /// Browser arguments for one account view: the shared VPS tunnel while it
+    /// is online (the account's own relay is not started), otherwise the
+    /// account's pool relay — reused per account — or a direct connection.
+    pub async fn view_args(
+        &self,
+        app: &tauri::AppHandle,
+        account_id: &str,
+        upstream: Option<Upstream>,
+    ) -> Result<Option<String>, String> {
+        match crate::route::choose_route(&crate::route::tunnel_status(app), upstream.is_some()) {
+            crate::route::Route::Vps(port) => {
+                // One relay per account served the pool proxy; it is unused
+                // while VPS wins, so free its port and upstream connections.
+                self.stop_relay(account_id);
+                Ok(Some(crate::route::vps_proxy_arg(port)))
+            }
+            crate::route::Route::Pool | crate::route::Route::Direct => {
+                self.proxy_args(account_id, upstream).await
+            }
+        }
+    }
+
     /// The browser arguments that route this account through its relay, if any.
     pub async fn proxy_args(
         &self,
@@ -144,7 +166,7 @@ impl AccountWindows {
             format!("muse-{}-{}", spec.account_id, *next)
         };
 
-        let proxy_arg = self.proxy_args(&spec.account_id, spec.upstream).await?;
+        let proxy_arg = self.view_args(app, &spec.account_id, spec.upstream).await?;
 
         let url: url::Url = spec
             .url

@@ -14,10 +14,14 @@ mod notifications;
 mod profile;
 mod proxies;
 mod proxy;
+mod route;
+mod secrets;
 mod relay;
 mod settings;
 mod tabs;
 mod tray;
+mod tunnel;
+mod vps;
 mod windows;
 
 use accounts::{Account, AccountInput, AccountPatch, AccountStore};
@@ -33,6 +37,9 @@ struct Accounts(Mutex<AccountStore>);
 
 /// Proxy pool, shared across IPC calls.
 struct Proxies(Mutex<ProxyStore>);
+
+/// VPS profiles + settings (`vps.json`), shared across IPC calls.
+struct Vps(Mutex<vps::VpsStore>);
 
 /// App settings (theme, language, sidebar), shared across IPC calls.
 pub struct Settings(Mutex<SettingsStore>);
@@ -333,6 +340,7 @@ async fn accounts_show(app: AppHandle, id: String) -> Result<String, String> {
         let _ = window.set_focus();
     }
     // `tabs::open` pushes tabs:changed + accounts:active-changed and clears unread.
+    crate::route::gate(&app)?;
     tabs::open(&app, &id).await
 }
 
@@ -347,6 +355,9 @@ async fn accounts_open(app: AppHandle, id: String) -> Result<String, String> {
     let Some(account) = account else {
         return Err("akun tidak ditemukan".into());
     };
+
+    // "Wajib lewat VPS": no standalone Muse window without the tunnel online.
+    crate::route::gate(&app)?;
 
     // Focus an already-open window instead of opening a duplicate.
     let windows = app.state::<AccountWindows>();
@@ -671,23 +682,84 @@ async fn accounts_change_proxy(
     Ok(serde_json::json!({ "ok": true, "account": account }))
 }
 
+/// Stops every view a route change replaces: standalone account windows,
+/// tab views, the account's pool relay and the hidden monitor views.
+///
+/// Only things that exist (or can be recreated for an account that still has
+/// a tab) are touched; accounts with nothing open stay untouched.
+pub async fn close_all_views_for_route(app: &AppHandle) {
+    let account_ids: Vec<String> = {
+        let Some(accounts) = app.try_state::<crate::Accounts>() else {
+            return;
+        };
+        let store = accounts.0.lock().expect("account store poisoned");
+        store.list().into_iter().map(|a| a.id.clone()).collect()
+    };
+    if let Some(monitor) = app.try_state::<crate::monitor::Monitor>() {
+        monitor.destroy_all(app);
+    }
+    for id in account_ids {
+        let labels = app
+            .try_state::<AccountWindows>()
+            .map(|w| w.open_labels(&id))
+            .unwrap_or_default();
+        for label in &labels {
+            close_one_window(app, label).await;
+        }
+    if let Some(tabs_state) = app.try_state::<tabs::Tabs>() {
+        let has_tab = tabs_state.tab_for(&id).is_some();
+        if has_tab {
+            tabs::close_views_for_account(app, &id).await;
+        }
+    }
+    }
+}
+
+/// Closes one standalone account window and stops tracking it. When it was
+/// the account's last window, `AccountWindows::forget` stops the account's
+/// relay too.
+async fn close_one_window(app: &AppHandle, label: &str) {
+    if let Some(window) = app.get_webview_window(label) {
+        let _ = window.close();
+    }
+    if let Some(windows) = app.try_state::<AccountWindows>() {
+        windows.forget(label);
+    }
+    // Let WebView2 actually drop the window's handles before the profile is
+    // waited on.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+}
+
 /// Reopens the account's open windows on its (new) route, if it had any.
 async fn reopen_on_new_route(app: &AppHandle, id: &str) -> Result<Option<String>, String> {
     let had_windows = !accounts_open_windows(app.clone(), id.to_string()).is_empty();
     let had_tab = app.try_state::<tabs::Tabs>().is_some_and(|tabs| tabs.tab_for(id).is_some());
-    close_account_windows(app, id).await;
+    // A blocked account ("Wajib lewat VPS", tunnel offline) keeps no view: the
+    // tab stays in the strip blocked and reopens when the route is allowed.
+    let allowed = crate::route::gate(app).is_ok();
+    let labels = app
+        .try_state::<AccountWindows>()
+        .map(|w| w.open_labels(id))
+        .unwrap_or_default();
+    for label in &labels {
+        close_one_window(app, label).await;
+    }
     // The old relay pointed at the old proxy; the next view gets a new one.
     app.state::<AccountWindows>().stop_relay(id);
-    if !had_windows && !had_tab {
-        return Ok(None);
-    }
     if had_tab {
         // Close the tab views first: the profile folder must be released
         // before it can be used again on the new route.
         tabs::close_views_for_account(app, id).await;
     }
-    // WebView2 keeps the profile locked for a moment after its window closes;
-    // reopening too early fails with 0x8007139F.
+    if !had_windows && !had_tab {
+        return Ok(None);
+    }
+    if !allowed {
+        if had_tab {
+            tabs::block_account(app, id);
+        }
+        return Ok(None);
+    }
     let partition = {
         let accounts = app.state::<Accounts>();
         let found = accounts.0.lock().expect("account store poisoned").get(id).map(|a| a.partition.clone());
@@ -714,7 +786,11 @@ async fn reopen_on_new_route(app: &AppHandle, id: &str) -> Result<Option<String>
                 let pool = proxies.0.lock().expect("proxy store poisoned");
                 pool.upstream(pid)
             });
-            let args = app.state::<AccountWindows>().proxy_args(&account.id, upstream).await?;
+            let args = app
+                .state::<AccountWindows>()
+                .view_args(app, &account.id, upstream)
+                .await
+                .unwrap_or(None);
             tabs::recreate_views(app, id, args);
         }
         if let Some(monitor) = app.try_state::<monitor::Monitor>() {
@@ -722,9 +798,114 @@ async fn reopen_on_new_route(app: &AppHandle, id: &str) -> Result<Option<String>
         }
     }
     if had_windows {
-        accounts_open(app.clone(), id.to_string()).await.map(Some)
-    } else {
-        Ok(None)
+        schedule_accounts_open(app, id);
+    }
+    Ok(None)
+}
+
+/// Schedules `accounts_open` on the main thread (the builder can only run on
+/// the event-loop thread; calling it from a tokio task opened blank windows).
+fn schedule_accounts_open(app: &AppHandle, id: &str) {
+    let handle = app.clone();
+    let id = id.to_string();
+    if let Err(err) = app.run_on_main_thread(move || {
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = accounts_open(handle, id).await {
+                eprintln!("[musecore] membuka akun gagal: {e}");
+            }
+        });
+    }) {
+        eprintln!("[musecore] tidak bisa menjadwalkan jendela: {err}");
+    }
+}
+
+/// Reopens every view that existed before the VPS route change, now on the
+/// current route (the VPS port while the tunnel is online, else each account's
+/// own relay/direct). Closes first, then recreates, so the old views never
+/// keep an exit through the previous route.
+///
+/// "Wajib lewat VPS": while blocked (required and tunnel not online), nothing
+/// is loaded — tabs stay in the strip blocked (`tabs::block_account`) and
+/// standalone windows are dropped; everything reopens when the tunnel returns
+/// or `required` is turned off.
+pub async fn reopen_all_for_route(app: &AppHandle) {
+    let allowed = crate::route::gate(app).is_ok();
+    let account_ids: Vec<String> = {
+        let Some(accounts) = app.try_state::<crate::Accounts>() else {
+            return;
+        };
+        let store = accounts.0.lock().expect("account store poisoned");
+        store.list().into_iter().map(|a| a.id.clone()).collect()
+    };
+    let snapshot: Vec<(String, bool, bool)> = account_ids
+        .into_iter()
+        .map(|id| {
+            let had_windows = !app
+                .try_state::<AccountWindows>()
+                .map(|w| w.open_labels(&id))
+                .unwrap_or_default()
+                .is_empty();
+            let had_tab = app
+                .try_state::<tabs::Tabs>()
+                .is_some_and(|tabs| tabs.tab_for(&id).is_some());
+            (id, had_windows, had_tab)
+        })
+        .collect();
+
+    close_all_views_for_route(app).await;
+
+    for (id, had_windows, had_tab) in snapshot {
+        if !had_windows && !had_tab {
+            continue;
+        }
+        if !allowed {
+            if had_tab {
+                tabs::block_account(app, &id);
+            }
+            continue;
+        }
+        let partition = {
+            let accounts = app.state::<Accounts>();
+            let found = accounts.0.lock().expect("account store poisoned").get(&id).map(|a| a.partition.clone());
+            found
+        };
+        if let Some(partition) = partition {
+            let windows = app.state::<AccountWindows>();
+            if !windows.wait_profile_released(&partition, 5000).await {
+                continue;
+            }
+        }
+        if had_tab {
+            let account = {
+                let accounts = app.state::<Accounts>();
+                let found = accounts.0.lock().expect("account store poisoned").get(&id).cloned();
+                found
+            };
+            if let Some(account) = account {
+                let upstream = {
+                    let proxies = app.try_state::<crate::Proxies>();
+                    proxies.and_then(|p| {
+                        let pool = p.0.lock().expect("proxy store poisoned");
+                        account.proxy_id.as_deref().and_then(|pid| pool.upstream(pid))
+                    })
+                };
+                let args = app
+                    .state::<AccountWindows>()
+                    .view_args(app, &account.id, upstream)
+                    .await
+                    .unwrap_or(None);
+                tabs::recreate_views(app, &id, args);
+            }
+        }
+        if had_windows {
+            schedule_accounts_open(app, &id);
+        }
+    }
+    if allowed {
+        if let Some(monitor) = app.try_state::<monitor::Monitor>() {
+            let state = monitor.inner().clone();
+            state.start(app);
+        }
     }
 }
 
@@ -1133,6 +1314,163 @@ fn proxies_probe_status(app: AppHandle) -> ProbeStatus {
     probe_status(&app)
 }
 // ---------------------------------------------------------------------------
+// VPS profiles
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn vps_list(vps: State<'_, Vps>) -> vps::VpsStateView {
+    vps.0.lock().expect("vps store poisoned").view()
+}
+
+/// Creates or updates a profile; a non-empty `secret` replaces the stored
+/// password (the returned view only says `hasSecret`).
+#[tauri::command]
+fn vps_save(vps: State<'_, Vps>, profile: vps::VpsInput, secret: Option<String>) -> Result<vps::VpsStateView, String> {
+    vps.0
+        .lock()
+        .expect("vps store poisoned")
+        .save_profile(&profile, secret.as_deref())
+}
+
+#[tauri::command]
+async fn vps_delete(app: AppHandle, id: String) -> Result<vps::VpsStateView, String> {
+    // Deleting the profile that is carrying the live tunnel also stops it.
+    let active = {
+        let runner = app.state::<tunnel::Tunnel>().0.clone();
+        let status = runner.status();
+        status.state != tunnel::State::Off && status.profile_id.as_deref() == Some(id.as_str())
+    };
+    if active {
+        tunnel::disconnect(&app).await;
+    }
+    let view = app.state::<Vps>().0.lock().expect("vps store poisoned").delete(&id)?;
+    Ok(view)
+}
+
+#[tauri::command]
+fn vps_select(app: AppHandle, vps: State<'_, Vps>, id: Option<String>) -> Result<vps::VpsStateView, String> {
+    // Same as Gemuse: the selected profile/mode cannot change under a live
+    // tunnel.
+    let status = app.state::<tunnel::Tunnel>().0.status();
+    if matches!(status.state, tunnel::State::Connecting | tunnel::State::Online) {
+        return Err("Putuskan koneksi VPS terlebih dahulu untuk mengubah profil atau mode wajib VPS".into());
+    }
+    vps.0.lock().expect("vps store poisoned").select(id.as_deref())
+}
+
+#[tauri::command]
+async fn vps_set_required(app: AppHandle, vps: State<'_, Vps>, enabled: bool) -> Result<vps::VpsStateView, String> {
+    let before = vps.0.lock().expect("vps store poisoned").required();
+    let view = vps.0.lock().expect("vps store poisoned").set_required(enabled)?;
+    if before != enabled && app.try_state::<tabs::Tabs>().is_some() {
+        // Turning "Wajib lewat VPS" on/off blocks or reopens every open view.
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _guard = crate::route::lock_route().await;
+            crate::reopen_all_for_route(&app).await;
+        });
+    }
+    Ok(view)
+}
+
+#[tauri::command]
+fn vps_set_auto_connect(app: AppHandle, vps: State<'_, Vps>, enabled: bool) -> Result<vps::VpsStateView, String> {
+    let view = vps.0.lock().expect("vps store poisoned").set_auto_connect(enabled)?;
+    // Update a running tunnel's retry policy live: turning autoConnect on
+    // while the tunnel is in error schedules the backoff retry.
+    if let Some(tunnel) = app.try_state::<tunnel::Tunnel>() {
+        let runner = tunnel.0.clone();
+        runner.set_auto_retry(enabled);
+    }
+    Ok(view)
+}
+
+#[tauri::command]
+fn vps_clear_secret(vps: State<'_, Vps>, id: String) -> Result<vps::VpsStateView, String> {
+    vps.0.lock().expect("vps store poisoned").clear_secret(&id)
+}
+
+/// Picks the SSH private key file for a profile (native open dialog).
+#[tauri::command]
+fn vps_pick_key_file(app: AppHandle) -> Option<String> {
+    pick_file(
+        &app,
+        "Pilih private key SSH",
+        "Private key\0id_*;*.pem;*.key;*\0Semua file\0*\0\0",
+        "",
+        false,
+    )
+}
+
+/// Connects the selected profile (or the given `id`). Returns the new status.
+#[tauri::command]
+async fn vps_connect(app: AppHandle, id: Option<String>) -> Result<tunnel::TunnelStatus, String> {
+    let (profile, secret) = {
+        let state = app.state::<Vps>();
+        let mut store = state.0.lock().expect("vps store poisoned");
+        let profile = match id.as_deref().filter(|id| !id.is_empty()) {
+            Some(id) => {
+                let profile = store.get(id).cloned();
+                if profile.is_some() {
+                    // Connecting a specific profile makes it the selected one
+                    // so auto-reconnect/restart targets the same profile.
+                    let _ = store.select_id(id);
+                }
+                profile
+            }
+            None => store.selected_profile().cloned(),
+        };
+        let Some(profile) = profile else {
+            return Err("pilih profil VPS terlebih dahulu".into());
+        };
+        let secret = store.secret(&profile.id);
+        (profile, secret)
+    };
+    let status = tunnel::connect_manual(&app, &profile, secret).await;
+    if status.state == tunnel::State::Error {
+        return Err(status.error.clone().unwrap_or_else(|| "koneksi VPS gagal".into()));
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+async fn vps_disconnect(app: AppHandle) {
+    tunnel::disconnect(&app).await;
+}
+
+#[tauri::command]
+fn vps_status(app: AppHandle) -> tunnel::TunnelStatus {
+    app.state::<tunnel::Tunnel>().0.status()
+}
+
+/// Reads the exit IP + country through the active tunnel port.
+#[tauri::command]
+async fn vps_test_exit_ip(app: AppHandle) -> Result<tunnel::ExitIpResult, String> {
+    let status = app.state::<tunnel::Tunnel>().0.status();
+    let port = status.socks_port().ok_or_else(|| "tunnel VPS belum tersambung".to_string())?;
+    Ok(tunnel::test_exit_ip(port).await)
+}
+
+/// Answers a pending SSH host-key prompt (`accept` = Masuk / Percaya).
+/// A rejection stops the tunnel (the profile is not trusted).
+#[tauri::command]
+fn vps_answer_hostkey(app: AppHandle, accept: bool) -> Result<(), String> {
+    tunnel::answer_hostkey(&app, accept)?;
+    if !accept {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tunnel::disconnect(&handle).await;
+        });
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn vps_pending_hostkey(app: AppHandle) -> Option<tunnel::HostkeyPrompt> {
+    app.state::<tunnel::Tunnel>().0.pending_prompt()
+}
+
+// ---------------------------------------------------------------------------
 // Settings, app
 // ---------------------------------------------------------------------------
 
@@ -1192,6 +1530,11 @@ fn sweep_orphan_profiles(data_dir: &std::path::Path, keep: &[String]) {
 }
 
 fn main() {
+    // `ssh.exe` runs us as its askpass helper (OpenSSH passes the prompt as
+    // the first argument, no flag); answer on stdout and exit without the GUI.
+    if tunnel::is_askpass_invocation() {
+        std::process::exit(tunnel::run_ssh_askpass());
+    }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             accounts_list,
@@ -1221,6 +1564,20 @@ fn main() {
             proxies_probe_status,
             proxies_export_json,
             proxies_import_json,
+            vps_list,
+            vps_save,
+            vps_delete,
+            vps_select,
+            vps_set_required,
+            vps_set_auto_connect,
+            vps_clear_secret,
+            vps_pick_key_file,
+            vps_connect,
+            vps_disconnect,
+            vps_status,
+            vps_test_exit_ip,
+            vps_answer_hostkey,
+            vps_pending_hostkey,
             settings_get,
             settings_set,
             app_version,
@@ -1258,12 +1615,15 @@ fn main() {
             let live_ids: Vec<String> = accounts_store.list().into_iter().map(|a| a.id.clone()).collect();
             let _ = proxies_store.retain_accounts(&live_ids);
             let settings_store = SettingsStore::load(&data_dir);
+            let vps_store = vps::VpsStore::load(&data_dir);
             let sidebar_visible = !settings_store.get().sidebar_hidden;
             
             app.manage(Accounts(Mutex::new(accounts_store)));
             app.manage(Proxies(Mutex::new(proxies_store)));
+            app.manage(Vps(Mutex::new(vps_store)));
             app.manage(Settings(Mutex::new(settings_store)));
             app.manage(ProbeState::default());
+            app.manage(tunnel::Tunnel::default());
             app.manage(monitor::Monitor::default());
             app.manage(tray::TrayState::default());
             // `tabs.rs` looks the state up as `Tabs` (`try_state::<Tabs>`), the
@@ -1293,6 +1653,8 @@ fn main() {
                 });
             }
             tray::init(app.handle());
+            tunnel::auto_connect_on_start(app.handle());
+            tunnel::spawn_supervisor(app.handle().clone());
             // Remove profile folders of accounts that are gone (deleted or
             // still-unconfirmed leftovers) before anything opens them.
             let keep: Vec<String> = app
@@ -1324,6 +1686,11 @@ fn main() {
                     windows.forget(window.label());
                 }
                 if window.label() == "main" {
+                    // The app itself is shutting down (not a hide-to-tray close):
+                    // stop the tunnel/ssh child synchronously so nothing orphans.
+                    if tray::QUITTING.load(std::sync::atomic::Ordering::SeqCst) {
+                        tunnel::shutdown_sync(&window.app_handle());
+                    }
                     if let Some(monitor) = window.try_state::<monitor::Monitor>() {
                         monitor.destroy_all(&window.app_handle());
                     }
@@ -1333,11 +1700,13 @@ fn main() {
             // places the active tab; split mode computes panel geometry), and
             // refresh headers on resize while split.
             if let tauri::WindowEvent::Resized(_) = event {
-                if window.label() == "main" && window.try_state::<tabs::Tabs>().is_some() {
+                if let Some(tabs) = window.try_state::<tabs::Tabs>() {
                     tabs::place(&window.app_handle());
-                    if window.try_state::<tabs::Tabs>().is_some_and(|t| t.is_split()) {
+                    if tabs.is_split() {
                         tabs::emit(&window.app_handle());
                     }
+                }
+                if window.label() == "main" {
                     tray::refresh(&window.app_handle());
                 }
             }

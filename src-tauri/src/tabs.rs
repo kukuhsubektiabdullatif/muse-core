@@ -248,6 +248,10 @@ pub struct TabEntry {
     pub loading: bool,
     /// The view finished a page load at least once.
     pub loaded: bool,
+    /// The view is waiting for the route to become allowed ("Wajib lewat
+    /// VPS": no Muse view loads while the tunnel is offline). The tab keeps
+    /// its strip slot and reopened when the route is allowed again.
+    pub blocked: bool,
     /// Browser arguments (relay) the view was created with.
     pub args: Option<String>,
     pub data_dir: PathBuf,
@@ -611,6 +615,7 @@ impl Tabs {
                 can_forward: t.can_forward,
                 loading: t.loading,
                 loaded: t.loaded,
+                blocked: t.blocked,
                 args: t.args.clone(),
                 data_dir: t.data_dir.clone(),
             })
@@ -798,6 +803,17 @@ pub fn place(app: &AppHandle) {
         // Proxy pool panel open: park all views
         let ids = tabs.ids();
         for id in ids {
+            if let Some(view) = find_view(app, &id) {
+                park_child(&view);
+            }
+        }
+        return;
+    }
+
+    // "Wajib lewat VPS" blocked: every view is parked (none is shown/loaded),
+    // so a blocked tab never paints over the renderer's banner.
+    if crate::route::gate(app).is_err() {
+        for id in tabs.ids() {
             if let Some(view) = find_view(app, &id) {
                 park_child(&view);
             }
@@ -1008,6 +1024,32 @@ pub async fn close_views_for_account(app: &AppHandle, account_id: &str) {
     place(app);
 }
 
+/// Marks every tab of an account as blocked (no Muse view: "Wajib lewat VPS"),
+/// closing any view it still has. The tab stays in the strip and reopens
+/// when the route is allowed again.
+pub fn block_account(app: &AppHandle, account_id: &str) {
+    let Some(tabs) = app.try_state::<Tabs>() else {
+        return;
+    };
+    let ids: Vec<String> = {
+        let mut store = tabs.tabs.lock().expect("tabs poisoned");
+        let mut ids = Vec::new();
+        for tab in store.iter_mut().filter(|t| t.account_id == account_id) {
+            tab.blocked = true;
+            tab.loading = false;
+            ids.push(tab.id.clone());
+        }
+        ids
+    };
+    for id in &ids {
+        if let Some(view) = find_view(app, id) {
+            let _ = view.close();
+        }
+    }
+    place(app);
+    emit(app);
+}
+
 /// Recreates every view of an account under the same tab ids (proxy change):
 /// tab order and split panel slots stay. The new views get the account's
 /// fresh relay args and are born parked, then placed by `reconcile` once they
@@ -1023,6 +1065,7 @@ pub fn recreate_views(app: &AppHandle, account_id: &str, args: Option<String>) {
             tab.args = args.clone();
             tab.loaded = false;
             tab.loading = true;
+            tab.blocked = false;
             ids.push(tab.id.clone());
         }
         ids
@@ -1187,6 +1230,10 @@ fn create_view(app: &AppHandle, tab_id: &str) {
     let Some(entry) = tabs.entry(tab_id) else {
         return;
     };
+    // Blocked ("Wajib lewat VPS"): no Muse view until the tunnel is online.
+    if entry.blocked {
+        return;
+    }
     // Born parked, at a real size: the page loads with a viewport, and a 1x1
     // child is hidden by WebView2, so it could not load at all.
     let born = PARKED_RECT;
@@ -1367,7 +1414,15 @@ fn reconcile(app: &AppHandle) {
         let ids = tabs.ids();
         // Create one view at a time; placement no longer depends on a UI
         // measurement, so views are always created for tabs that have none.
-        if let Some(id) = ids.iter().find(|id| handle.get_webview(id).is_none()) {
+        // Blocked tabs ("Wajib lewat VPS") stay headers only.
+        let blocked: Vec<String> = {
+            let store = tabs.tabs.lock().expect("tabs poisoned");
+            store.iter().filter(|t| t.blocked).map(|t| t.id.clone()).collect()
+        };
+        if let Some(id) = ids
+            .iter()
+            .find(|id| !blocked.contains(id) && handle.get_webview(id).is_none())
+        {
             spawn_create(&handle, id);
         }
         place(&handle);
@@ -1422,7 +1477,7 @@ pub async fn open(app: &AppHandle, account_id: &str) -> Result<String, String> {
         let pool = proxies.0.lock().expect("proxy store poisoned");
         pool.upstream(proxy_id)
     });
-    let args = windows.proxy_args(&account.id, upstream).await?;
+    let args = windows.view_args(app, &account.id, upstream).await?;
 
     let number = tabs.next.fetch_add(1, Ordering::SeqCst) + 1;
     let tab_id = format!("tab-{number}");
@@ -1435,6 +1490,7 @@ pub async fn open(app: &AppHandle, account_id: &str) -> Result<String, String> {
         can_forward: false,
         loading: true,
         loaded: false,
+        blocked: false,
         args,
         data_dir: view_data_dir(&windows, &account.partition),
     };
@@ -1456,6 +1512,7 @@ pub async fn open(app: &AppHandle, account_id: &str) -> Result<String, String> {
 /// profile and relay arguments, current URL of the source view, placed next to
 /// it. The copy becomes the focused tab; in split mode it joins the grid.
 fn duplicate(app: &AppHandle, tab_id: &str) -> Result<String, String> {
+    crate::route::gate(app)?;
     let tabs = app.try_state::<Tabs>().ok_or("aplikasi belum siap")?;
     let (account_id, url, args, data_dir) = {
         let store = tabs.tabs.lock().expect("tabs poisoned");
@@ -1474,6 +1531,7 @@ fn duplicate(app: &AppHandle, tab_id: &str) -> Result<String, String> {
         can_forward: false,
         loading: true,
         loaded: false,
+        blocked: false,
         args,
         data_dir,
     };
@@ -1732,6 +1790,13 @@ pub fn snapshot(app: &AppHandle) -> TabsSnapshot {
 /// Opens (or focuses) an account's tab; with split on it joins the grid.
 #[tauri::command]
 pub async fn tabs_open(app: AppHandle, id: String) -> Result<String, String> {
+    let Some(account) = store_account(&app, &id) else {
+        return Err("akun tidak ditemukan".into());
+    };
+    if !account.siap {
+        return Err("akun belum siap".into());
+    }
+    crate::route::gate(&app)?;
     open(&app, &id).await
 }
 
@@ -1739,6 +1804,17 @@ pub async fn tabs_open(app: AppHandle, id: String) -> Result<String, String> {
 /// for now, so this focuses the account's tab when it already has one.
 #[tauri::command]
 pub async fn tabs_new(app: AppHandle, account_id: String) -> Result<String, String> {
+    let Some(account) = store_account(&app, &account_id) else {
+        return Err("akun tidak ditemukan".into());
+    };
+    if !account.siap {
+        return Err("akun belum siap".into());
+    }
+    // A sleeping account stays asleep: a new tab must not wake it.
+    if account.asleep {
+        return Ok(String::new());
+    }
+    crate::route::gate(&app)?;
     // Electron `newTabFor` -> `tabs:duplicate(accountId)`: a new tab (copy of
     // the account's current tab URL), not a focus of the existing one.
     if let Some(tab_id) = app.try_state::<Tabs>().and_then(|tabs| tabs.tab_for(&account_id)) {

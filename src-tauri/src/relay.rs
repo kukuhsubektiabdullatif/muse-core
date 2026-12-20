@@ -22,7 +22,14 @@ const SOCKS_VER: u8 = 0x05;
 /// Starts the relay on `127.0.0.1:0` and returns the bound port.
 /// The relay runs until `shutdown` flips to `true`.
 pub async fn start(upstream: Upstream, shutdown: watch::Receiver<bool>) -> io::Result<u16> {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    start_on(upstream, shutdown, 0).await
+}
+
+/// Starts the relay on `127.0.0.1:<port>` (`0` = pick a free port) and returns
+/// the bound port. Used by the VPS proxy modes (SOCKS5/HTTP) with a fixed
+/// local port when the profile asks for one.
+pub async fn start_on(upstream: Upstream, shutdown: watch::Receiver<bool>, port: u16) -> io::Result<u16> {
+    let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let port = listener.local_addr()?.port();
 
     tauri::async_runtime::spawn(run(listener, upstream, shutdown));

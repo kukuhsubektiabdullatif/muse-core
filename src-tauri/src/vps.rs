@@ -1,0 +1,704 @@
+//! VPS profiles — the global optional route above the per-account proxy pool.
+//!
+//! Persisted in `vps.json` (atomic write like `accounts.json`/`pool.json`):
+//! profiles plus the selected profile, "required" (block Muse until the tunnel
+//! is online) and "autoConnect" (keep the tunnel alive in the background).
+//! Secrets (SSH/proxy passwords) are sealed through `secrets.rs` (DPAPI,
+//! `enc:<base64>`) and never leave the core: the UI only sees `hasSecret`.
+//! SSH private keys are stored as a file path, not copied.
+
+use crate::secrets::{seal, unseal};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const MAX_NAME: usize = 60;
+const MAX_HOST: usize = 255;
+const MAX_USER: usize = 64;
+const MAX_KEY_PATH: usize = 1024;
+const MAX_SECRET: usize = 512;
+
+/// Connection mode, same ids as Gemuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VpsMode {
+    /// SSH tunnel via `ssh.exe -D 127.0.0.1:<local>` (default, port 22).
+    Ssh,
+    /// Direct SOCKS5 proxy (port 1080).
+    Socks,
+    /// Direct HTTP proxy (port 8080).
+    Http,
+}
+
+impl Default for VpsMode {
+    fn default() -> Self {
+        VpsMode::Ssh
+    }
+}
+
+impl VpsMode {
+    /// Default server port when the mode is chosen (Gemuse: 22/1080/8080).
+    #[allow(dead_code)]
+    pub fn default_port(self) -> u16 {
+        match self {
+            VpsMode::Ssh => 22,
+            VpsMode::Socks => 1080,
+            VpsMode::Http => 8080,
+        }
+    }
+}
+
+/// SSH authentication (only meaningful for `VpsMode::Ssh`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VpsAuth {
+    /// Password via `SSH_ASKPASS`.
+    Password,
+    /// Private key file (`-i <keyPath>`).
+    Key,
+    /// `ssh-agent` (no key or password).
+    Agent,
+}
+
+impl Default for VpsAuth {
+    fn default() -> Self {
+        VpsAuth::Password
+    }
+}
+
+/// Stored profile. `secret_enc` never goes to the renderer.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VpsProfile {
+    pub id: String,
+    pub name: String,
+    pub mode: VpsMode,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub auth: VpsAuth,
+    /// Path to the SSH private key file (not copied).
+    pub key_path: String,
+    /// Local SOCKS port; `0` = pick a free port automatically.
+    pub local_port: u16,
+    /// `enc:<base64>` (DPAPI) or legacy `plain:<base64>`.
+    pub secret_enc: Option<String>,
+}
+
+impl Default for VpsProfile {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            mode: VpsMode::Ssh,
+            host: String::new(),
+            port: 22,
+            user: String::new(),
+            auth: VpsAuth::Password,
+            key_path: String::new(),
+            local_port: 0,
+            secret_enc: None,
+        }
+    }
+}
+
+/// Profile as seen by the renderer: no stored secret.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VpsProfileView {
+    pub id: String,
+    pub name: String,
+    pub mode: VpsMode,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub auth: VpsAuth,
+    pub key_path: String,
+    pub local_port: u16,
+    /// A secret is stored (the value itself never leaves the core).
+    pub has_secret: bool,
+}
+
+/// Whole persisted state, and the shape the UI receives.
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VpsState {
+    pub profiles: Vec<VpsProfile>,
+    /// Selected profile id (`None` = no profile picked yet).
+    pub selected: Option<String>,
+    /// Block Muse while the tunnel is not online.
+    pub required: bool,
+    /// Connect automatically and stay alive in the background.
+    pub auto_connect: bool,
+}
+
+/// State as seen by the renderer: profiles without secrets.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VpsStateView {
+    pub profiles: Vec<VpsProfileView>,
+    pub selected: Option<String>,
+    pub required: bool,
+    pub auto_connect: bool,
+}
+
+/// Profile form input from the UI. `id` absent/empty = create a new profile.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VpsInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub mode: VpsMode,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub auth: VpsAuth,
+    pub key_path: String,
+    pub local_port: u16,
+}
+
+/// Validates and normalizes a profile form. Returns the cleaned values.
+struct CleanInput {
+    name: String,
+    mode: VpsMode,
+    host: String,
+    port: u16,
+    user: String,
+    auth: VpsAuth,
+    key_path: String,
+    local_port: u16,
+}
+
+fn validate(input: &VpsInput) -> Result<CleanInput, String> {
+    let name = input.name.trim().to_string();
+    let name_len = name.chars().count();
+    if name_len == 0 || name_len > MAX_NAME {
+        return Err(format!("nama profil harus 1-{MAX_NAME} karakter"));
+    }
+
+    let host = input.host.trim().to_lowercase();
+    if host.is_empty() {
+        return Err("host wajib diisi".into());
+    }
+    if host.chars().count() > MAX_HOST || !valid_host(&host) {
+        return Err("host tidak valid".into());
+    }
+
+    if input.port == 0 {
+        return Err("port harus 1-65535".into());
+    }
+
+    let user = input.user.trim().to_string();
+    if input.mode == VpsMode::Ssh && user.is_empty() {
+        return Err("username SSH wajib diisi".into());
+    }
+    if user.chars().count() > MAX_USER {
+        return Err(format!("username maksimal {MAX_USER} karakter"));
+    }
+    if user.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("username tidak boleh mengandung spasi".into());
+    }
+
+    let key_path = input.key_path.trim().to_string();
+    if input.mode == VpsMode::Ssh && input.auth == VpsAuth::Key {
+        if key_path.is_empty() {
+            return Err("file private key wajib dipilih".into());
+        }
+        if key_path.chars().count() > MAX_KEY_PATH {
+            return Err("path private key terlalu panjang".into());
+        }
+        if !Path::new(&key_path).is_file() {
+            return Err("file private key tidak ditemukan".into());
+        }
+    }
+
+    Ok(CleanInput {
+        name,
+        mode: input.mode,
+        host,
+        port: input.port,
+        user,
+        auth: input.auth,
+        key_path,
+        local_port: input.local_port,
+    })
+}
+
+fn valid_host(host: &str) -> bool {
+    let plain = !host.is_empty()
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    let bracketed = host.starts_with('[')
+        && host.ends_with(']')
+        && host.len() > 2
+        && host[1..host.len() - 1].chars().all(|c| c.is_ascii_hexdigit() || c == ':');
+    plain || bracketed
+}
+
+fn view(profile: &VpsProfile) -> VpsProfileView {
+    VpsProfileView {
+        id: profile.id.clone(),
+        name: profile.name.clone(),
+        mode: profile.mode,
+        host: profile.host.clone(),
+        port: profile.port,
+        user: profile.user.clone(),
+        auth: profile.auth,
+        key_path: profile.key_path.clone(),
+        local_port: profile.local_port,
+        has_secret: profile.secret_enc.is_some(),
+    }
+}
+
+pub struct VpsStore {
+    file: PathBuf,
+    state: VpsState,
+}
+
+impl VpsStore {
+    pub fn load(data_dir: &Path) -> Self {
+        let file = data_dir.join("vps.json");
+        // A missing or corrupt file must never panic or block startup: fall
+        // back to an empty state and leave the broken file untouched until
+        // the user saves something.
+        let mut state = fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<VpsState>(&text).ok())
+            .unwrap_or_default();
+
+        // Drop references to a selected profile that does not exist (hand-
+        // edited or partially written file), and duplicate ids.
+        let mut seen: Vec<String> = Vec::new();
+        state.profiles.retain(|p| {
+            if p.id.is_empty() || seen.contains(&p.id) {
+                return false;
+            }
+            seen.push(p.id.clone());
+            true
+        });
+        if state.selected.as_deref().is_some_and(|id| !seen.iter().any(|p| p == id)) {
+            state.selected = seen.first().cloned();
+        }
+
+        // Re-seal legacy `plain:<base64>` secrets with DPAPI when possible
+        // (same migration as `pool.json`).
+        let mut changed = false;
+        for profile in &mut state.profiles {
+            if let Some(stored) = profile.secret_enc.clone() {
+                if stored.starts_with("plain:") {
+                    if let Some(plain) = unseal(&stored) {
+                        let resealed = seal(&plain);
+                        if resealed.as_deref().is_some_and(|v| v.starts_with("enc:")) {
+                            profile.secret_enc = resealed;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        let store = Self { file, state };
+        if changed {
+            let _ = store.save();
+        }
+        store
+    }
+
+    fn save(&self) -> std::io::Result<()> {
+        if let Some(dir) = self.file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        // Atomic write: never a torn vps file.
+        let tmp = self.file.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_string_pretty(&self.state)?)?;
+        fs::rename(&tmp, &self.file)
+    }
+
+    pub fn view(&self) -> VpsStateView {
+        VpsStateView {
+            profiles: self.state.profiles.iter().map(view).collect(),
+            selected: self.state.selected.clone(),
+            required: self.state.required,
+            auto_connect: self.state.auto_connect,
+        }
+    }
+
+    pub fn get(&self, id: &str) -> Option<&VpsProfile> {
+        self.state.profiles.iter().find(|p| p.id == id)
+    }
+
+    #[allow(dead_code)]
+    pub fn selected_profile(&self) -> Option<&VpsProfile> {
+        self.state.selected.as_deref().and_then(|id| self.get(id))
+    }
+
+    #[allow(dead_code)]
+    pub fn selected(&self) -> Option<&str> {
+        self.state.selected.as_deref()
+    }
+
+    #[allow(dead_code)]
+    pub fn required(&self) -> bool {
+        self.state.required
+    }
+
+    #[allow(dead_code)]
+    pub fn auto_connect(&self) -> bool {
+        self.state.auto_connect
+    }
+
+    /// Persists the selected profile; used by `vps_connect` when connecting a
+    /// specific profile id so the active tunnel matches the selection.
+    pub fn select_id(&mut self, id: &str) -> Result<(), String> {
+        if self.get(id).is_none() {
+            return Err("profil VPS tidak ditemukan".into());
+        }
+        self.state.selected = Some(id.to_string());
+        self.save().map_err(|e| e.to_string())
+    }
+
+    /// Creates (no/unknown id) or updates a profile. `secret`: `None` or an
+    /// empty string keeps the stored secret; a non-empty value seals the new
+    /// password (use `clear_secret` to drop it).
+    pub fn save_profile(&mut self, input: &VpsInput, secret: Option<&str>) -> Result<VpsStateView, String> {
+        let clean = validate(input)?;
+        if let Some(secret) = secret {
+            if secret.chars().count() > MAX_SECRET {
+                return Err("password terlalu panjang".into());
+            }
+        }
+        let sealed = secret.filter(|s| !s.is_empty()).and_then(seal);
+
+        let existing = input
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(|id| {
+                let index = self.state.profiles.iter().position(|p| p.id == id);
+                (id.to_string(), index)
+            });
+
+        match existing {
+            Some((id, Some(index))) => {
+                let profile = &mut self.state.profiles[index];
+                profile.name = clean.name;
+                profile.mode = clean.mode;
+                profile.host = clean.host;
+                profile.port = clean.port;
+                profile.user = clean.user;
+                profile.auth = clean.auth;
+                profile.key_path = clean.key_path;
+                profile.local_port = clean.local_port;
+                if sealed.is_some() {
+                    profile.secret_enc = sealed;
+                }
+                self.state.selected = Some(id);
+            }
+            Some((_, None)) => return Err("profil VPS tidak ditemukan".into()),
+            None => {
+                let id = crate::accounts::new_id();
+                self.state.profiles.push(VpsProfile {
+                    id: id.clone(),
+                    name: clean.name,
+                    mode: clean.mode,
+                    host: clean.host,
+                    port: clean.port,
+                    user: clean.user,
+                    auth: clean.auth,
+                    key_path: clean.key_path,
+                    local_port: clean.local_port,
+                    secret_enc: sealed,
+                });
+                // The profile just saved becomes the selected one (the VPS
+                // screen has no separate "select" step: connect/auto-connect
+                // and the required-gate banner follow the last saved profile).
+                self.state.selected = Some(id);
+            }
+        }
+
+        self.save().map_err(|e| e.to_string())?;
+        Ok(self.view())
+    }
+
+    /// Deletes a profile. Deleting the selected one selects the first
+    /// remaining profile (or none).
+    pub fn delete(&mut self, id: &str) -> Result<VpsStateView, String> {
+        let Some(index) = self.state.profiles.iter().position(|p| p.id == id) else {
+            return Err("profil VPS tidak ditemukan".into());
+        };
+        self.state.profiles.remove(index);
+        if self.state.selected.as_deref() == Some(id) {
+            self.state.selected = self.state.profiles.first().map(|p| p.id.clone());
+        }
+        self.save().map_err(|e| e.to_string())?;
+        Ok(self.view())
+    }
+
+    /// Selects a profile (or clears the selection with `None`).
+    pub fn select(&mut self, id: Option<&str>) -> Result<VpsStateView, String> {
+        match id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => {
+                if self.get(id).is_none() {
+                    return Err("profil VPS tidak ditemukan".into());
+                }
+                self.state.selected = Some(id.to_string());
+            }
+            None => self.state.selected = None,
+        }
+        self.save().map_err(|e| e.to_string())?;
+        Ok(self.view())
+    }
+
+    pub fn set_required(&mut self, enabled: bool) -> Result<VpsStateView, String> {
+        self.state.required = enabled;
+        self.save().map_err(|e| e.to_string())?;
+        Ok(self.view())
+    }
+
+    pub fn set_auto_connect(&mut self, enabled: bool) -> Result<VpsStateView, String> {
+        self.state.auto_connect = enabled;
+        self.save().map_err(|e| e.to_string())?;
+        Ok(self.view())
+    }
+
+    /// Drops a profile's stored secret (password). Other fields stay.
+    pub fn clear_secret(&mut self, id: &str) -> Result<VpsStateView, String> {
+        let profile = self
+            .state
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "profil VPS tidak ditemukan".to_string())?;
+        profile.secret_enc = None;
+        self.save().map_err(|e| e.to_string())?;
+        Ok(self.view())
+    }
+
+    /// Decrypted secret for the tunnel runner (never exposed to the UI).
+    #[allow(dead_code)]
+    pub fn secret(&self, id: &str) -> Option<String> {
+        self.get(id).and_then(|p| p.secret_enc.as_deref()).and_then(unseal)
+    }
+
+    #[allow(dead_code)]
+    pub fn has_secret(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|p| p.secret_enc.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("musecore-vps-{name}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn ssh_input(name: &str) -> VpsInput {
+        VpsInput {
+            id: None,
+            name: name.into(),
+            mode: VpsMode::Ssh,
+            host: "203.0.113.10".into(),
+            port: 22,
+            user: "root".into(),
+            auth: VpsAuth::Password,
+            key_path: String::new(),
+            local_port: 0,
+        }
+    }
+
+    #[test]
+    fn save_load_roundtrip_and_settings_persist() {
+        let dir = temp_dir("roundtrip");
+        let mut store = VpsStore::load(&dir);
+        let state = store.save_profile(&ssh_input("VPS Tokyo"), Some("s3cret")).unwrap();
+        assert_eq!(state.profiles.len(), 1);
+        let id = state.profiles[0].id.clone();
+        assert_eq!(state.selected.as_deref(), Some(id.as_str()));
+        assert!(state.profiles[0].has_secret);
+        assert_eq!(store.secret(&id).as_deref(), Some("s3cret"));
+
+        store.set_required(true).unwrap();
+        store.set_auto_connect(true).unwrap();
+        drop(store);
+
+        let reloaded = VpsStore::load(&dir);
+        let view = reloaded.view();
+        assert_eq!(view.profiles.len(), 1);
+        assert_eq!(view.profiles[0].name, "VPS Tokyo");
+        assert_eq!(view.selected.as_deref(), Some(id.as_str()));
+        assert!(view.required);
+        assert!(view.auto_connect);
+        assert_eq!(reloaded.secret(&id).as_deref(), Some("s3cret"));
+    }
+
+    #[test]
+    fn secret_is_sealed_and_never_listed() {
+        let dir = temp_dir("sealed");
+        let mut store = VpsStore::load(&dir);
+        let state = store.save_profile(&ssh_input("VPS"), Some("rahasia")).unwrap();
+        let raw = fs::read_to_string(dir.join("vps.json")).unwrap();
+        assert!(!raw.contains("rahasia"), "secret must not be stored in clear: {raw}");
+        #[cfg(windows)]
+        assert!(raw.contains("enc:"), "DPAPI seals on Windows: {raw}");
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(!json.contains("rahasia"), "secret must not reach the renderer: {json}");
+        assert!(!json.contains("secret"), "no secret field in view: {json}");
+    }
+
+    #[test]
+    fn update_keeps_secret_until_replaced_or_cleared() {
+        let dir = temp_dir("update-secret");
+        let mut store = VpsStore::load(&dir);
+        let state = store.save_profile(&ssh_input("VPS"), Some("lama")).unwrap();
+        let id = state.profiles[0].id.clone();
+
+        // Editing without a new secret keeps the stored one.
+        let mut edit = ssh_input("VPS Baru");
+        edit.id = Some(id.clone());
+        edit.port = 2222;
+        store.save_profile(&edit, None).unwrap();
+        assert_eq!(store.secret(&id).as_deref(), Some("lama"));
+
+        // Empty string also keeps it.
+        store.save_profile(&edit, Some("")).unwrap();
+        assert_eq!(store.secret(&id).as_deref(), Some("lama"));
+
+        // A new secret replaces it.
+        store.save_profile(&edit, Some("baru")).unwrap();
+        assert_eq!(store.secret(&id).as_deref(), Some("baru"));
+
+        // Clearing drops it; hasSecret becomes false.
+        let cleared = store.clear_secret(&id).unwrap();
+        assert!(!cleared.profiles[0].has_secret);
+        assert_eq!(store.secret(&id), None);
+        assert!(!store.has_secret(&id));
+    }
+
+    #[test]
+    fn delete_selected_falls_back_to_remaining_profile() {
+        let dir = temp_dir("delete");
+        let mut store = VpsStore::load(&dir);
+        let a = store.save_profile(&ssh_input("A"), None).unwrap().profiles[0].id.clone();
+        let b = store.save_profile(&ssh_input("B"), None).unwrap().profiles[1].id.clone();
+        store.select(Some(&b)).unwrap();
+        let after = store.delete(&b).unwrap();
+        assert_eq!(after.profiles.len(), 1);
+        assert_eq!(after.selected.as_deref(), Some(a.as_str()));
+
+        let empty = store.delete(&a).unwrap();
+        assert!(empty.profiles.is_empty());
+        assert_eq!(empty.selected, None);
+        assert!(store.delete(&a).is_err());
+    }
+
+    #[test]
+    fn validation_rules() {
+        let dir = temp_dir("validation");
+        let mut store = VpsStore::load(&dir);
+
+        let mut bad = ssh_input("   ");
+        assert!(store.save_profile(&bad, None).is_err(), "empty name");
+        bad = ssh_input(&"x".repeat(61));
+        assert!(store.save_profile(&bad, None).is_err(), "name too long");
+        assert!(store.save_profile(&ssh_input(&"x".repeat(60)), None).is_ok());
+
+        let mut bad = ssh_input("host");
+        bad.host = "bad host!".into();
+        assert!(store.save_profile(&bad, None).is_err(), "invalid host");
+        bad.host = "".into();
+        assert!(store.save_profile(&bad, None).is_err(), "empty host");
+        bad.host = "vps.example.com".into();
+        bad.port = 0;
+        assert!(store.save_profile(&bad, None).is_err(), "port 0");
+        bad.port = 22;
+        bad.user = "".into();
+        assert!(store.save_profile(&bad, None).is_err(), "ssh user required");
+
+        // Key auth requires an existing file, only for ssh.
+        let mut key = ssh_input("key");
+        key.auth = VpsAuth::Key;
+        key.key_path = "".into();
+        assert!(store.save_profile(&key, None).is_err(), "key path required");
+        key.key_path = dir.join("tidak-ada.key").to_string_lossy().to_string();
+        assert!(store.save_profile(&key, None).is_err(), "key file must exist");
+        let key_file = dir.join("id_ed25519");
+        fs::write(&key_file, "dummy").unwrap();
+        key.key_path = key_file.to_string_lossy().to_string();
+        assert!(store.save_profile(&key, None).is_ok());
+
+        // A proxies profile needs no SSH user nor key.
+        let mut socks = ssh_input("Socks");
+        socks.mode = VpsMode::Socks;
+        socks.host = "proxy.example.com".into();
+        socks.port = 1080;
+        socks.user = "".into();
+        socks.auth = VpsAuth::Key;
+        socks.key_path = "".into();
+        assert!(store.save_profile(&socks, None).is_ok());
+
+        let mut agent = ssh_input("Agent");
+        agent.auth = VpsAuth::Agent;
+        assert!(store.save_profile(&agent, None).is_ok());
+
+        // Unknown id on update is refused.
+        let mut missing = ssh_input("Missing");
+        missing.id = Some("tidak-ada".into());
+        assert!(store.save_profile(&missing, None).is_err());
+    }
+
+    #[test]
+    fn corrupt_or_foreign_file_is_tolerated() {
+        let dir = temp_dir("corrupt");
+        fs::write(dir.join("vps.json"), "{ ini bukan json").unwrap();
+        let mut store = VpsStore::load(&dir);
+        assert!(store.view().profiles.is_empty());
+        assert!(!store.view().required);
+        // Still usable, and saving replaces the broken file.
+        assert!(store.save_profile(&ssh_input("Baru"), None).is_ok());
+        let reloaded = VpsStore::load(&dir);
+        assert_eq!(reloaded.view().profiles.len(), 1);
+
+        // Missing fields and stale selection are healed.
+        fs::write(
+            dir.join("vps.json"),
+            r#"{"selected":"hilang","profiles":[{"id":"a","name":"Lama","host":"1.2.3.4"}]}"#,
+        )
+        .unwrap();
+        let healed = VpsStore::load(&dir);
+        let view = healed.view();
+        assert_eq!(view.profiles.len(), 1);
+        assert_eq!(view.profiles[0].mode, VpsMode::Ssh);
+        assert_eq!(view.profiles[0].port, 22);
+        assert_eq!(view.selected.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn legacy_plain_secret_is_resealed_on_load() {
+        let dir = temp_dir("plain-migrate");
+        let legacy = format!("plain:{}", crate::secrets::b64_encode(b"rahasia"));
+        let state = VpsState {
+            profiles: vec![VpsProfile {
+                id: "lama".into(),
+                name: "Lama".into(),
+                host: "1.2.3.4".into(),
+                secret_enc: Some(legacy),
+                ..VpsProfile::default()
+            }],
+            selected: Some("lama".into()),
+            ..VpsState::default()
+        };
+        fs::write(dir.join("vps.json"), serde_json::to_string(&state).unwrap()).unwrap();
+        let store = VpsStore::load(&dir);
+        assert_eq!(store.secret("lama").as_deref(), Some("rahasia"));
+        #[cfg(windows)]
+        {
+            let raw = fs::read_to_string(dir.join("vps.json")).unwrap();
+            assert!(raw.contains("enc:"), "plain secret must be re-sealed on load: {raw}");
+        }
+    }
+}
