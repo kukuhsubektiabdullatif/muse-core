@@ -90,7 +90,7 @@ export function ChangeProxyModal({ accountId, currentProxyId, onClose, onDone }:
   }
 
   return (
-    <div className="modal-overlay">
+    <div className="modal-overlay content-overlay">
       <div className="modal">
         <div className="modal-head">
           <div className="modal-title">{t.changeIp}</div>

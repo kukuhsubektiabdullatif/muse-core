@@ -43,7 +43,6 @@ const EMPTY_SNAPSHOT: TabsSnapshot = { tabs: [], panels: [], split: false }
  */
 export function App(): JSX.Element {
   const [accounts, setAccounts] = useState<Account[]>([])
-  const [editingId, setEditingId] = useState<string | null>(null)
   const [del, setDel] = useState<DeleteState>(null)
   const [adding] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -233,6 +232,8 @@ export function App(): JSX.Element {
     const res = await window.muse.connectAccount(current.accountId, null, false)
     if (!res.ok) return
     await refresh()
+    setSlotOpen(false)
+    setMonitorOpen(false)
     await window.muse.showAccount(current.accountId)
     setActiveId(current.accountId)
   }, [proxy, refresh])
@@ -246,6 +247,8 @@ export function App(): JSX.Element {
       const res = await window.muse.connectAccount(current.accountId, proxyId, lock)
       if (!res.ok) return
       await refresh()
+      setSlotOpen(false)
+      setMonitorOpen(false)
       await window.muse.showAccount(current.accountId)
       setActiveId(current.accountId)
     },
@@ -262,22 +265,6 @@ export function App(): JSX.Element {
     setProxy(null)
     await window.muse.cancelAccount(current.accountId)
   }, [proxy])
-
-  const startEdit = useCallback((id: string) => {
-    setEditingId(id)
-  }, [])
-
-  const cancelEdit = useCallback(() => setEditingId(null), [])
-
-  const commitEdit = useCallback(
-    async (id: string, label: string) => {
-      setEditingId(null)
-      if (!label.trim()) return // empty -> keep previous name
-      await window.muse.updateAccount(id, { label })
-      await refresh()
-    },
-    [refresh]
-  )
 
   const requestDelete = useCallback(
     (id: string) => {
@@ -303,16 +290,6 @@ export function App(): JSX.Element {
   const handleOpenWindow = useCallback(async (id: string) => {
     await window.muse.openInWindow(id)
   }, [])
-
-  const toggleSleep = useCallback(
-    async (id: string) => {
-      const account = accounts.find((a) => a.id === id)
-      if (!account) return
-      if (account.asleep) await window.muse.wakeAccount(id)
-      else await window.muse.sleepAccount(id)
-    },
-    [accounts]
-  )
 
   const changeAccount = changeIp ? (accounts.find((a) => a.id === changeIp) ?? null) : null
 
@@ -426,19 +403,7 @@ export function App(): JSX.Element {
     <I18nContext.Provider value={{ lang: appSettings.language, t }}>
       <div className={`app ${appSettings.sidebarHidden ? 'sidebar-collapsed' : ''} ${poolOpen && !appSettings.sidebarHidden ? 'pool-open' : ''}`}>
         <Sidebar
-          accounts={accounts}
-          activeId={activeId}
-          editingId={editingId}
-          adding={adding}
-          onAdd={requestAdd}
-          onShow={handleShow}
-          onRemove={requestDelete}
-          onStartEdit={startEdit}
-          onCancelEdit={cancelEdit}
-          onCommitEdit={commitEdit}
-          onOpenWindow={handleOpenWindow}
           onOpenSettings={() => setSettingsOpen(true)}
-          onToggleSleep={(id) => void toggleSleep(id)}
           onOpenProxyPool={togglePool}
           onOpenVps={toggleVps}
           onOpenSlot={toggleSlot}
@@ -454,6 +419,8 @@ export function App(): JSX.Element {
             focusId={slotFocusId}
             onFocusConsumed={() => setSlotFocusId(null)}
             onAccounts={setAccounts}
+            onAdd={() => void requestAdd()}
+            adding={adding}
             onShow={(id) => {
               setSlotOpen(false)
               void handleShow(id)

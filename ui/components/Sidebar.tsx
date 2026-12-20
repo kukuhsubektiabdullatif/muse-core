@@ -1,22 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Account, UpdateStatus } from '../types'
-import { AccountItem } from './AccountItem'
+import type { UpdateStatus } from '../types'
 import { useI18n } from '../I18nContext'
 
 type Props = {
-  accounts: Account[]
-  activeId: string | null
-  editingId: string | null
-  adding: boolean
-  onAdd: () => void
-  onShow: (id: string) => void
-  onRemove: (id: string) => void
-  onStartEdit: (id: string) => void
-  onCancelEdit: () => void
-  onCommitEdit: (id: string, label: string) => void
-  onOpenWindow: (id: string) => void
   onOpenSettings: () => void
-  onToggleSleep: (id: string) => void
   /** Slot akun screen (fitur #3), docked like the proxy pool/VPS. */
   onOpenSlot: () => void
   /** Monitor sesi screen (fitur #4), docked like the proxy pool/VPS. */
@@ -28,19 +15,7 @@ type Props = {
 }
 
 export function Sidebar({
-  accounts,
-  activeId,
-  editingId,
-  adding,
-  onAdd,
-  onShow,
-  onRemove,
-  onStartEdit,
-  onCancelEdit,
-  onCommitEdit,
-  onOpenWindow,
   onOpenSettings,
-  onToggleSleep,
   onOpenProxyPool,
   onOpenVps,
   onOpenSlot,
@@ -54,76 +29,56 @@ export function Sidebar({
         <SidebarMenu onOpenSettings={onOpenSettings} />
       </div>
 
-      <div className="account-list">
-        {accounts.map((account) => (
-          <AccountItem
-            key={account.id}
-            account={account}
-            active={account.id === activeId}
-            editing={account.id === editingId}
-            onShow={() => onShow(account.id)}
-            onRemove={() => onRemove(account.id)}
-            onStartEdit={() => onStartEdit(account.id)}
-            onCancelEdit={onCancelEdit}
-            onCommitEdit={(label) => onCommitEdit(account.id, label)}
-            onOpenWindow={() => onOpenWindow(account.id)}
-            onToggleSleep={() => onToggleSleep(account.id)}
-          />
-        ))}
+      <nav className="sidebar-nav">
+        <button type="button" className="proxy-pool-btn slot-nav-btn" onClick={onOpenSlot}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+          </svg>
+          {t.slotTitle}
+        </button>
 
-        {accounts.length === 0 && <div className="sidebar-empty">{t.noAccounts}</div>}
-      </div>
+        <button type="button" className="proxy-pool-btn monitor-nav-btn" onClick={onOpenMonitor}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M3.5 12h4l2.2-6 4.2 12 2.2-6h4.4"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          {t.monitorTitle}
+        </button>
 
-      <button type="button" className="add-account-btn" onClick={onAdd} disabled={adding}>
-        <span className="plus">+</span> {adding ? t.adding : t.addAccount}
-      </button>
+        <button type="button" className="proxy-pool-btn" onClick={onOpenProxyPool}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="3.5" y="4.5" width="17" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="3.5" y="13.5" width="17" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+            <circle cx="7.2" cy="8" r="1" fill="currentColor" />
+            <circle cx="7.2" cy="17" r="1" fill="currentColor" />
+          </svg>
+          {t.proxyPool}
+        </button>
 
-      <button type="button" className="proxy-pool-btn slot-nav-btn" onClick={onOpenSlot}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
-          <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
-          <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
-          <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
-        </svg>
-        {t.slotTitle}
-      </button>
+        <button type="button" className={`proxy-pool-btn vps-nav-btn ${vpsOnline ? 'online' : ''}`} onClick={onOpenVps}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M12 3l7 3v5c0 4.4-2.9 8.4-7 9.5C7.9 19.4 5 15.4 5 11V6l7-3z"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            <path d="M9 11.5l2 2 4-4.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          {t.vpsTitle}
+          {vpsOnline ? <span className="vps-nav-dot" title={t.vpsOnline} /> : null}
+        </button>
+      </nav>
 
-      <button type="button" className="proxy-pool-btn monitor-nav-btn" onClick={onOpenMonitor}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path
-            d="M3.5 12h4l2.2-6 4.2 12 2.2-6h4.4"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-        {t.monitorTitle}
-      </button>
-
-      <button type="button" className="proxy-pool-btn" onClick={onOpenProxyPool}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <rect x="3.5" y="4.5" width="17" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
-          <rect x="3.5" y="13.5" width="17" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
-          <circle cx="7.2" cy="8" r="1" fill="currentColor" />
-          <circle cx="7.2" cy="17" r="1" fill="currentColor" />
-        </svg>
-        {t.proxyPool}
-      </button>
-
-      <button type="button" className={`proxy-pool-btn vps-nav-btn ${vpsOnline ? 'online' : ''}`} onClick={onOpenVps}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path
-            d="M12 3l7 3v5c0 4.4-2.9 8.4-7 9.5C7.9 19.4 5 15.4 5 11V6l7-3z"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinejoin="round"
-          />
-          <path d="M9 11.5l2 2 4-4.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        {t.vpsTitle}
-        {vpsOnline ? <span className="vps-nav-dot" title={t.vpsOnline} /> : null}
-      </button>
+      <div className="sidebar-fill" />
 
       <UpdateBadge />
       <SidebarVersion />

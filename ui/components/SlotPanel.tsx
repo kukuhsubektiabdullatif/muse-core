@@ -12,6 +12,9 @@ type Props = {
   focusId?: string | null
   onFocusConsumed?: () => void
   onAccounts: (accounts: Account[]) => void
+  /** "+ Add account" now lives inside this panel (sidebar cards removed). */
+  onAdd: () => void
+  adding: boolean
   onShow: (id: string) => void
   onOpenWindow: (id: string) => void
   onClose: () => void
@@ -55,6 +58,8 @@ export function SlotPanel({
   focusId,
   onFocusConsumed,
   onAccounts,
+  onAdd,
+  adding,
   onShow,
   onOpenWindow,
   onClose
@@ -265,6 +270,14 @@ export function SlotPanel({
                 {t.slotViewList}
               </button>
             </div>
+            <button
+              type="button"
+              className="modal-btn primary slot-add-btn"
+              disabled={adding}
+              onClick={onAdd}
+            >
+              <span className="plus">+</span> {adding ? t.adding : t.addAccount}
+            </button>
             <button
               type="button"
               className="pool-import-toggle"

@@ -269,6 +269,17 @@ docking seperti Proxy pool/VPS/Akun).
 
 # Fitur #5 — Lain-lain (status)
 
+## Perubahan tata letak (permintaan user, sebelum #5)
+
+- **Sidebar jadi menu navigasi saja**: tombol Accounts, Session monitor,
+  Proxy pool, VPS dipindah ke atas (tepat di bawah menu hamburger); kartu akun
+  di sidebar dihapus (`AccountItem.tsx` dihapus) karena semua slot sudah ada di
+  panel Accounts; badge update & versi aplikasi tetap di bawah sidebar.
+- **+ Add account** dipindah ke toolbar panel Accounts (sebelah tombol
+  Register) — membuat akun + popup koneksi seperti sebelumnya; popup koneksi,
+  Change IP, dan konfirmasi sekarang dipusatkan di area konten
+  (`.content-overlay`).
+
 - **Versi aplikasi**: versi Tauri sekarang **0.3.0** (lanjutan dari Electron
   terakhir 0.2.0 di `muse-core-bak/package.json`): `package.json`,
   `tauri.conf.json`, `src-tauri/Cargo.toml`, `package-lock.json`, `README.md`.

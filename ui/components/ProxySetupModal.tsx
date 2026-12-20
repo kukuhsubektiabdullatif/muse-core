@@ -76,7 +76,7 @@ export function ProxySetupModal({ onClose, onDirect, onConfirm }: Props): JSX.El
         : null
 
   return (
-    <div className="modal-overlay">
+    <div className="modal-overlay content-overlay">
       <div className="modal">
         <div className="modal-head">
           <div className="modal-title">{t.connection}</div>

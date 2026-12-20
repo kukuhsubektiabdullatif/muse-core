@@ -17,7 +17,7 @@ export function ConfirmModal({
 }: Props): JSX.Element {
   return (
     <div
-      className="modal-overlay"
+      className="modal-overlay content-overlay"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onCancel()
       }}
