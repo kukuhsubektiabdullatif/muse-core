@@ -10,9 +10,6 @@ type Props = {
   openIds: Set<string>
   /** Account shown/active in the main view (highlighted card). */
   activeId?: string | null
-  /** Account to open the detail for (jump from the session monitor). */
-  focusId?: string | null
-  onFocusConsumed?: () => void
   onAccounts: (accounts: Account[]) => void
   /** "+ Add account" now lives inside this panel (sidebar cards removed). */
   onAdd: () => void
@@ -31,7 +28,9 @@ type Props = {
 }
 
 type StatusFilter = '' | SlotStatus
+type SessionFilter = 'all' | 'focal' | 'login'
 type ViewMode = 'grid' | 'list'
+type SortMode = 'name' | 'activity'
 /** Patch sent to `accounts_update`; empty string clears a manual field. */
 type SlotPatch = {
   label?: string
@@ -66,8 +65,6 @@ export function SlotPanel({
   accounts,
   openIds,
   activeId,
-  focusId,
-  onFocusConsumed,
   onAccounts,
   onAdd,
   adding,
@@ -81,6 +78,8 @@ export function SlotPanel({
   const { t, lang } = useI18n()
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('')
+  const [sessionFilter, setSessionFilter] = useState<SessionFilter>('all')
+  const [sortMode, setSortMode] = useState<SortMode>('name')
   const [viewMode, setViewMode] = useState<ViewMode>('grid')
   const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -90,7 +89,22 @@ export function SlotPanel({
   /** Inline rename on a card/row (same interaction the sidebar card had). */
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editLabel, setEditLabel] = useState('')
+  /** Account ids with a hidden background monitor tab running (session data). */
+  const [monitoredIds, setMonitoredIds] = useState<string[]>([])
   const searchRef = useRef<HTMLInputElement>(null)
+
+  const monitored = useMemo(() => new Set(monitoredIds), [monitoredIds])
+
+  // Session monitor data lives on the account cards now: poll the hidden
+  // background monitor tabs while this panel is open.
+  useEffect(() => {
+    const sync = (): void => {
+      window.muse.monitoredAccountIds().then(setMonitoredIds).catch(() => undefined)
+    }
+    sync()
+    const timer = window.setInterval(sync, 2500)
+    return () => window.clearInterval(timer)
+  }, [])
 
   const selected = useMemo(
     () => (selectedId ? accounts.find((a) => a.id === selectedId) ?? null : null),
@@ -100,14 +114,6 @@ export function SlotPanel({
   useEffect(() => {
     if (selected) setDraftName(selected.label)
   }, [selected?.id, selected?.label])
-
-  // Jump from the session monitor: open that account's slot detail directly.
-  useEffect(() => {
-    if (!focusId) return
-    setSelectedId(focusId)
-    onFocusConsumed?.()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusId])
 
   // Ctrl/Cmd+F focuses the search box while the Akun screen is open.
   useEffect(() => {
@@ -143,18 +149,32 @@ export function SlotPanel({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return accounts.filter((a) => {
+    const rows = accounts.filter((a) => {
       if (statusFilter && effectiveStatus(a) !== statusFilter) return false
+      if (sessionFilter === 'focal' && !a.focal) return false
+      if (sessionFilter === 'login' && !a.loggedIn) return false
       if (q && !a.label.toLowerCase().includes(q) && !a.id.toLowerCase().includes(q)) return false
       return true
     })
-  }, [accounts, search, statusFilter])
+    return rows.sort((a, b) => {
+      if (sortMode === 'activity') {
+        const ms = (acc: Account): number => {
+          const iso = acc.lastActivityAt || acc.lastOpenedAt
+          const v = iso ? new Date(iso).getTime() : 0
+          return Number.isNaN(v) ? 0 : v
+        }
+        const diff = ms(b) - ms(a)
+        if (diff !== 0) return diff
+      }
+      return a.label.localeCompare(b.label)
+    })
+  }, [accounts, search, statusFilter, sessionFilter, sortMode])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
   useEffect(() => {
     setPage(1)
-  }, [search, statusFilter])
+  }, [search, statusFilter, sessionFilter, sortMode])
   const pageRows = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
   const statusLabel = (status: SlotStatus): string =>
@@ -315,6 +335,13 @@ export function SlotPanel({
 
   const openDetail = (account: Account): void => setSelectedId(account.id)
 
+  /** Session status label shown on every card (Session monitor merged in). */
+  const sessionLabel = (account: Account): string =>
+    account.asleep ? t.asleepStatus : account.loggedIn ? t.statusLoggedIn : t.statusLoggedOut
+
+  const lastActivity = (account: Account): string | null | undefined =>
+    account.lastActivityAt || account.lastOpenedAt
+
   return (
     <section className="slot-panel" aria-label={t.slotTitle}>
       <header className="slot-header">
@@ -368,6 +395,41 @@ export function SlotPanel({
                 {t.slotViewList}
               </button>
             </div>
+            <div className="segmented slot-session-filter" role="group" aria-label={t.monitorTitle}>
+              <button
+                type="button"
+                className={sessionFilter === 'all' ? 'active' : ''}
+                aria-pressed={sessionFilter === 'all'}
+                onClick={() => setSessionFilter('all')}
+              >
+                {t.monitorFilterAll}
+              </button>
+              <button
+                type="button"
+                className={sessionFilter === 'focal' ? 'active' : ''}
+                aria-pressed={sessionFilter === 'focal'}
+                onClick={() => setSessionFilter('focal')}
+              >
+                {t.monitorFilterFocal}
+              </button>
+              <button
+                type="button"
+                className={sessionFilter === 'login' ? 'active' : ''}
+                aria-pressed={sessionFilter === 'login'}
+                onClick={() => setSessionFilter('login')}
+              >
+                {t.monitorFilterLogin}
+              </button>
+            </div>
+            <button
+              type="button"
+              className={`pool-import-toggle slot-sort-btn ${sortMode === 'activity' ? 'active' : ''}`}
+              title={t.monitorActivityHint}
+              aria-pressed={sortMode === 'activity'}
+              onClick={() => setSortMode((m) => (m === 'activity' ? 'name' : 'activity'))}
+            >
+              {sortMode === 'activity' ? `↓ ${t.monitorOrderActivity}` : t.slotSortName}
+            </button>
             <button
               type="button"
               className="modal-btn primary slot-add-btn"
@@ -414,14 +476,33 @@ export function SlotPanel({
                         <span className={`slot-status s-${status}`}>{statusLabel(status)}</span>
                         <span
                           className={`slot-status-dot ${account.asleep ? 'sleep' : account.loggedIn ? 'on' : 'off'}`}
-                          title={
-                            account.asleep ? t.asleepStatus : account.loggedIn ? t.statusLoggedIn : t.statusLoggedOut
-                          }
+                          title={sessionLabel(account)}
                         />
+                        {monitored.has(account.id) ? (
+                          <span className="slot-bg-monitor" title={t.slotBgMonitorHint}>
+                            ● {t.slotBgMonitor}
+                          </span>
+                        ) : null}
                       </div>
-                      <div className="slot-card-route">
-                        {account.proxyId ? t.slotViaProxy : t.slotViaDirect}
-                        {account.lastOpenedAt ? ` · ${fmtTime(account.lastOpenedAt)}` : ''}
+                      <div className="slot-card-session">
+                        <div className="slot-session-row">
+                          <span className="slot-session-label">{t.slotSessionStatus}</span>
+                          <span className="slot-session-value">{sessionLabel(account)}</span>
+                        </div>
+                        <div className="slot-session-row">
+                          <span className="slot-session-label">{t.slotLastActivity}</span>
+                          <span className="slot-session-value">{fmtTime(lastActivity(account))}</span>
+                        </div>
+                        <div className="slot-session-row">
+                          <span className="slot-session-label">{t.slotLastOpened}</span>
+                          <span className="slot-session-value">{fmtTime(account.lastOpenedAt)}</span>
+                        </div>
+                        <div className="slot-session-row">
+                          <span className="slot-session-label">{t.slotPoolRoute}</span>
+                          <span className="slot-session-value">
+                            {account.proxyId ? t.slotViaProxy : t.slotViaDirect}
+                          </span>
+                        </div>
                       </div>
                     </div>
                     <button
@@ -454,8 +535,16 @@ export function SlotPanel({
                     {renderAvatar(account, 'sm')}
                     {renderName(account, 'slot-row-name')}
                     <span className={`slot-status s-${status}`}>{statusLabel(status)}</span>
+                    <span className="slot-row-route" title={sessionLabel(account)}>
+                      {sessionLabel(account)}
+                    </span>
+                    <span className="slot-row-route" title={t.slotLastActivity}>
+                      {fmtTime(lastActivity(account))}
+                    </span>
+                    <span className="slot-row-route" title={t.slotLastOpened}>
+                      {fmtTime(account.lastOpenedAt)}
+                    </span>
                     <span className="slot-row-route">{account.proxyId ? t.slotViaProxy : t.slotViaDirect}</span>
-                    <span className="slot-row-opened">{fmtTime(account.lastOpenedAt)}</span>
                     <button
                       type="button"
                       className={`slot-star-btn ${account.focal ? 'on' : ''}`}

@@ -267,14 +267,25 @@ docking seperti Proxy pool/VPS/Akun).
   slot, buka tab, `accounts_monitored`/`accounts_open_ids`, urutan naik setelah
   dibuka, screenshot).
 
+- **Integrasi ke kartu akun (permintaan user)**: layar terpisah Monitor sesi
+  dihapus (`SessionMonitorPanel.tsx` + tombol sidebar dihapus). Semua datanya
+  masuk ke kartu akun di panel Accounts (kartu diperbesar): selain avatar/nama/
+  status/aksi, tiap kartu menampilkan baris **Status sesi** (Terhubung / Belum
+  terhubung / Tidur), **Aktivitas terakhir**, **Terakhir dibuka**, **Koneksi**
+  (langsung / lewat proxy pool), indikator **● Dipantau latar** bila tab
+  monitor tersembunyi sedang berjalan (poll `accounts_monitored`), plus tooltip
+  status. Toolbar panel Accounts mendapat filter **Semua / Dipantau / Login
+  terdeteksi** dan tombol urut **Urut nama ⇄ ↓ Urutan aktivitas**; tampilan
+  Daftar memuat kolom status sesi, aktivitas terakhir, terakhir dibuka.
+
 # Fitur #5 — Lain-lain (status)
 
 ## Perubahan tata letak (permintaan user, sebelum #5)
 
-- **Sidebar jadi menu navigasi saja**: tombol Accounts, Session monitor,
-  Proxy pool, VPS dipindah ke atas (tepat di bawah menu hamburger); kartu akun
-  di sidebar dihapus (`AccountItem.tsx` dihapus) karena semua slot sudah ada di
-  panel Accounts; badge update & versi aplikasi tetap di bawah sidebar.
+- **Sidebar jadi menu navigasi saja**: tombol Accounts, Proxy pool, VPS
+  dipindah ke atas (tepat di bawah menu hamburger); kartu akun di sidebar
+  dihapus (`AccountItem.tsx` dihapus) karena semua slot sudah ada di panel
+  Accounts; badge update & versi aplikasi tetap di bawah sidebar.
 - **+ Add account** dipindah ke toolbar panel Accounts (sebelah tombol
   Register) — membuat akun + popup koneksi seperti sebelumnya; popup koneksi,
   Change IP, dan konfirmasi sekarang dipusatkan di area konten
@@ -294,4 +305,4 @@ docking seperti Proxy pool/VPS/Akun).
 - **Periksa pembaruan in-app dari GitHub Releases** (banner Download / Nanti /
   Lewati versi) — belum dikerjakan; auto-update masih OFF.
 - **Shortcut Ctrl/Cmd+1–4 pindah tab dashboard** — belum dikerjakan.
-- **Ctrl/Cmd+F cari** — sudah ada di layar Akun dan Monitor sesi (fitur #3/#4).
+- **Ctrl/Cmd+F cari** — sudah ada di layar Akun.

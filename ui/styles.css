@@ -2726,86 +2726,6 @@ html.views-hidden .slot-panel {
   background: var(--avatar-grad);
 }
 
-/* ---------- Monitor sesi (fitur #4) ---------- */
-.monitor-filter {
-  margin: 0;
-  flex-wrap: nowrap;
-}
-.monitor-filter button {
-  white-space: nowrap;
-}
-.monitor-order-hint {
-  font-size: 11px;
-  color: var(--text-dim);
-  white-space: nowrap;
-}
-.monitor-table-wrap {
-  padding: 0 14px 10px;
-}
-.monitor-table td {
-  vertical-align: middle;
-}
-.monitor-account-cell {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  max-width: 260px;
-}
-.monitor-avatar {
-  box-shadow: 0 0 0 1px var(--sidebar-border);
-}
-.monitor-account-text {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.monitor-account-name {
-  font-size: 12.5px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 210px;
-}
-.monitor-focal-star {
-  margin-left: 5px;
-  color: #d9a441;
-  font-size: 11px;
-}
-.monitor-manual {
-  font-size: 10.5px;
-  color: var(--text-dim);
-}
-.monitor-bg-dot {
-  margin-left: 6px;
-  font-size: 9px;
-  color: #34d399;
-  vertical-align: middle;
-}
-.monitor-time-cell {
-  font-size: 11.5px;
-  color: var(--text-dim);
-  white-space: nowrap !important;
-}
-.monitor-actions-cell {
-  white-space: nowrap;
-}
-.monitor-row-asleep {
-  opacity: 0.6;
-}
-.vps-row-btn.monitor-star-btn.on {
-  color: #d9a441;
-  border-color: #d9a441;
-}
-.monitor-detail-btn {
-  padding: 3px 9px !important;
-  font-size: 11px !important;
-  margin-left: 4px;
-}
-.monitor-panel .slot-toolbar {
-  flex-wrap: wrap;
-}
 
 /* ---------- Sidebar: version label ---------- */
 .sidebar-version {
@@ -2957,4 +2877,72 @@ html.views-hidden .slot-panel {
   border: 2px solid var(--sidebar-bg);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
   pointer-events: none;
+}
+
+/* ---------- Account card with session data (Session monitor merged in) ---------- */
+.slot-grid {
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+.slot-card {
+  padding: 13px 13px 38px;
+  gap: 12px;
+}
+.slot-card-main {
+  gap: 6px;
+}
+.slot-avatar.lg {
+  width: 46px;
+  height: 46px;
+  font-size: 18px;
+}
+.slot-card-session {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--sidebar-border);
+}
+.slot-session-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.slot-session-label {
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.slot-session-value {
+  color: var(--text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+.slot-bg-monitor {
+  font-size: 10px;
+  font-weight: 600;
+  color: #34d399;
+  white-space: nowrap;
+}
+.slot-session-filter {
+  margin: 0;
+  flex-wrap: nowrap;
+}
+.slot-session-filter button {
+  white-space: nowrap;
+}
+.slot-sort-btn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.slot-row .slot-row-route {
+  min-width: 74px;
+  text-align: right;
 }

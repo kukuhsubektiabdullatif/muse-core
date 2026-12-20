@@ -6,8 +6,6 @@ type Props = {
   onOpenSettings: () => void
   /** Slot akun screen (fitur #3), docked like the proxy pool/VPS. */
   onOpenSlot: () => void
-  /** Monitor sesi screen (fitur #4), docked like the proxy pool/VPS. */
-  onOpenMonitor: () => void
   onOpenProxyPool: () => void
   onOpenVps: () => void
   /** Tunnel is online for the VPS screen's nav indicator. */
@@ -19,7 +17,6 @@ export function Sidebar({
   onOpenProxyPool,
   onOpenVps,
   onOpenSlot,
-  onOpenMonitor,
   vpsOnline
 }: Props): JSX.Element {
   const { t } = useI18n()
@@ -38,19 +35,6 @@ export function Sidebar({
             <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
           </svg>
           {t.slotTitle}
-        </button>
-
-        <button type="button" className="proxy-pool-btn monitor-nav-btn" onClick={onOpenMonitor}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M3.5 12h4l2.2-6 4.2 12 2.2-6h4.4"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          {t.monitorTitle}
         </button>
 
         <button type="button" className="proxy-pool-btn" onClick={onOpenProxyPool}>

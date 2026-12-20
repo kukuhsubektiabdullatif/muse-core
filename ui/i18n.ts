@@ -293,6 +293,10 @@ export type Dict = {
   slotDetailTitle: string
   slotDetailShortcut: string
   renameHint: string
+  slotLastActivity: string
+  slotBgMonitor: string
+  slotBgMonitorHint: string
+  slotSortName: string
   slotSessionStatus: string
   slotLastOpened: string
   slotVpsRoute: string
@@ -305,24 +309,11 @@ export type Dict = {
   slotTotal: (n: number) => string
   // Monitor sesi (fitur #4)
   monitorTitle: string
-  monitorSearchPlaceholder: string
   monitorFilterAll: string
   monitorFilterFocal: string
   monitorFilterLogin: string
   monitorOrderActivity: string
   monitorActivityHint: string
-  monitorColAccount: string
-  monitorColStatus: string
-  monitorColActivity: string
-  monitorColLastOpened: string
-  monitorColActions: string
-  monitorMonitor: string
-  monitorMonitored: string
-  monitorDetail: string
-  monitorEmpty: string
-  monitorNoMatch: string
-  monitorTotal: (n: number) => string
-  monitorPageOf: (page: number, total: number) => string
 }
 
 
@@ -610,6 +601,10 @@ const id: Dict = {
   slotDetailTitle: 'Detail slot',
   slotDetailShortcut: 'Detail slot',
   renameHint: 'klik dua kali untuk ganti nama',
+  slotLastActivity: 'Aktivitas terakhir',
+  slotBgMonitor: 'Dipantau latar',
+  slotBgMonitorHint: 'Tab monitor tersembunyi sedang berjalan untuk akun ini.',
+  slotSortName: 'Urut nama',
   slotSessionStatus: 'Status sesi',
   slotLastOpened: 'Terakhir dibuka',
   slotVpsRoute: 'Jalur VPS',
@@ -621,24 +616,11 @@ const id: Dict = {
   slotPageOf: (page, total) => `Halaman ${page} / ${total}`,
   slotTotal: (n) => `${n} akun`,
   monitorTitle: 'Monitor sesi',
-  monitorSearchPlaceholder: 'Cari akun… (Ctrl+F)',
   monitorFilterAll: 'Semua',
   monitorFilterFocal: 'Dipantau',
   monitorFilterLogin: 'Login terdeteksi',
   monitorOrderActivity: 'Urutan aktivitas',
   monitorActivityHint: 'Diurutkan dari aktivitas terakhir (dibuka, balasan baru, login berubah).',
-  monitorColAccount: 'Akun',
-  monitorColStatus: 'Status sesi',
-  monitorColActivity: 'Aktivitas terakhir',
-  monitorColLastOpened: 'Terakhir dibuka',
-  monitorColActions: 'Aksi',
-  monitorMonitor: 'Pantau',
-  monitorMonitored: 'Dipantau',
-  monitorDetail: 'Detail',
-  monitorEmpty: 'Belum ada akun untuk dipantau.',
-  monitorNoMatch: 'Tidak ada akun yang cocok dengan filter atau pencarian.',
-  monitorTotal: (n) => `${n} akun`,
-  monitorPageOf: (page, total) => `Halaman ${page} / ${total}`
 }
 
 const en: Dict = {
@@ -925,6 +907,10 @@ const en: Dict = {
   slotDetailTitle: 'Slot detail',
   slotDetailShortcut: 'Slot detail',
   renameHint: 'double-click to rename',
+  slotLastActivity: 'Last activity',
+  slotBgMonitor: 'Background monitor',
+  slotBgMonitorHint: 'A hidden monitor tab is running for this account.',
+  slotSortName: 'Sort by name',
   slotSessionStatus: 'Session status',
   slotLastOpened: 'Last opened',
   slotVpsRoute: 'VPS route',
@@ -936,24 +922,11 @@ const en: Dict = {
   slotPageOf: (page, total) => `Page ${page} / ${total}`,
   slotTotal: (n) => `${n} accounts`,
   monitorTitle: 'Session monitor',
-  monitorSearchPlaceholder: 'Search accounts… (Ctrl+F)',
   monitorFilterAll: 'All',
   monitorFilterFocal: 'Monitored',
   monitorFilterLogin: 'Login detected',
   monitorOrderActivity: 'Activity order',
   monitorActivityHint: 'Sorted by the latest activity (opened, new reply, login change).',
-  monitorColAccount: 'Account',
-  monitorColStatus: 'Session status',
-  monitorColActivity: 'Last activity',
-  monitorColLastOpened: 'Last opened',
-  monitorColActions: 'Actions',
-  monitorMonitor: 'Monitor',
-  monitorMonitored: 'Monitored',
-  monitorDetail: 'Detail',
-  monitorEmpty: 'No accounts to monitor yet.',
-  monitorNoMatch: 'No accounts match the filter or search.',
-  monitorTotal: (n) => `${n} accounts`,
-  monitorPageOf: (page, total) => `Page ${page} / ${total}`
 }
 
 
