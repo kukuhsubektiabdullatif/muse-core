@@ -6,10 +6,10 @@ import { avatarColorHex, avatarImage, initialOf } from '../avatar'
 type Props = {
   accounts: Account[]
   activeId: string | null
-  /** Open (or focus) an account's Muse tab from the sidebar account dropdown. */
+  /** Open (or focus) an account's Muse tab from the sidebar account list. */
   onShow: (id: string) => void
   onOpenSettings: () => void
-  /** Slot akun screen (fitur #3), docked like the proxy pool/VPS. */
+  /** Dashboard screen (slot akun, fitur #3), docked like the proxy pool/VPS. */
   onOpenSlot: () => void
   onOpenProxyPool: () => void
   onOpenVps: () => void
@@ -28,6 +28,9 @@ export function Sidebar({
   vpsOnline
 }: Props): JSX.Element {
   const { t } = useI18n()
+  /** In-flow account list under the "Account" button (expands the nav). */
+  const [accOpen, setAccOpen] = useState(false)
+
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
@@ -35,9 +38,100 @@ export function Sidebar({
       </div>
 
       <nav className="sidebar-nav">
-        <AccountDropdown accounts={accounts} activeId={activeId} onShow={onShow} onOpenSlot={onOpenSlot} />
+        <button
+          type="button"
+          className="proxy-pool-btn slot-nav-btn"
+          onClick={() => {
+            setAccOpen(false)
+            onOpenSlot()
+          }}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+          </svg>
+          {t.navDashboard}
+        </button>
 
-        <button type="button" className="proxy-pool-btn" onClick={onOpenProxyPool}>
+        <button
+          type="button"
+          className={`proxy-pool-btn sidebar-acc-btn ${accOpen ? 'open' : ''}`}
+          title={t.accountDropdown}
+          aria-expanded={accOpen}
+          aria-controls="sidebar-acc-list"
+          onClick={() => setAccOpen((v) => !v)}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="8.2" r="3.4" stroke="currentColor" strokeWidth="1.6" />
+            <path
+              d="M5 19.2c.7-3.2 3.5-5.2 7-5.2s6.3 2 7 5.2"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          </svg>
+          {t.accountList}
+          <span className="sidebar-acc-count">{accounts.length}</span>
+          <svg className="sidebar-acc-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+
+        {accOpen && (
+          <div className="sidebar-acc-list" id="sidebar-acc-list" role="menu">
+            {accounts.length === 0 ? (
+              <div className="sidebar-acc-empty">{t.noAccounts}</div>
+            ) : (
+              accounts.map((account) => {
+                const image = avatarImage(account)
+                const statusText = account.asleep
+                  ? t.asleepStatus
+                  : account.loggedIn
+                    ? t.statusLoggedIn
+                    : t.statusLoggedOut
+                return (
+                  <button
+                    key={account.id}
+                    type="button"
+                    role="menuitem"
+                    className={`sidebar-acc-item ${account.id === activeId ? 'active' : ''} ${account.asleep ? 'asleep' : ''}`}
+                    title={`${account.label} — ${statusText}`}
+                    onClick={() => {
+                      setAccOpen(false)
+                      onShow(account.id)
+                    }}
+                  >
+                    <span
+                      className="sidebar-acc-avatar"
+                      style={{ background: avatarColorHex(account.avatarColor) }}
+                    >
+                      {image ? <img src={image} alt="" /> : <span>{initialOf(account.label)}</span>}
+                      {account.unread > 0 ? (
+                        <span className="sidebar-acc-unread">{account.unread > 99 ? '99+' : account.unread}</span>
+                      ) : null}
+                    </span>
+                    <span className="sidebar-acc-name">{account.label}</span>
+                    <span
+                      className={`sidebar-acc-dot ${account.asleep ? 'sleep' : account.loggedIn ? 'on' : 'off'}`}
+                      title={statusText}
+                    />
+                  </button>
+                )
+              })
+            )}
+          </div>
+        )}
+
+        <button
+          type="button"
+          className="proxy-pool-btn"
+          onClick={() => {
+            setAccOpen(false)
+            onOpenProxyPool()
+          }}
+        >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <rect x="3.5" y="4.5" width="17" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
             <rect x="3.5" y="13.5" width="17" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
@@ -47,7 +141,14 @@ export function Sidebar({
           {t.proxyPool}
         </button>
 
-        <button type="button" className={`proxy-pool-btn vps-nav-btn ${vpsOnline ? 'online' : ''}`} onClick={onOpenVps}>
+        <button
+          type="button"
+          className={`proxy-pool-btn vps-nav-btn ${vpsOnline ? 'online' : ''}`}
+          onClick={() => {
+            setAccOpen(false)
+            onOpenVps()
+          }}
+        >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path
               d="M12 3l7 3v5c0 4.4-2.9 8.4-7 9.5C7.9 19.4 5 15.4 5 11V6l7-3z"
@@ -67,132 +168,6 @@ export function Sidebar({
       <UpdateBadge />
       <SidebarVersion />
     </aside>
-  )
-}
-
-/**
- * Sidebar "Accounts" row with a dropdown arrow: the label opens the Accounts
- * panel, the arrow drops down every account (small avatar + name + status) so
- * a tab can be opened from any view without leaving the Muse content.
- */
-function AccountDropdown({
-  accounts,
-  activeId,
-  onShow,
-  onOpenSlot
-}: {
-  accounts: Account[]
-  activeId: string | null
-  onShow: (id: string) => void
-  onOpenSlot: () => void
-}): JSX.Element {
-  const { t } = useI18n()
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent): void => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [open])
-
-  const statusText = (account: Account): string =>
-    account.asleep
-      ? t.asleepStatus
-      : account.loggedIn
-        ? t.statusLoggedIn
-        : t.statusLoggedOut
-
-  return (
-    <div className={`sidebar-acc ${open ? 'open' : ''}`} ref={ref}>
-      <div className="sidebar-acc-row">
-        <button
-          type="button"
-          className="proxy-pool-btn slot-nav-btn"
-          onClick={() => {
-            setOpen(false)
-            onOpenSlot()
-          }}
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
-            <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
-            <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
-            <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
-          </svg>
-          {t.slotTitle}
-        </button>
-        <button
-          type="button"
-          className="sidebar-acc-toggle"
-          title={t.accountDropdown}
-          aria-label={t.accountDropdown}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-        >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M6 9l6 6 6-6"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
-      </div>
-
-      {open && (
-        <div className="sidebar-acc-menu" role="menu">
-          {accounts.length === 0 ? (
-            <div className="sidebar-acc-empty">{t.noAccounts}</div>
-          ) : (
-            accounts.map((account) => {
-              const image = avatarImage(account)
-              return (
-                <button
-                  key={account.id}
-                  type="button"
-                  role="menuitem"
-                  className={`sidebar-acc-item ${account.id === activeId ? 'active' : ''} ${account.asleep ? 'asleep' : ''}`}
-                  title={`${account.label} — ${statusText(account)}`}
-                  onClick={() => {
-                    setOpen(false)
-                    onShow(account.id)
-                  }}
-                >
-                  <span
-                    className="sidebar-acc-avatar"
-                    style={{ background: avatarColorHex(account.avatarColor) }}
-                  >
-                    {image ? <img src={image} alt="" /> : <span>{initialOf(account.label)}</span>}
-                    {account.unread > 0 ? (
-                      <span className="sidebar-acc-unread">{account.unread > 99 ? '99+' : account.unread}</span>
-                    ) : null}
-                  </span>
-                  <span className="sidebar-acc-name">{account.label}</span>
-                  <span
-                    className={`sidebar-acc-dot ${account.asleep ? 'sleep' : account.loggedIn ? 'on' : 'off'}`}
-                    title={statusText(account)}
-                  />
-                </button>
-              )
-            })
-          )}
-        </div>
-      )}
-    </div>
   )
 }
 

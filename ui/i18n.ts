@@ -249,6 +249,8 @@ export type Dict = {
   vpsChipActive: string
   // Slot akun (fitur #3)
   slotTitle: string
+  navDashboard: string
+  accountList: string
   slotSearchPlaceholder: string
   slotFilterStatus: string
   slotViewMode: string
@@ -549,6 +551,9 @@ const id: Dict = {
   sshTrust: 'Percaya',
   vpsChipActive: 'Aktif',
   slotTitle: 'Akun',
+  navDashboard: 'Dashboard',
+  accountList: 'Account',
+  accountDropdown: 'Tampilkan / sembunyikan daftar akun',
   slotSearchPlaceholder: 'Cari akun… (Ctrl+F)',
   slotFilterStatus: 'Filter status',
   slotViewMode: 'Tampilan',
@@ -556,7 +561,6 @@ const id: Dict = {
   slotViewList: 'Daftar',
   slotRegister: 'Daftar',
   slotRegisterHint: 'Buka halaman pendaftaran muse.ai/join di browser',
-  accountDropdown: 'Daftar akun cepat',
   slotNoMatch: 'Tidak ada akun yang cocok dengan pencarian atau filter.',
   slotStatusAktif: 'Aktif',
   slotStatusWaitlist: 'Daftar tunggu',
@@ -855,7 +859,10 @@ const en: Dict = {
   sshFingerprint: 'Fingerprint',
   sshTrust: 'Trust',
   vpsChipActive: 'Active',
-  slotTitle: 'Accounts',
+  slotTitle: 'Akun',
+  navDashboard: 'Dashboard',
+  accountList: 'Account',
+  accountDropdown: 'Show / hide the account list',
   slotSearchPlaceholder: 'Search accounts… (Ctrl+F)',
   slotFilterStatus: 'Status filter',
   slotViewMode: 'View',
@@ -863,7 +870,6 @@ const en: Dict = {
   slotViewList: 'List',
   slotRegister: 'Register',
   slotRegisterHint: 'Open the muse.ai/join signup page in your browser',
-  accountDropdown: 'Quick account list',
   slotNoMatch: 'No accounts match the search or filter.',
   slotStatusAktif: 'Active',
   slotStatusWaitlist: 'Waitlist',

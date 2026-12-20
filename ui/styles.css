@@ -2947,60 +2947,43 @@ html.views-hidden .slot-panel {
   text-align: right;
 }
 
-/* ---------- Sidebar account dropdown ---------- */
-.sidebar-acc {
+
+/* ---------- Sidebar account list (expands in-flow under the Account button) ---------- */
+.sidebar-acc-btn {
+  justify-content: flex-start;
+  gap: 9px;
   position: relative;
-  margin: 0 10px 4px;
 }
-.sidebar-acc-row {
-  display: flex;
-  align-items: stretch;
-  gap: 3px;
-}
-.sidebar-acc-row .proxy-pool-btn {
-  flex: 1 1 auto;
-  margin: 0;
-  min-width: 0;
-}
-.sidebar-acc-toggle {
-  flex: 0 0 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--sidebar-border);
-  border-radius: 10px;
-  background: transparent;
+.sidebar-acc-btn .sidebar-acc-chevron {
+  margin-left: auto;
+  transition: transform 0.15s ease;
   color: var(--text-dim);
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
-.sidebar-acc-toggle:hover,
-.sidebar-acc.open .sidebar-acc-toggle {
-  background: var(--hover);
-  color: var(--text);
-}
-.sidebar-acc.open .sidebar-acc-toggle svg {
+.sidebar-acc-btn.open .sidebar-acc-chevron {
   transform: rotate(180deg);
 }
-.sidebar-acc-toggle svg {
-  transition: transform 0.15s ease;
+.sidebar-acc-count {
+  font-size: 10.5px;
+  font-weight: 600;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: var(--hover-strong);
+  color: var(--text-dim);
+  text-align: center;
 }
-.sidebar-acc-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  max-height: 60vh;
+.sidebar-acc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 10px 4px;
+  padding: 4px 4px 4px 22px;
+  border-left: 1px solid var(--sidebar-border);
+  max-height: 46vh;
   overflow-y: auto;
-  padding: 4px;
-  background: var(--modal-bg);
-  border: 1px solid var(--sidebar-border);
-  border-radius: 10px;
-  box-shadow: var(--shadow);
-  z-index: 80;
 }
 .sidebar-acc-empty {
-  padding: 10px 8px;
+  padding: 6px 6px;
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--text-dim);
@@ -3010,7 +2993,7 @@ html.views-hidden .slot-panel {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 5px 7px;
+  padding: 4px 6px;
   border: none;
   border-radius: 7px;
   background: transparent;
@@ -3065,7 +3048,7 @@ html.views-hidden .slot-panel {
   font-weight: 700;
   line-height: 14px;
   text-align: center;
-  border: 1.5px solid var(--modal-bg);
+  border: 1.5px solid var(--sidebar-bg);
   pointer-events: none;
 }
 .sidebar-acc-name {
