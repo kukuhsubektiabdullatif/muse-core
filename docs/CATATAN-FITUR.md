@@ -296,6 +296,12 @@ docking seperti Proxy pool/VPS/Akun).
   online/offline/tidur, rename inline (dobel-klik / ✎, Enter/blur simpan,
   Esc batal), buka jendela (⧉), detail slot (⋯), hapus (✕) dengan dialog
   konfirmasi; tombol yang sama juga ada di tampilan Daftar dan di detail slot.
+- **Dropdown akun di sidebar (permintaan user)**: tombol **Accounts** di
+  sidebar punya panah buka/tutup sendiri (`.sidebar-acc-toggle`) yang
+  menampilkan daftar semua akun (avatar kecil + nama + titik status + badge
+  unread); klik akun langsung membuka/memfokuskan tabnya dari view mana pun
+  tanpa harus ke panel Accounts. Label "Accounts" tetap membuka panel Accounts
+  seperti biasa. Tutup lewat klik di luar, Escape, atau setelah memilih.
 
 - **Versi aplikasi**: versi Tauri sekarang **0.3.0** (lanjutan dari Electron
   terakhir 0.2.0 di `muse-core-bak/package.json`): `package.json`,

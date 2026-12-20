@@ -256,6 +256,7 @@ export type Dict = {
   slotViewList: string
   slotRegister: string
   slotRegisterHint: string
+  accountDropdown: string
   slotNoMatch: string
   slotStatusAktif: string
   slotStatusWaitlist: string
@@ -555,6 +556,7 @@ const id: Dict = {
   slotViewList: 'Daftar',
   slotRegister: 'Daftar',
   slotRegisterHint: 'Buka halaman pendaftaran muse.ai/join di browser',
+  accountDropdown: 'Daftar akun cepat',
   slotNoMatch: 'Tidak ada akun yang cocok dengan pencarian atau filter.',
   slotStatusAktif: 'Aktif',
   slotStatusWaitlist: 'Daftar tunggu',
@@ -861,6 +863,7 @@ const en: Dict = {
   slotViewList: 'List',
   slotRegister: 'Register',
   slotRegisterHint: 'Open the muse.ai/join signup page in your browser',
+  accountDropdown: 'Quick account list',
   slotNoMatch: 'No accounts match the search or filter.',
   slotStatusAktif: 'Active',
   slotStatusWaitlist: 'Waitlist',

@@ -404,6 +404,9 @@ export function App(): JSX.Element {
     <I18nContext.Provider value={{ lang: appSettings.language, t }}>
       <div className={`app ${appSettings.sidebarHidden ? 'sidebar-collapsed' : ''} ${poolOpen && !appSettings.sidebarHidden ? 'pool-open' : ''}`}>
         <Sidebar
+          accounts={accounts}
+          activeId={activeId}
+          onShow={(id) => void handleShow(id)}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenProxyPool={togglePool}
           onOpenVps={toggleVps}
