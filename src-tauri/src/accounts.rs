@@ -85,6 +85,8 @@ pub struct Account {
     pub focal: bool,
     /// ISO timestamp of the last time the account was opened.
     pub last_opened_at: Option<String>,
+    /// ISO timestamp of the last account activity (open, new reply, login change).
+    pub last_activity_at: Option<String>,
     /// Folder name of this account's WebView2 profile, inside `sessions/`.
     pub partition: String,
     /// Last URL visited in this account.
@@ -114,6 +116,7 @@ impl Default for Account {
             status_manual: None,
             focal: false,
             last_opened_at: None,
+            last_activity_at: None,
             partition: String::new(),
             last_url: MUSE_URL.to_string(),
             logged_in: false,
@@ -218,6 +221,7 @@ pub struct AccountPatch {
     pub status_manual: Option<String>,
     pub focal: Option<bool>,
     pub last_opened_at: Option<String>,
+    pub last_activity_at: Option<String>,
     pub last_url: Option<String>,
     pub logged_in: Option<bool>,
     pub profile_name: Option<Option<String>>,
@@ -366,6 +370,9 @@ impl AccountStore {
         if let Some(when) = patch.last_opened_at {
             account.last_opened_at = Some(when);
         }
+        if let Some(when) = patch.last_activity_at {
+            account.last_activity_at = Some(when);
+        }
         if let Some(url) = patch.last_url {
             account.last_url = url;
         }
@@ -401,6 +408,19 @@ impl AccountStore {
             return Ok(None);
         };
         account.last_opened_at = Some(crate::proxies::now_iso());
+        account.last_activity_at = account.last_opened_at.clone();
+        let updated = account.clone();
+        self.save()?;
+        Ok(Some(updated))
+    }
+
+    /// Records activity (new reply, login change) for the session monitor's
+    /// "activity order" list. Saves when the account exists.
+    pub fn note_activity(&mut self, id: &str) -> std::io::Result<Option<Account>> {
+        let Some(account) = self.accounts.iter_mut().find(|a| a.id == id) else {
+            return Ok(None);
+        };
+        account.last_activity_at = Some(crate::proxies::now_iso());
         let updated = account.clone();
         self.save()?;
         Ok(Some(updated))
@@ -630,6 +650,11 @@ mod tests {
 
         let opened = store.mark_opened(&b.id).unwrap().unwrap();
         assert!(opened.last_opened_at.as_deref().is_some_and(|t| t.ends_with('Z') && t.len() == 20));
+        // Opening also counts as activity for the session monitor.
+        assert_eq!(opened.last_activity_at, opened.last_opened_at);
+        let active = store.note_activity(&a.id).unwrap().unwrap();
+        assert!(active.last_activity_at.is_some());
         assert!(store.mark_opened("nope").unwrap().is_none());
+        assert!(store.note_activity("nope").unwrap().is_none());
     }
 }

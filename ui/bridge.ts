@@ -114,6 +114,8 @@ const api = {
   openInWindow: (id: string): Promise<void> => invoke('accounts_open_window', { id }),
   /** Account ids with at least one standalone Muse window open. */
   openAccountIds: (): Promise<string[]> => invoke<string[]>('accounts_open_ids'),
+  /** Account ids with a hidden background monitor tab running. */
+  monitoredAccountIds: (): Promise<string[]> => invoke<string[]>('accounts_monitored'),
   getActive: (): Promise<string | null> => invoke<string | null>('accounts_active'),
   /**
    * Sleep closes the account's tabs and clears its unread count (its views and

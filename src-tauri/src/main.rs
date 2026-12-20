@@ -450,6 +450,14 @@ fn accounts_open_ids(app: AppHandle) -> Vec<String> {
         .collect()
 }
 
+/// Account ids with a hidden background monitor tab running (session screen).
+#[tauri::command]
+fn accounts_monitored(app: AppHandle) -> Vec<String> {
+    app.try_state::<monitor::Monitor>()
+        .map(|monitor| monitor.active_ids())
+        .unwrap_or_default()
+}
+
 /// Result of the connection popup: `{ ok: true, entry? }` or
 /// `{ ok: false, reason: "missing" | "held" }`.
 ///
@@ -1620,6 +1628,7 @@ fn main() {
             accounts_open,
             accounts_open_windows,
             accounts_open_ids,
+            accounts_monitored,
             accounts_close,
             accounts_connect,
             accounts_cancel,

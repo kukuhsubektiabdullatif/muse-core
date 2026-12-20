@@ -254,6 +254,21 @@ impl Monitor {
         }
     }
 
+    /// Ids of accounts that currently have a hidden background monitor tab
+    /// running (for the session monitor screen).
+    pub fn active_ids(&self) -> Vec<String> {
+        let entries = self.entries.lock().expect("monitor entries poisoned");
+        let pending = self.pending.lock().expect("monitor pending poisoned");
+        let mut ids: Vec<String> = entries
+            .keys()
+            .chain(pending.keys())
+            .cloned()
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
     /// Stops every hidden tab (window closed / app quitting).
     pub fn destroy_all(&self, app: &AppHandle) {
         let mut entries = self.entries.lock().expect("monitor entries poisoned");

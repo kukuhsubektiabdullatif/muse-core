@@ -239,3 +239,30 @@ Status: **selesai** (commit terpisah setelah #2). Layar baru "Akun" di sidebar
 - ☑ `cargo test` (80 lulus) · `npm run build` · smoke test CDP (filter, cari,
   grid/daftar, warna, foto JPEG asli, status manual, focal, rename, blokir
   hapus saat tab terbuka, terakhir dibuka).
+
+---
+
+# Catatan Desain — Monitor Sesi
+
+Status: **selesai**. Layar baru "Monitor sesi" di sidebar (tombol terpisah,
+docking seperti Proxy pool/VPS/Akun).
+
+- **Data aktivitas**: field baru `lastActivityAt` di `accounts.json`; diisi
+  saat akun dibuka (`mark_opened`), saat balasan baru masuk (`handle_message`
+  di `notifications.rs`, lewat `notify_list_changed`), dan saat status login
+  berubah (`profile.rs` → `note_activity`).
+- **Monitor latar**: `Monitor::active_ids()` + command `accounts_monitored`
+  mengembalikan akun yang tab monitor tersembunyinya sedang jalan (dipakai
+  layar untuk indikator titik hijau).
+- **UI (`SessionMonitorPanel.tsx`)**: tabel "urutan aktivitas" — akun diurut
+  dari `lastActivityAt`/`lastOpenedAt` terbaru; kolom Akun (avatar, nama,
+  bintang Dipantau, status manual), Status sesi (Terhubung / Belum terhubung /
+  Tidur + titik monitor latar), Aktivitas terakhir, Terakhir dibuka, dan aksi
+  **Buka (▶)** / **Pantau (★)** / **Detail**. Filter **Semua / Dipantau /
+  Login terdeteksi**, pencarian (Ctrl/Cmd+F auto-fokus), paginasi 48/halaman.
+- **Navigasi**: tombol "Detail" membuka layar Akun langsung pada detail slot
+  akun itu; tombol "Buka" menutup monitor dan membuka tab akun.
+- ☑ `cargo test` (80 lulus) · `npm run build` · smoke test CDP (sidebar, tabel
+  urutan aktivitas, filter, cari, Ctrl+F, toggle dipantau, lompat ke detail
+  slot, buka tab, `accounts_monitored`/`accounts_open_ids`, urutan naik setelah
+  dibuka, screenshot).

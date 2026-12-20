@@ -358,20 +358,24 @@ pub fn handle_message(app: &AppHandle, account_id: &str, text: &str) {
     };
     let viewing_this = is_viewing_this(app, account_id);
 
-    if let Some(account) = &account {
-        if !viewing_this {
-            let unread = account.unread + 1;
-            let updated = {
-                let accounts = app.state::<Accounts>();
-                let mut store = accounts.0.lock().expect("account store poisoned");
-                store.update(account_id, AccountPatch { unread: Some(unread), ..Default::default() })
-            };
-            if let Ok(Some(updated)) = updated {
-                let _ = app.emit("accounts:changed", updated);
-                // Refresh tab badges so the neon dot appears on this account's tab.
-                crate::tabs::emit(app);
-                crate::tray::refresh(app);
+    if account.is_some() {
+        // Every new reply is account activity for the session monitor,
+        // whether or not the user is looking at it right now.
+        let updated = {
+            let accounts = app.state::<Accounts>();
+            let mut store = accounts.0.lock().expect("account store poisoned");
+            let mut patch = AccountPatch { ..Default::default() };
+            if !viewing_this {
+                patch.unread = Some(account.as_ref().map(|a| a.unread + 1).unwrap_or(1));
             }
+            let now = crate::proxies::now_iso();
+            patch.last_activity_at = Some(now);
+            store.update(account_id, patch)
+        };
+        if let Ok(Some(updated)) = updated {
+            let _ = app.emit("accounts:changed", updated);
+            // Refresh slot/monitor views + tab badges (neon dot) + tray.
+            crate::notify_list_changed(app);
         }
     }
 

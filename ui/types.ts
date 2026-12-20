@@ -81,6 +81,8 @@ export type Account = {
   focal: boolean
   /** ISO timestamp of the last time the account was opened. */
   lastOpenedAt: string | null
+  /** ISO timestamp of the last account activity (open, reply, login change). */
+  lastActivityAt: string | null
   /** Profile folder name, `muse-<id>`; one per account. */
   partition: string
   /** Last URL visited in this account. */

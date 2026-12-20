@@ -266,8 +266,16 @@ fn apply_profile(app: &AppHandle, account_id: &str, profile: &ProfileState) {
     // Keep tab labels/avatars in sync with the refreshed profile.
     crate::tabs::emit(app);
     crate::tray::refresh(app);
-    // Login state changed: (re)start or stop this account's hidden tab.
+    // Login state changed: (re)start or stop this account's hidden tab, and
+    // count it as activity for the session monitor.
     if logged_in_changed {
+        {
+            let accounts = app.state::<Accounts>();
+            let mut store = accounts.0.lock().expect("account store poisoned");
+            if let Ok(Some(active)) = store.note_activity(account_id) {
+                let _ = app.emit("accounts:changed", active);
+            }
+        }
         if let Some(monitor) = app.try_state::<crate::monitor::Monitor>() {
             let state = monitor.inner().clone();
             let handle = app.clone();

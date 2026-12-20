@@ -21,6 +21,7 @@ import { VpsGateBanner } from './components/VpsGateBanner'
 import { VpsPanel } from './components/VpsPanel'
 import { HostkeyModal } from './components/HostkeyModal'
 import { SlotPanel } from './components/SlotPanel'
+import { SessionMonitorPanel } from './components/SessionMonitorPanel'
 import { watchTheme } from './theme'
 import { I18nContext } from './I18nContext'
 import { getDict } from './i18n'
@@ -53,6 +54,10 @@ export function App(): JSX.Element {
   const [vpsOpen, setVpsOpen] = useState(false)
   /** Slot akun screen (fitur #3), docked like the proxy pool. */
   const [slotOpen, setSlotOpen] = useState(false)
+  /** Monitor sesi screen (fitur #4), docked like the proxy pool. */
+  const [monitorOpen, setMonitorOpen] = useState(false)
+  /** Account to open in the slot detail when jumping from the monitor. */
+  const [slotFocusId, setSlotFocusId] = useState<string | null>(null)
   /** Account ids with a standalone Muse window open (block slot delete). */
   const [openWindowIds, setOpenWindowIds] = useState<string[]>([])
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
@@ -166,8 +171,8 @@ export function App(): JSX.Element {
   useEffect(() => {
     // The native Muse views are parked while any docked renderer panel (proxy
     // pool or VPS screen) owns the content area.
-    window.muse.hideViews(poolOpen || vpsOpen || slotOpen).catch(() => undefined)
-  }, [poolOpen, vpsOpen, slotOpen])
+    window.muse.hideViews(poolOpen || vpsOpen || slotOpen || monitorOpen).catch(() => undefined)
+  }, [poolOpen, vpsOpen, slotOpen, monitorOpen])
 
   // Refresh which accounts have an open standalone Muse window whenever the
   // panel is open or tabs change (the slot detail blocks deleting those).
@@ -206,6 +211,7 @@ export function App(): JSX.Element {
       // the user asked for.
       setPoolOpen(false)
       setSlotOpen(false)
+      setMonitorOpen(false)
       try {
         await window.muse.showAccount(id)
       } catch (err) {
@@ -387,6 +393,7 @@ export function App(): JSX.Element {
   const togglePool = useCallback(() => {
     setVpsOpen(false)
     setSlotOpen(false)
+    setMonitorOpen(false)
     setPoolOpen((v) => !v)
   }, [])
 
@@ -394,6 +401,7 @@ export function App(): JSX.Element {
   const toggleVps = useCallback(() => {
     setPoolOpen(false)
     setSlotOpen(false)
+    setMonitorOpen(false)
     setVpsOpen((v) => !v)
   }, [])
 
@@ -401,7 +409,17 @@ export function App(): JSX.Element {
   const toggleSlot = useCallback(() => {
     setPoolOpen(false)
     setVpsOpen(false)
+    setMonitorOpen(false)
+    setSlotFocusId(null)
     setSlotOpen((v) => !v)
+  }, [])
+
+  /** Monitor sesi screen (fitur #4), docked like the proxy pool/VPS. */
+  const toggleMonitor = useCallback(() => {
+    setPoolOpen(false)
+    setVpsOpen(false)
+    setSlotOpen(false)
+    setMonitorOpen((v) => !v)
   }, [])
 
   return (
@@ -424,6 +442,7 @@ export function App(): JSX.Element {
           onOpenProxyPool={togglePool}
           onOpenVps={toggleVps}
           onOpenSlot={toggleSlot}
+          onOpenMonitor={toggleMonitor}
           vpsOnline={vpsStatus.state === 'online'}
         />
 
@@ -432,6 +451,8 @@ export function App(): JSX.Element {
           <SlotPanel
             accounts={accounts}
             openIds={new Set([...openWindowIds, ...tabs.map((tab) => tab.accountId)])}
+            focusId={slotFocusId}
+            onFocusConsumed={() => setSlotFocusId(null)}
             onAccounts={setAccounts}
             onShow={(id) => {
               setSlotOpen(false)
@@ -439,6 +460,22 @@ export function App(): JSX.Element {
             }}
             onOpenWindow={(id) => void handleOpenWindow(id)}
             onClose={() => setSlotOpen(false)}
+          />
+        )}
+        {monitorOpen && (
+          <SessionMonitorPanel
+            accounts={accounts}
+            onAccounts={setAccounts}
+            onOpen={(id) => {
+              setMonitorOpen(false)
+              void handleShow(id)
+            }}
+            onDetail={(id) => {
+              setMonitorOpen(false)
+              setSlotFocusId(id)
+              setSlotOpen(true)
+            }}
+            onClose={() => setMonitorOpen(false)}
           />
         )}
         {vpsOpen && (
@@ -482,7 +519,7 @@ export function App(): JSX.Element {
           />
         ) : null}
 
-        {vpsBlocked && !poolOpen && !vpsOpen && (
+        {vpsBlocked && !poolOpen && !vpsOpen && !monitorOpen && !slotOpen && (
           <VpsGateBanner
             profileName={vpsSelected?.name ?? ''}
             connecting={vpsBusy || vpsStatus.state === 'connecting'}

@@ -8,6 +8,9 @@ type Props = {
   accounts: Account[]
   /** Account ids that currently have an open Muse window or tab. */
   openIds: Set<string>
+  /** Account to open the detail for (jump from the session monitor). */
+  focusId?: string | null
+  onFocusConsumed?: () => void
   onAccounts: (accounts: Account[]) => void
   onShow: (id: string) => void
   onOpenWindow: (id: string) => void
@@ -46,7 +49,16 @@ function effectiveStatus(account: Account): SlotStatus {
  * edit name/colour/photo; delete is blocked while the account has an open
  * window/tab).
  */
-export function SlotPanel({ accounts, openIds, onAccounts, onShow, onOpenWindow, onClose }: Props): JSX.Element {
+export function SlotPanel({
+  accounts,
+  openIds,
+  focusId,
+  onFocusConsumed,
+  onAccounts,
+  onShow,
+  onOpenWindow,
+  onClose
+}: Props): JSX.Element {
   const { t, lang } = useI18n()
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('')
@@ -66,6 +78,14 @@ export function SlotPanel({ accounts, openIds, onAccounts, onShow, onOpenWindow,
   useEffect(() => {
     if (selected) setDraftName(selected.label)
   }, [selected?.id, selected?.label])
+
+  // Jump from the session monitor: open that account's slot detail directly.
+  useEffect(() => {
+    if (!focusId) return
+    setSelectedId(focusId)
+    onFocusConsumed?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId])
 
   // Ctrl/Cmd+F focuses the search box while the Akun screen is open.
   useEffect(() => {
