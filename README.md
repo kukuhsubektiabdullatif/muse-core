@@ -1,7 +1,7 @@
 # Musecore (versi Tauri)
 
 Versi baru Musecore: **Tauri 2 + Rust**, tampilan memakai WebView2 bawaan
-Windows (tidak membawa Chromium sendiri).
+Windows (tidak membawa Chromium sendiri). Versi saat ini: **v0.3.0**.
 
 Versi lama (Electron) disimpan utuh di `../muse-core-bak` dan **tidak diubah**.
 

@@ -269,8 +269,11 @@ docking seperti Proxy pool/VPS/Akun).
 
 # Fitur #5 — Lain-lain (status)
 
-- **Versi aplikasi**: `SidebarVersion` di bawah sidebar ("Musecore v0.1.0") +
-  About di Pengaturan + judul jendela (`Musecore 0.1.0`). Selesai.
+- **Versi aplikasi**: versi Tauri sekarang **0.3.0** (lanjutan dari Electron
+  terakhir 0.2.0 di `muse-core-bak/package.json`): `package.json`,
+  `tauri.conf.json`, `src-tauri/Cargo.toml`, `package-lock.json`, `README.md`.
+  `SidebarVersion` di sidebar + About di Pengaturan + judul jendela menampilkan
+  `v0.3.0`. Selesai.
 - **Periksa pembaruan in-app dari GitHub Releases** (banner Download / Nanti /
   Lewati versi) — belum dikerjakan; auto-update masih OFF.
 - **Shortcut Ctrl/Cmd+1–4 pindah tab dashboard** — belum dikerjakan.
