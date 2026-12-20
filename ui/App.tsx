@@ -206,11 +206,12 @@ export function App(): JSX.Element {
       // A sleeping account stays asleep until its card's sleep/wake button
       // wakes it: clicking the card does nothing.
       if (accounts.find((a) => a.id === id)?.asleep) return
-      // Opening an account leaves the proxy pool panel: the Muse view is what
-      // the user asked for.
+      // Opening an account leaves docked panels: the Muse view is what the
+      // user asked for.
       setPoolOpen(false)
       setSlotOpen(false)
       setMonitorOpen(false)
+      setVpsOpen(false)
       try {
         await window.muse.showAccount(id)
       } catch (err) {
@@ -290,6 +291,26 @@ export function App(): JSX.Element {
   const handleOpenWindow = useCallback(async (id: string) => {
     await window.muse.openInWindow(id)
   }, [])
+
+  const toggleSleep = useCallback(
+    async (id: string) => {
+      const account = accounts.find((a) => a.id === id)
+      if (!account) return
+      if (account.asleep) await window.muse.wakeAccount(id)
+      else await window.muse.sleepAccount(id)
+      await refresh()
+    },
+    [accounts, refresh]
+  )
+
+  const commitEdit = useCallback(
+    async (id: string, label: string) => {
+      if (!label.trim()) return
+      await window.muse.updateAccount(id, { label })
+      await refresh()
+    },
+    [refresh]
+  )
 
   const changeAccount = changeIp ? (accounts.find((a) => a.id === changeIp) ?? null) : null
 
@@ -421,11 +442,14 @@ export function App(): JSX.Element {
             onAccounts={setAccounts}
             onAdd={() => void requestAdd()}
             adding={adding}
+            activeId={activeId}
             onShow={(id) => {
-              setSlotOpen(false)
               void handleShow(id)
             }}
             onOpenWindow={(id) => void handleOpenWindow(id)}
+            onRemove={(id) => requestDelete(id)}
+            onToggleSleep={(id) => void toggleSleep(id)}
+            onCommitEdit={(id, label) => void commitEdit(id, label)}
             onClose={() => setSlotOpen(false)}
           />
         )}

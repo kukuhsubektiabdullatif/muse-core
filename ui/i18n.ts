@@ -291,6 +291,8 @@ export type Dict = {
   slotMarkedLoggedIn: string
   slotMarkedLoggedOut: string
   slotDetailTitle: string
+  slotDetailShortcut: string
+  renameHint: string
   slotSessionStatus: string
   slotLastOpened: string
   slotVpsRoute: string
@@ -606,6 +608,8 @@ const id: Dict = {
   slotMarkedLoggedIn: 'Akun ditandai login.',
   slotMarkedLoggedOut: 'Akun ditandai belum login.',
   slotDetailTitle: 'Detail slot',
+  slotDetailShortcut: 'Detail slot',
+  renameHint: 'klik dua kali untuk ganti nama',
   slotSessionStatus: 'Status sesi',
   slotLastOpened: 'Terakhir dibuka',
   slotVpsRoute: 'Jalur VPS',
@@ -919,6 +923,8 @@ const en: Dict = {
   slotMarkedLoggedIn: 'Account marked as logged in.',
   slotMarkedLoggedOut: 'Account marked as not logged in.',
   slotDetailTitle: 'Slot detail',
+  slotDetailShortcut: 'Slot detail',
+  renameHint: 'double-click to rename',
   slotSessionStatus: 'Session status',
   slotLastOpened: 'Last opened',
   slotVpsRoute: 'VPS route',

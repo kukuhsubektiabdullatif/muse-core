@@ -8,6 +8,8 @@ type Props = {
   accounts: Account[]
   /** Account ids that currently have an open Muse window or tab. */
   openIds: Set<string>
+  /** Account shown/active in the main view (highlighted card). */
+  activeId?: string | null
   /** Account to open the detail for (jump from the session monitor). */
   focusId?: string | null
   onFocusConsumed?: () => void
@@ -15,8 +17,16 @@ type Props = {
   /** "+ Add account" now lives inside this panel (sidebar cards removed). */
   onAdd: () => void
   adding: boolean
+  /** Card click: open the account (tab / focus). */
   onShow: (id: string) => void
+  /** ⧉: standalone Muse window. */
   onOpenWindow: (id: string) => void
+  /** ✕ / detail delete: asks for confirmation (parent owns the dialog). */
+  onRemove: (id: string) => void
+  /** ☾/☀: sleep/wake the account's views. */
+  onToggleSleep: (id: string) => void
+  /** Inline rename (double-click name / ✎). */
+  onCommitEdit: (id: string, label: string) => void
   onClose: () => void
 }
 
@@ -55,6 +65,7 @@ function effectiveStatus(account: Account): SlotStatus {
 export function SlotPanel({
   accounts,
   openIds,
+  activeId,
   focusId,
   onFocusConsumed,
   onAccounts,
@@ -62,6 +73,9 @@ export function SlotPanel({
   adding,
   onShow,
   onOpenWindow,
+  onRemove,
+  onToggleSleep,
+  onCommitEdit,
   onClose
 }: Props): JSX.Element {
   const { t, lang } = useI18n()
@@ -73,6 +87,9 @@ export function SlotPanel({
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [draftName, setDraftName] = useState('')
+  /** Inline rename on a card/row (same interaction the sidebar card had). */
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editLabel, setEditLabel] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
 
   const selected = useMemo(
@@ -213,9 +230,90 @@ export function SlotPanel({
       >
         {image ? <img src={image} alt={account.label} /> : <span>{initialOf(account.label)}</span>}
         {account.focal ? <span className="slot-focal-badge" title={t.slotFocalTitle}>★</span> : null}
+        {account.unread > 0 ? (
+          <span className={`slot-unread-badge ${account.unread > 99 ? 'wide' : ''}`} title={t.unreadTooltip(account.unread)}>
+            {account.unread > 99 ? '99+' : account.unread}
+          </span>
+        ) : null}
       </span>
     )
   }
+
+  const startInlineEdit = (account: Account, event: React.MouseEvent): void => {
+    event.stopPropagation()
+    setEditingId(account.id)
+    setEditLabel(account.label)
+  }
+
+  const commitInlineEdit = async (account: Account): Promise<void> => {
+    const next = editLabel.trim()
+    setEditingId(null)
+    if (!next || next === account.label) return
+    await apply(account.id, { label: next }, t.slotNameSaved)
+    onCommitEdit(account.id, next)
+  }
+
+  /** Card/row actions shared by grid and list: sleep/wake, window, rename, delete. */
+  const renderCardActions = (account: Account): JSX.Element => (
+    <div className="slot-card-actions" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        title={account.asleep ? t.wake : t.sleep}
+        aria-label={account.asleep ? t.wake : t.sleep}
+        className={account.asleep ? 'awake' : ''}
+        onClick={() => onToggleSleep(account.id)}
+      >
+        {account.asleep ? '☀' : '☾'}
+      </button>
+      <button type="button" title={t.rename} aria-label={t.rename} onClick={(e) => startInlineEdit(account, e)}>
+        ✎
+      </button>
+      <button type="button" title={t.openWindow} aria-label={t.openWindow} onClick={() => onOpenWindow(account.id)}>
+        ⧉
+      </button>
+      <button type="button" title={t.slotDetailShortcut} aria-label={t.slotDetailShortcut} onClick={() => setSelectedId(account.id)}>
+        ⋯
+      </button>
+      <button type="button" title={t.removeAccount} aria-label={t.removeAccount} className="danger" onClick={() => onRemove(account.id)}>
+        ✕
+      </button>
+    </div>
+  )
+
+  /** Inline editable name (double-click / ✎) used by grid and list. */
+  const renderName = (account: Account, className: string): JSX.Element => {
+    if (editingId === account.id) {
+      return (
+        <input
+          className={`slot-name-input ${className}`}
+          value={editLabel}
+          maxLength={60}
+          autoFocus
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onChange={(e) => setEditLabel(e.target.value)}
+          onKeyDown={(e) => {
+            e.stopPropagation()
+            if (e.key === 'Enter') void commitInlineEdit(account)
+            if (e.key === 'Escape') setEditingId(null)
+          }}
+          onBlur={() => void commitInlineEdit(account)}
+        />
+      )
+    }
+    return (
+      <div
+        className={className}
+        title={`${account.label} — ${t.renameHint}`}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => startInlineEdit(account, e)}
+      >
+        {account.label}
+      </div>
+    )
+  }
+
+  const openDetail = (account: Account): void => setSelectedId(account.id)
 
   return (
     <section className="slot-panel" aria-label={t.slotTitle}>
@@ -301,19 +399,26 @@ export function SlotPanel({
                     key={account.id}
                     role="button"
                     tabIndex={0}
-                    className={`slot-card ${selected?.id === account.id ? 'selected' : ''} ${account.asleep ? 'asleep' : ''}`}
-                    onClick={() => setSelectedId(account.id)}
-                    onDoubleClick={() => onShow(account.id)}
+                    className={`slot-card ${account.id === activeId ? 'active' : ''} ${selected?.id === account.id ? 'selected' : ''} ${account.asleep ? 'asleep' : ''}`}
+                    onClick={() => {
+                      if (editingId !== account.id) onShow(account.id)
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') setSelectedId(account.id)
+                      if (e.key === 'Enter' && editingId !== account.id) onShow(account.id)
                     }}
                   >
                     {renderAvatar(account, 'lg')}
                     <div className="slot-card-main">
-                      <div className="slot-card-name" title={account.label}>
-                        {account.label}
+                      {renderName(account, 'slot-card-name')}
+                      <div className="slot-card-badges">
+                        <span className={`slot-status s-${status}`}>{statusLabel(status)}</span>
+                        <span
+                          className={`slot-status-dot ${account.asleep ? 'sleep' : account.loggedIn ? 'on' : 'off'}`}
+                          title={
+                            account.asleep ? t.asleepStatus : account.loggedIn ? t.statusLoggedIn : t.statusLoggedOut
+                          }
+                        />
                       </div>
-                      <span className={`slot-status s-${status}`}>{statusLabel(status)}</span>
                       <div className="slot-card-route">
                         {account.proxyId ? t.slotViaProxy : t.slotViaDirect}
                         {account.lastOpenedAt ? ` · ${fmtTime(account.lastOpenedAt)}` : ''}
@@ -329,6 +434,7 @@ export function SlotPanel({
                     >
                       ★
                     </button>
+                    {renderCardActions(account)}
                   </div>
                 )
               })}
@@ -340,14 +446,13 @@ export function SlotPanel({
                 return (
                   <div
                     key={account.id}
-                    className={`slot-row ${selected?.id === account.id ? 'selected' : ''}`}
-                    onClick={() => setSelectedId(account.id)}
-                    onDoubleClick={() => onShow(account.id)}
+                    className={`slot-row ${account.id === activeId ? 'active' : ''} ${selected?.id === account.id ? 'selected' : ''} ${account.asleep ? 'asleep' : ''}`}
+                    onClick={() => {
+                      if (editingId !== account.id) onShow(account.id)
+                    }}
                   >
                     {renderAvatar(account, 'sm')}
-                    <span className="slot-row-name" title={account.label}>
-                      {account.label}
-                    </span>
+                    {renderName(account, 'slot-row-name')}
                     <span className={`slot-status s-${status}`}>{statusLabel(status)}</span>
                     <span className="slot-row-route">{account.proxyId ? t.slotViaProxy : t.slotViaDirect}</span>
                     <span className="slot-row-opened">{fmtTime(account.lastOpenedAt)}</span>
@@ -361,6 +466,7 @@ export function SlotPanel({
                     >
                       ★
                     </button>
+                    {renderCardActions(account)}
                   </div>
                 )
               })}
@@ -586,6 +692,9 @@ export function SlotPanel({
               <button type="button" className="modal-btn ghost" disabled={busy} onClick={() => onOpenWindow(selected.id)}>
                 {t.openWindow}
               </button>
+              <button type="button" className="modal-btn ghost" disabled={busy} onClick={() => onToggleSleep(selected.id)}>
+                {selected.asleep ? t.wake : t.sleep}
+              </button>
               <button
                 type="button"
                 className="modal-btn danger"
@@ -594,9 +703,7 @@ export function SlotPanel({
                 onClick={() => {
                   if (openIds.has(selected.id)) return
                   setSelectedId(null)
-                  window.muse.removeAccount(selected.id).then(async () => {
-                    onAccounts(await window.muse.listAccounts())
-                  })
+                  onRemove(selected.id)
                 }}
               >
                 {t.slotDelete}

@@ -279,6 +279,12 @@ docking seperti Proxy pool/VPS/Akun).
   Register) — membuat akun + popup koneksi seperti sebelumnya; popup koneksi,
   Change IP, dan konfirmasi sekarang dipusatkan di area konten
   (`.content-overlay`).
+- **Logika kartu sidebar dipulihkan di kartu panel Accounts** (sempat hilang
+  saat `AccountItem.tsx` dihapus): klik kartu = buka akun (highlight kartu
+  aktif), tombol tidur/bangunkan (☾/☀), badge unread + titik status
+  online/offline/tidur, rename inline (dobel-klik / ✎, Enter/blur simpan,
+  Esc batal), buka jendela (⧉), detail slot (⋯), hapus (✕) dengan dialog
+  konfirmasi; tombol yang sama juga ada di tampilan Daftar dan di detail slot.
 
 - **Versi aplikasi**: versi Tauri sekarang **0.3.0** (lanjutan dari Electron
   terakhir 0.2.0 di `muse-core-bak/package.json`): `package.json`,
