@@ -126,7 +126,24 @@ export function Sidebar({
       </button>
 
       <UpdateBadge />
+      <SidebarVersion />
     </aside>
+  )
+}
+
+/** App version label at the bottom of the sidebar (fitur #5: Versi aplikasi). */
+function SidebarVersion(): JSX.Element {
+  const [version, setVersion] = useState('')
+  useEffect(() => {
+    window.muse
+      .getVersion()
+      .then(setVersion)
+      .catch(() => undefined)
+  }, [])
+  return (
+    <div className="sidebar-version" title={`Musecore ${version ? `v${version}` : ''}`}>
+      Musecore {version ? `v${version}` : ''}
+    </div>
   )
 }
 

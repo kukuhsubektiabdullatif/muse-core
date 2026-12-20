@@ -266,3 +266,12 @@ docking seperti Proxy pool/VPS/Akun).
   urutan aktivitas, filter, cari, Ctrl+F, toggle dipantau, lompat ke detail
   slot, buka tab, `accounts_monitored`/`accounts_open_ids`, urutan naik setelah
   dibuka, screenshot).
+
+# Fitur #5 — Lain-lain (status)
+
+- **Versi aplikasi**: `SidebarVersion` di bawah sidebar ("Musecore v0.1.0") +
+  About di Pengaturan + judul jendela (`Musecore 0.1.0`). Selesai.
+- **Periksa pembaruan in-app dari GitHub Releases** (banner Download / Nanti /
+  Lewati versi) — belum dikerjakan; auto-update masih OFF.
+- **Shortcut Ctrl/Cmd+1–4 pindah tab dashboard** — belum dikerjakan.
+- **Ctrl/Cmd+F cari** — sudah ada di layar Akun dan Monitor sesi (fitur #3/#4).

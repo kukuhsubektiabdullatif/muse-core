@@ -3115,3 +3115,14 @@ html.views-hidden .slot-panel {
 .monitor-panel .slot-toolbar {
   flex-wrap: wrap;
 }
+
+/* ---------- Sidebar: version label ---------- */
+.sidebar-version {
+  padding: 0 10px 10px;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  opacity: 0.75;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
