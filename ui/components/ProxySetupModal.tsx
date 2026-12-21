@@ -58,6 +58,8 @@ export function ProxySetupModal({
   const [lock, setLock] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** Progress line while Connect runs (VPS tunnel connect). */
+  const [status, setStatus] = useState<string | null>(null)
   const [tz, setTz] = useState('')
   const [vpsOn, setVpsOn] = useState(false)
   const [vpsPick, setVpsPickState] = useState('')
@@ -168,6 +170,7 @@ export function ProxySetupModal({
       onAssigned()
       const st = statuses[prof.id]?.state ?? 'off'
       if (st !== 'online') {
+        setStatus(t.changeIpConnectingVps(prof.name))
         try {
           await window.muse.connectVps(prof.id)
         } catch (err) {
@@ -202,11 +205,13 @@ export function ProxySetupModal({
     }
     setBusy(true)
     setError(null)
+    setStatus(null)
     try {
       const vpsError = await applyVpsRoute()
       if (vpsError) {
         setError(vpsError)
         setBusy(false)
+        setStatus(null)
         return
       }
       if (chosen) onConfirm(chosen.id, lock)
@@ -214,6 +219,7 @@ export function ProxySetupModal({
     } catch (err) {
       setError(String(err))
       setBusy(false)
+      setStatus(null)
     }
   }
 
@@ -349,6 +355,13 @@ export function ProxySetupModal({
           options={tzOptions}
         />
 
+        {busy && status ? (
+          <div className="route-check-loading change-ip-status" role="status">
+            <span className="route-check-spinner" aria-hidden="true" />
+            {status}
+          </div>
+        ) : null}
+
         {error ? <div className="modal-hint modal-error popup-error">{error}</div> : null}
 
         <div className="modal-actions popup-footer-actions">
@@ -366,7 +379,7 @@ export function ProxySetupModal({
             disabled={busy}
             onClick={() => void connect()}
           >
-            {t.connect}
+            {busy ? t.connectBusy : t.connect}
           </button>
         </div>
       </div>

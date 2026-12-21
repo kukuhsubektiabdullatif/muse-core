@@ -523,6 +523,11 @@ async fn accounts_show(app: AppHandle, id: String) -> Result<String, String> {
     }
     // `tabs::open` pushes tabs:changed + accounts:active-changed and clears unread.
     crate::route::gate_for(&app, &id)?;
+    // The hidden monitor view shares this account's profile folder: stop it
+    // before the tab view opens (it would otherwise race for the folder).
+    if let Some(monitor) = app.try_state::<monitor::Monitor>() {
+        monitor.inner().stop_account_and_wait(&app, &id).await;
+    }
     let tab = tabs::open(&app, &id).await?;
     // "Terakhir dibuka" for the account slot detail.
     let opened = {
@@ -913,7 +918,13 @@ async fn accounts_change_proxy(
 
     reopen_on_new_route(&app, &id).await?;
     if let Some(proxy) = proxy_id.as_deref() {
-        let _ = run_probe_entry(&app, proxy).await;
+        // Probe the new entry in the background: the route is already applied
+        // and the popup should close without waiting on the lookup services.
+        let probe_app = app.clone();
+        let probe_id = proxy.to_string();
+        tauri::async_runtime::spawn(async move {
+            let _ = run_probe_entry(&probe_app, &probe_id).await;
+        });
     }
     let account = {
         let accounts = app.state::<Accounts>();
@@ -929,8 +940,13 @@ async fn accounts_change_proxy(
 /// Only things that exist (or can be recreated for an account that still has
 /// a tab) are touched; accounts with nothing open stay untouched.
 pub async fn close_views_for_route(app: &AppHandle, account_ids: &[String]) {
-    if let Some(monitor) = app.try_state::<monitor::Monitor>() {
-        monitor.destroy_all(app);
+    let monitor = app
+        .try_state::<monitor::Monitor>()
+        .map(|state| state.inner().clone());
+    if let Some(monitor) = &monitor {
+        for id in account_ids {
+            monitor.stop_account_and_wait(app, id).await;
+        }
     }
     for id in account_ids {
         let labels = app
@@ -970,7 +986,19 @@ async fn close_one_window(app: &AppHandle, label: &str) {
 async fn reopen_account_views(app: &AppHandle, id: &str) -> Result<Option<String>, String> {
     let had_windows = !accounts_open_windows(app.clone(), id.to_string()).is_empty();
     let had_tab = app.try_state::<tabs::Tabs>().is_some_and(|tabs| tabs.tab_for(id).is_some());
+    // The hidden monitor view shares the account's profile folder (and was
+    // born on the old route): stop it before touching the account's views, and
+    // let the monitor restart it on the new route afterwards.
+    let monitor = app
+        .try_state::<monitor::Monitor>()
+        .map(|state| state.inner().clone());
+    if let Some(monitor) = &monitor {
+        monitor.stop_account_and_wait(app, id).await;
+    }
     if !had_windows && !had_tab {
+        if let Some(monitor) = &monitor {
+            monitor.start(app);
+        }
         return Ok(None);
     }
     // A blocked account ("Wajib lewat VPS", its bound VPS profile offline)
@@ -994,6 +1022,9 @@ async fn reopen_account_views(app: &AppHandle, id: &str) -> Result<Option<String
     if !allowed {
         if had_tab {
             tabs::block_account(app, id);
+        }
+        if let Some(monitor) = &monitor {
+            monitor.start(app);
         }
         return Ok(None);
     }
@@ -1030,9 +1061,9 @@ async fn reopen_account_views(app: &AppHandle, id: &str) -> Result<Option<String
                 .unwrap_or(None);
             tabs::recreate_views(app, id, args);
         }
-        if let Some(monitor) = app.try_state::<monitor::Monitor>() {
-            monitor.inner().reload_account(app, id);
-        }
+    }
+    if let Some(monitor) = &monitor {
+        monitor.start(app);
     }
     if had_windows {
         schedule_accounts_open(app, id);

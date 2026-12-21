@@ -64,6 +64,8 @@ export function ChangeProxyModal({
   const [lock, setLock] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** Progress line while Connect runs (VPS tunnel connect / proxy probe). */
+  const [status, setStatus] = useState<string | null>(null)
   const [tz, setTz] = useState(currentTimezone)
   const [vpsOn, setVpsOn] = useState(!!currentVpsId)
   const [vpsPick, setVpsPick] = useState<string>(currentVpsId ?? '')
@@ -79,6 +81,7 @@ export function ChangeProxyModal({
     setVpsOn(!!currentVpsId)
     setVpsPick(currentVpsId ?? '')
     setError(null)
+    setStatus(null)
   }, [accountId, currentVpsId])
 
   useEffect(() => {
@@ -175,22 +178,30 @@ export function ChangeProxyModal({
       if (!prof) return t.changeVpsPick
       if (prof.lockAt && prof.lockAt !== accountId) return t.changeVpsHeld
       if (vpsLock && prof.dipakaiOleh.some((a) => a !== accountId)) return t.changeVpsSharedLockBlocked
-      const res = await window.muse.assignAccountVps(accountId, prof.id, vpsLock)
-      if (!res.ok) {
-        return res.reason === 'held'
-          ? t.changeVpsHeld
-          : res.reason === 'missing-vps'
-            ? t.changeVpsEmpty
-            : t.changeVpsPick
+      // Same profile + same lock: nothing to re-assign (re-assigning would
+      // close and reopen the account's views for no reason).
+      const sameBinding = currentVpsId === prof.id && vpsLock === (prof.lockAt === accountId)
+      if (!sameBinding) {
+        const res = await window.muse.assignAccountVps(accountId, prof.id, vpsLock)
+        if (!res.ok) {
+          return res.reason === 'held'
+            ? t.changeVpsHeld
+            : res.reason === 'missing-vps'
+              ? t.changeVpsEmpty
+              : t.changeVpsPick
+        }
+        onVps(res.vps)
+        onAssigned()
       }
-      onVps(res.vps)
-      onAssigned()
       if ((statuses[prof.id]?.state ?? 'off') !== 'online') {
+        // SSH tunnel connect can take several seconds: tell the user what is
+        // happening instead of leaving the popup silently disabled.
+        setStatus(t.changeIpConnectingVps(prof.name))
         try {
           await window.muse.connectVps(prof.id)
         } catch (err) {
           onStatuses()
-          onVps(await window.muse.getVps().catch(() => res.vps))
+          onVps(await window.muse.getVps().catch(() => vps))
           return String(err)
         }
         onStatuses()
@@ -212,23 +223,28 @@ export function ChangeProxyModal({
     if (nextId && !options.some((e) => e.id === nextId)) return
     setBusy(true)
     setError(null)
+    setStatus(null)
     try {
       const vpsError = await applyVpsRoute()
       if (vpsError) {
         setError(vpsError)
         setBusy(false)
+        setStatus(null)
         return
       }
+      setStatus(t.changeIpApplying)
       const res = await window.muse.changeAccountProxy(accountId, nextId, nextLock)
       if (!res.ok) {
         setError(res.reason === 'held' ? t.popupHeld : res.reason === 'unreachable' ? t.changeIpFailed : t.changeIpMissing)
         setBusy(false)
+        setStatus(null)
         return
       }
       onDone(res)
     } catch {
       setError(t.changeIpFailed)
       setBusy(false)
+      setStatus(null)
     }
   }
 
@@ -340,6 +356,13 @@ export function ChangeProxyModal({
           options={tzOptions}
         />
 
+        {busy && status ? (
+          <div className="route-check-loading change-ip-status" role="status">
+            <span className="route-check-spinner" aria-hidden="true" />
+            {status}
+          </div>
+        ) : null}
+
         {error ? <div className="modal-hint modal-error popup-error">{error}</div> : null}
 
         <div className="modal-actions popup-footer-actions">
@@ -354,12 +377,16 @@ export function ChangeProxyModal({
           <button
             type="button"
             className="modal-btn primary"
-            disabled={busy || (proxyOn && !chosen)}
+            disabled={busy}
             onClick={() => {
-              if (chosen) void run(chosen.id, lock)
+              if (proxyOn && !chosen) {
+                setError(t.popupPickHint)
+                return
+              }
+              void run(chosen?.id ?? null, lock)
             }}
           >
-            {t.connect}
+            {busy ? t.connectBusy : t.connect}
           </button>
         </div>
       </div>

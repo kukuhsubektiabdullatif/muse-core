@@ -103,6 +103,9 @@ export type Dict = {
   vpsRouteLabel: string
   nextWithoutProxyVps: string
   connect: string
+  connectBusy: string
+  changeIpConnectingVps: (name: string) => string
+  changeIpApplying: string
   popupProxyOff: string
   popupProxyOffHint: string
   routeCheckTitle: string
@@ -505,6 +508,9 @@ const id: Dict = {
   vpsRouteLabel: 'Rute VPS',
   nextWithoutProxyVps: 'Lanjut tanpa proxy/VPS',
   connect: 'Connect',
+  connectBusy: 'Menghubungkan...',
+  changeIpConnectingVps: (name) => `Menyambungkan VPS ${name}...`,
+  changeIpApplying: 'Mengganti IP dan mengecek koneksi...',
   popupProxyOff: 'Koneksi langsung (tanpa proxy)',
   popupProxyOffHint: 'Toggle proxy mati: akun ini tidak memakai proxy pool.',
   routeCheckTitle: 'Cek koneksi sebelum buka Muse',
@@ -903,6 +909,9 @@ const en: Dict = {
   vpsRouteLabel: 'VPS route',
   nextWithoutProxyVps: 'Next without proxy/VPS',
   connect: 'Connect',
+  connectBusy: 'Connecting...',
+  changeIpConnectingVps: (name) => `Connecting VPS ${name}...`,
+  changeIpApplying: 'Applying new IP and checking the connection...',
   popupProxyOff: 'Direct connection (no proxy)',
   popupProxyOffHint: 'Proxy toggle is off: this account does not use a pool proxy.',
   routeCheckTitle: 'Connection check before opening Muse',

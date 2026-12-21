@@ -433,6 +433,9 @@ export function App(): JSX.Element {
       setChangeIp(null)
       void res
       await refresh()
+      // Show the result right away: the route check dialog re-reads the exit
+      // IP / location / timezone through the new route (and offers Open Muse).
+      if (changeIp) setRouteCheck(changeIp)
     },
     [refresh, changeIp]
   )

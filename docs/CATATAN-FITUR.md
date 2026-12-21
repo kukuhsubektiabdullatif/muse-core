@@ -673,3 +673,54 @@ Perbaikan:
   konfirmasi, satu klik Hapus -> kartu langsung hilang (~0.3 dtk), monitor
   berhenti, folder sesi terhapus di latar, tanpa error stderr; data uji
   dipulihkan.
+
+## Perbaikan popup Change IP: Connect tanpa umpan balik (temuan user)
+
+Keluhan: klik akun yang sudah login (muncul cek rute dengan lokasi Jakarta),
+lalu Ganti IP -> Connect: tidak ada output dan popup hilang tanpa hasil.
+
+Penyebab:
+1. Connect di popup Change IP bisa menunggu lama (menyambung tunnel SSH VPS
+   bisa belasan detik, lalu `accounts_change_proxy` mem-probe proxy baru
+   secara sinkron sebelum menjawab) sementara popup hanya menonaktifkan tombol
+   tanpa pesan progres apa pun; setelah selesai popup langsung menutup tanpa
+   memperlihatkan hasil IP/lokasi baru.
+2. `applyVpsRoute` di popup Change IP selalu memanggil `assignAccountVps`
+   meskipun profil VPS + lock tidak berubah, sehingga view akun ditutup dan
+   dibuka ulang tanpa perlu.
+3. `close_views_for_route` mematikan SEMUA view monitor (bukan hanya akun
+   yang terdampak), dan view monitor yang lahir bersamaan dengan view tab
+   akun saling berebut folder profil WebView2 yang sama (error
+   `HRESULT(0x8007139F)`, monitor gagal dibuat).
+
+Perbaikan:
+- **Progres di popup** (`ChangeProxyModal.tsx`, `ProxySetupModal.tsx`,
+  `i18n.ts`): saat Connect berjalan muncul baris spinner + status
+  ("Menyambungkan VPS <nama>...", "Mengganti IP dan mengecek koneksi..."),
+  tombol berubah "Menghubungkan...". Connect sekarang selalu aktif dan
+  menampilkan pesan "Pilih proxy dari pool..." bila proxy on tanpa pilihan.
+- **Hasil langsung terlihat** (`App.tsx` `finishChangeIp`): setelah Change IP
+  sukses, dialog cek rute langsung dibuka untuk akun itu sehingga IP keluar /
+  lokasi / zona waktu baru (mis. US - Los Angeles) tampil dan tinggal klik
+  **Buka Muse**; ingatan konfirmasi rute akun tetap dihapus.
+- **Tidak re-assign binding yang sama** (`ChangeProxyModal.tsx`): kalau profil
+  VPS + status lock sama dengan yang sudah terpasang, `assignAccountVps`
+  dilewati (tidak menutup/buka view akun tanpa perlu).
+- **Probe setelah Change IP di latar** (`main.rs` `accounts_change_proxy`):
+  probe entry pool baru dijalankan di task terpisah sehingga command langsung
+  menjawab dan popup cepat tertutup.
+- **Monitor vs tab tidak berebut folder profil** (`main.rs`, `monitor.rs`):
+  `accounts_show` dan `reopen_account_views` menghentikan view monitor akun
+  itu dulu (`stop_account_and_wait`), `close_views_for_route` hanya
+  menghentikan monitor akun yang terdampak, `Monitor::spawn` menunggu folder
+  profil dilepas (`wait_profile_released` 8 dtk) sebelum membuat view, dan
+  bila view monitor gagal dibuat, entry dibuang lalu dicoba ulang (retry).
+- ✓ `cargo test` (92 lulus) · `npm run build` · smoke CDP: klik Bejo -> cek
+  rute "Direct · 192.0.2.33 · Indonesia (ID) — Jakarta" -> Change IP -> pilih
+  proxy pool -> Connect: popup menampilkan "Menyambungkan VPS Singapore..." lalu
+  "Mengganti IP dan mengecek koneksi...", popup tertutup dan dialog cek rute
+  muncul dengan "VPS: Singapore · 203.0.113.57 · Singapore (SG) — Singapore";
+  skenario VPS dimatikan: cek rute muncul "Proxy pool: 198.51.100.10:26618 ·
+  198.51.100.20 · United States (US) — Los Angeles · New York (UTC-5)"; Buka
+  Muse membuka tab aktif, monitor berhenti saat tab terbuka, tanpa error
+  stderr; data uji dipulihkan.

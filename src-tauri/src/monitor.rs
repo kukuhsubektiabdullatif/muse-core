@@ -215,6 +215,7 @@ impl Monitor {
             pool.upstream(pid)
         });
         let data_dir = windows.profile_dir(&account.partition);
+        let account_partition = account.partition.clone();
         let url = if account.last_url.trim().is_empty() {
             "https://muse.ai".to_string()
         } else {
@@ -248,8 +249,46 @@ impl Monitor {
                 monitor.remove_entry(&account_id);
                 return;
             }
+            // The view uses the account's profile folder: wait until the
+            // previous WebView2 on it (closed monitor/tab) really let go, or
+            // the creation fails with ERROR_INVALID_STATE.
+            if let Some(windows) = app_for_args.try_state::<AccountWindows>() {
+                let _ = windows.wait_profile_released(&account_partition, 8000).await;
+            }
+            if stop.load(Ordering::SeqCst) || !monitor.is_wanted(&app_for_args, &account_id) {
+                monitor.remove_entry(&account_id);
+                return;
+            }
             let spec = ExtraViewSpec { label: label_clone.clone(), url, data_dir, args };
             spawn_extra_view(&app_for_args, spec);
+            // Creation is async: if the view never appears (failed), drop the
+            // entry and retry once later so the account is not left unmonitored.
+            {
+                let check_app = app_for_args.clone();
+                let check_label = label_clone.clone();
+                let check_monitor = monitor.clone();
+                let check_id = account_id.clone();
+                let check_stop = stop.clone();
+                tauri::async_runtime::spawn(async move {
+                    for _ in 0..20 {
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                        if check_stop.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        if check_app.get_webview(&check_label).is_some() {
+                            return;
+                        }
+                    }
+                    if check_stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    check_monitor.remove_entry(&check_id);
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    if !check_stop.load(Ordering::SeqCst) && check_monitor.is_wanted(&check_app, &check_id) {
+                        check_monitor.start(&check_app);
+                    }
+                });
+            }
             crate::notifications::watch_muse_messages(&app_for_args, &label_clone, &account_id);
             // Periodic re-navigation so the hidden tab keeps receiving replies.
             let app_reload = app_for_args.clone();
