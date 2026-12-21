@@ -407,10 +407,13 @@ async fn accounts_remove(app: AppHandle, id: String) -> Result<(), String> {
         return Ok(());
     };
 
+    // Stop the account's hidden monitor view first: it shares the account's
+    // profile folder, so leaving it open kept WebView2 holding the folder.
+    if let Some(monitor) = app.try_state::<monitor::Monitor>() {
+        monitor.inner().stop_account_and_wait(&app, &id).await;
+    }
     close_account_windows(&app, &id).await;
-    tabs::close_for_account(&app, &id);
-    let windows = app.state::<AccountWindows>();
-    windows.wait_profile_released(&account.partition, 5000).await;
+    tabs::close_for_account_and_wait(&app, &id).await;
 
     {
         let accounts = app.state::<Accounts>();
@@ -435,14 +438,6 @@ async fn accounts_remove(app: AppHandle, id: String) -> Result<(), String> {
         vps.0.lock().expect("vps store poisoned").release_account(&id);
     }
 
-    if windows::wipe_profile(windows.sessions_dir(), &account.partition).is_err() {
-        // A handle may still linger for a moment; give it a little longer
-        // before reporting the folder as left behind.
-        windows.wait_profile_released(&account.partition, 3000).await;
-        if windows::wipe_profile(windows.sessions_dir(), &account.partition).is_err() {
-            eprintln!("[musecore] profil akun tidak bisa dihapus: {}", account.partition);
-        }
-    }
     notify_list_changed(&app);
     // Electron: show the first remaining account, else tell the UI there is no
     // active account.
@@ -457,6 +452,25 @@ async fn accounts_remove(app: AppHandle, id: String) -> Result<(), String> {
     } else {
         let _ = app.emit("accounts:active-changed", Option::<String>::None);
     }
+    // Wipe the profile folder in the background: WebView2 can hold its files
+    // for a moment (or until its browser process exits), and the user should
+    // not wait on that to see the account gone. Retry until it is really gone.
+    let wipe_app = app.clone();
+    let wipe_partition = account.partition.clone();
+    tauri::async_runtime::spawn(async move {
+        for attempt in 0..80 {
+            let sessions = wipe_app.state::<AccountWindows>().sessions_dir().to_path_buf();
+            match windows::wipe_profile(&sessions, &wipe_partition) {
+                Ok(()) => return,
+                Err(e) => {
+                    if attempt == 79 {
+                        eprintln!("[musecore] profil akun tidak bisa dihapus: {wipe_partition}: {e}");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+            }
+        }
+    });
     Ok(())
 }
 
@@ -724,8 +738,11 @@ async fn accounts_cancel(app: AppHandle, id: String) -> Result<(), String> {
         // A confirmed account is never cancelled from the popup.
         return Ok(());
     }
+    if let Some(monitor) = app.try_state::<monitor::Monitor>() {
+        monitor.inner().stop_account_and_wait(&app, &id).await;
+    }
     close_account_windows(&app, &id).await;
-    tabs::close_for_account(&app, &id);
+    tabs::close_for_account_and_wait(&app, &id).await;
     {
         let accounts = app.state::<Accounts>();
         accounts

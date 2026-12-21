@@ -365,9 +365,18 @@ export function App(): JSX.Element {
   const commitDelete = useCallback(async () => {
     if (!del) return
     const id = del.id
-    // Close the dialog right away: waiting on the profile wipe can leave a
-    // stale modal on screen.
+    // Close the dialog and drop the card right away: closing the account's
+    // WebView2 views and wiping its profile can take a moment, and waiting for
+    // that made the card look like it was not deleted (needed a second click).
     setDel(null)
+    setAccounts((prev) => prev.filter((a) => a.id !== id))
+    setActiveId((prev) => (prev === id ? null : prev))
+    setRouteConfirmed((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
     try {
       await window.muse.removeAccount(id)
     } finally {

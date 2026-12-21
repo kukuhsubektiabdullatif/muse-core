@@ -1657,6 +1657,29 @@ pub fn close_for_account(app: &AppHandle, account_id: &str) {
     }
 }
 
+/// Closes every tab of an account and waits until their WebView2 views are
+/// really gone (a closing view keeps the account's profile folder locked for
+/// a moment; wiping it too early fails and leaves the folder behind).
+pub async fn close_for_account_and_wait(app: &AppHandle, account_id: &str) {
+    let Some(tabs) = app.try_state::<Tabs>() else {
+        return;
+    };
+    let ids: Vec<String> = {
+        let store = tabs.tabs.lock().expect("tabs poisoned");
+        store.iter().filter(|t| t.account_id == account_id).map(|t| t.id.clone()).collect()
+    };
+    close_for_account(app, account_id);
+    if ids.is_empty() {
+        return;
+    }
+    for _ in 0..80 {
+        if ids.iter().all(|id| find_view(app, id).is_none()) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 /// Clears the unread badge for an account (it is now being viewed).
 /// Mirrors Electron's clearUnreadForAccount: if account.unread > 0, sets to 0 and emits accounts:changed.
 fn clear_unread_for_account(app: &AppHandle, account_id: &str) {

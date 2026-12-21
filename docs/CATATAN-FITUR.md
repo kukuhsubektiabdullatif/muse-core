@@ -637,3 +637,39 @@ Perilaku popup Tambah/Edit VPS sekarang:
   profil tersimpan; edit profil + port mati → merah, port benar → hijau lagi;
   mode SSH ke port mati → merah "Connection refused" tanpa meninggalkan profil
   atau folder askpass; data uji dipulihkan dari backup.
+
+## Perbaikan hapus akun dari kartu (temuan user: akun aktif harus 2x klik)
+
+Keluhan: tombol hapus (X) di kartu akun terasa harus diklik dua kali / kartu
+tidak langsung hilang saat akun yang sedang aktif (punya tab/view Muse).
+
+Penyebab:
+1. `accounts_remove` menutup view akun lalu menunggu profile WebView2 lepas
+   (sampai 5 detik) sebelum menghapus record, sehingga UI baru berubah setelah
+   proses itu selesai; selagi menunggu dialog sudah tertutup dan kartu masih
+   tampak -> terasa perlu klik kedua.
+2. View monitor latar (`monitor-<id>`) memakai folder profil yang sama dengan
+   akun; `accounts_remove` tidak menghentikannya lebih dulu sehingga folder
+   tidak bisa dihapus dan tetap tertinggal (mengunci pembukaan akun berikutnya).
+3. Tab ditutup lewat task async (20 ms) tanpa ditunggu sebelum wipe folder.
+
+Perbaikan:
+- `ui/App.tsx` (`commitDelete`): begitu tombol Hapus di dialog dikonfirmasi,
+  dialog ditutup dan kartu + `activeId` + ingatan route-check akun langsung
+  dibuang dari state (optimistic), lalu `accounts_remove` jalan di latar dan
+  daftar di-refresh.
+- `monitor.rs`: `Monitor::stop_account` (lepas entry, batalkan spawn tertunda,
+  tutup view `monitor-<id>`, lepas relay) dan `stop_account_and_wait`;
+  entry monitor didaftarkan sebelum view dibuat supaya stop saat spawn masih
+  menunggu relay tetap membatalkan.
+- `tabs.rs`: `close_for_account_and_wait` menunggu view tab benar-benar
+  hilang sebelum folder profil disentuh.
+- `main.rs` (`accounts_remove`, `accounts_cancel`): hentikan monitor dulu,
+  tutup jendela + tab (dengan menunggu), hapus record/binding, `notify_list_changed`
+  + buka akun berikutnya, baru wipe folder profil di task latar dengan retry
+  (80 x 250 ms) sampai berhasil.
+- ✓ `cargo test` (92 lulus) · `npm run build` · smoke CDP: akun login (Bejo,
+  punya view monitor) dan akun aktif dengan tab terbuka: satu klik X -> dialog
+  konfirmasi, satu klik Hapus -> kartu langsung hilang (~0.3 dtk), monitor
+  berhenti, folder sesi terhapus di latar, tanpa error stderr; data uji
+  dipulihkan.

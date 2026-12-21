@@ -75,25 +75,16 @@ impl Monitor {
 
         // Stop monitoring accounts that are gone, logged out, asleep, or now
         // open in a tab.
-        {
-            let mut entries = self.entries.lock().expect("monitor entries poisoned");
-            let stale: Vec<String> = entries
+        let stale: Vec<String> = {
+            let entries = self.entries.lock().expect("monitor entries poisoned");
+            entries
                 .keys()
                 .filter(|id| !wanted.iter().any(|a| &a.id == *id))
                 .cloned()
-                .collect();
-            for id in stale {
-                if let Some(entry) = entries.remove(&id) {
-                    entry.stop.store(true, Ordering::SeqCst);
-                }
-                crate::notifications::forget_view(&format!("monitor-{id}"));
-                if let Some(view) = app.get_webview(&format!("monitor-{id}")) {
-                    let _ = view.close();
-                }
-                if let Some(windows) = app.try_state::<AccountWindows>() {
-                    windows.stop_relay_if_idle(&id);
-                }
-            }
+                .collect()
+        };
+        for id in stale {
+            self.stop_account(app, &id);
         }
         // Cancel pending spawns that are no longer wanted.
         {
@@ -171,6 +162,45 @@ impl Monitor {
         !open_in_tab
     }
 
+    /// Stops one account's hidden monitor view right away (account deleted,
+    /// asleep, logged out or opened in a tab): drops the entry, cancels a
+    /// pending staggered spawn, forgets its notifications, closes its view
+    /// (which shares the account's profile folder) and frees its relay.
+    pub fn stop_account(&self, app: &AppHandle, account_id: &str) {
+        self.remove_entry(account_id);
+        let pending = self.pending.lock().expect("monitor pending poisoned").remove(account_id);
+        if let Some(stop) = pending {
+            stop.store(true, Ordering::SeqCst);
+        }
+        crate::notifications::forget_view(&format!("monitor-{account_id}"));
+        if let Some(view) = app.get_webview(&format!("monitor-{account_id}")) {
+            let _ = view.close();
+        }
+        if let Some(windows) = app.try_state::<AccountWindows>() {
+            windows.stop_relay_if_idle(account_id);
+        }
+    }
+
+    /// Stops an account's hidden view and waits until it is really gone
+    /// (deleting the account wipes its profile folder right after).
+    pub async fn stop_account_and_wait(&self, app: &AppHandle, account_id: &str) {
+        self.stop_account(app, account_id);
+        let label = format!("monitor-{account_id}");
+        for _ in 0..60 {
+            if app.get_webview(&label).is_none() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Drops one entry (its reload loop stops through the shared flag).
+    fn remove_entry(&self, account_id: &str) {
+        if let Some(entry) = self.entries.lock().expect("monitor entries poisoned").remove(account_id) {
+            entry.stop.store(true, Ordering::SeqCst);
+        }
+    }
+
     fn spawn(&self, app: &AppHandle, account: Account) {
         let label = format!("monitor-{}", account.id);
         if app.get_webview(&label).is_some() {
@@ -193,33 +223,35 @@ impl Monitor {
         let app_for_args = app.clone();
         let account_id = account.id.clone();
         let label_clone = label.clone();
+        // Register the entry before creating the view so `stop_account` (delete
+        // / sleep) cancels a spawn that is still waiting for its relay args.
+        let stop = Arc::new(AtomicBool::new(false));
+        self.entries
+            .lock()
+            .expect("monitor entries poisoned")
+            .insert(account_id.clone(), Entry { stop: stop.clone() });
+        let monitor = self.clone();
         tauri::async_runtime::spawn(async move {
             let Some(windows) = app_for_args.try_state::<AccountWindows>() else {
+                monitor.remove_entry(&account_id);
                 return;
             };
             let args = match windows.view_args(&app_for_args, &account_id, upstream).await {
                 Ok(args) => args,
                 Err(err) => {
                     eprintln!("[musecore] monitor relay: {err}");
+                    monitor.remove_entry(&account_id);
                     return;
                 }
             };
+            if stop.load(Ordering::SeqCst) || !monitor.is_wanted(&app_for_args, &account_id) {
+                monitor.remove_entry(&account_id);
+                return;
+            }
             let spec = ExtraViewSpec { label: label_clone.clone(), url, data_dir, args };
             spawn_extra_view(&app_for_args, spec);
             crate::notifications::watch_muse_messages(&app_for_args, &label_clone, &account_id);
             // Periodic re-navigation so the hidden tab keeps receiving replies.
-            let monitor = app_for_args
-                .try_state::<Monitor>()
-                .map(|state| state.inner().clone());
-            let Some(monitor) = monitor else {
-                return;
-            };
-            let stop = Arc::new(AtomicBool::new(false));
-            monitor
-                .entries
-                .lock()
-                .expect("monitor entries poisoned")
-                .insert(account_id.clone(), Entry { stop: stop.clone() });
             let app_reload = app_for_args.clone();
             let label_reload = label_clone.clone();
             let id_reload = account_id.clone();
