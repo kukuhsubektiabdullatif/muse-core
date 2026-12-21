@@ -570,3 +570,31 @@ Tiga perubahan atas permintaan user (setelah world time + auto-deteksi negara VP
   Change IP tetap memakai alur `changeAccountProxy` (probe + rollback) dan cek
   rute muncul lagi saat akun dibuka berikutnya; Buka Muse pada dialog tersedia
   untuk semua akun.
+
+## Perbaikan "Tes IP keluar" di form VPS (temuan user)
+
+Keluhan: tombol **Tes IP keluar** di popup Tambah VPS tidak mengeluarkan hasil.
+Penyebab: tombolnya dinonaktifkan selama profil belum punya status tunnel
+`online` (`disabled={busy || !selectedOnline}`) dan hasil hanya dirender
+sebagai status sekali tampil; klik saat tombol mati tidak memberi umpan balik.
+
+- **Tombol selalu aktif** (`VpsPanel.tsx`): ada status `exitBusy` sendiri,
+  label berubah "Mengecek IP keluar..." dan baris status tampil selama tes
+  berjalan; hasil sukses/gagal selalu muncul di popup (termasuk untuk profil
+  baru) sampai popup ditutup.
+- **Profil baru / SSH**: kalau profil belum tersimpan, form disimpan diam-diam
+  dulu (popup tetap terbuka, jadi tombol Tes IP keluar sekarang berarti profil
+  baru ikut tersimpan); untuk mode SSH tunnel disambungkan dulu baru IP keluar
+  dibaca lewat port SOCKS tunnel (prompt fingerprint tetap muncul bila perlu).
+- **Mode SOCKS5 / HTTP**: command baru `vps_test_exit_ip_draft` (`main.rs`)
+  membaca IP keluar langsung dari nilai form (host/port/user/password di form,
+  fallback ke secret tersimpan milik profil yang diedit) tanpa perlu tunnel
+  dulu; bila profil sudah tersimpan dan tes sukses, negara hasil deteksi ikut
+  disimpan (`set_detected_country` + `vps:state-changed` + re-apply timezone
+  akun terikat). Profil yang sedang online tetap memakai `vps_test_exit_ip`
+  lewat port tunnel.
+- ✓ `cargo test` (92 lulus) · `npm run build` · smoke CDP dengan proxy SOCKS5
+  lokal (exit SG): popup Tambah VPS mode SOCKS5 + host/port diisi → Tes IP
+  keluar menampilkan "Exit IP: 10.9.9.9 · SG", profil tersimpan + popup pindah
+  ke Edit tanpa tertutup, klik kedua tetap menampilkan hasil yang sama; profil
+  uji dihapus, `accounts.json`/`pool.json`/`settings.json` dipulihkan.
