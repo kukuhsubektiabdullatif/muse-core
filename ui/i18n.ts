@@ -100,6 +100,29 @@ export type Dict = {
   changeVpsNone: string
   changeVpsWins: string
   changeVpsConnect: string
+  vpsRouteLabel: string
+  nextWithoutProxyVps: string
+  connect: string
+  popupProxyOff: string
+  popupProxyOffHint: string
+  routeCheckTitle: string
+  routeCheckSub: string
+  routeCheckChecking: string
+  routeCheckIp: string
+  routeCheckLocation: string
+  routeCheckTimezone: string
+  routeCheckRoute: string
+  routeCheckRouteVps: string
+  routeCheckRouteProxy: string
+  routeCheckRouteDirect: string
+  routeCheckPcClock: string
+  routeCheckRetry: string
+  routeCheckOpen: string
+  routeCheckViewRoute: string
+  routeCheckBack: string
+  routeCheckError: string
+  routeCheckFailed: string
+  routeCheckTimezoneHint: string
   changeVpsOff: string
   changeVpsEmpty: string
   changeVpsPick: string
@@ -474,6 +497,29 @@ const id: Dict = {
   changeVpsNone: 'Tanpa VPS (proxy pool / langsung)',
   changeVpsWins: 'Akun ini keluar lewat VPS saat tunnel profilnya tersambung; kalau belum, akun memakai proxy pool / koneksi langsung.',
   changeVpsConnect: 'Sambungkan VPS',
+  vpsRouteLabel: 'Rute VPS',
+  nextWithoutProxyVps: 'Lanjut tanpa proxy/VPS',
+  connect: 'Connect',
+  popupProxyOff: 'Koneksi langsung (tanpa proxy)',
+  popupProxyOffHint: 'Toggle proxy mati: akun ini tidak memakai proxy pool.',
+  routeCheckTitle: 'Cek koneksi sebelum buka Muse',
+  routeCheckSub: 'Konfirmasi IP keluar, lokasi, dan zona waktu akun ini:',
+  routeCheckChecking: 'Mengecek IP keluar, lokasi, dan zona waktu lewat rute akun...',
+  routeCheckIp: 'IP keluar',
+  routeCheckLocation: 'Lokasi',
+  routeCheckTimezone: 'Zona waktu',
+  routeCheckRoute: 'Rute',
+  routeCheckRouteVps: 'VPS',
+  routeCheckRouteProxy: 'Proxy pool',
+  routeCheckRouteDirect: 'Langsung (direct)',
+  routeCheckPcClock: 'Jam PC ini (belum ada negara rute)',
+  routeCheckRetry: 'Cek ulang',
+  routeCheckOpen: 'Buka Muse',
+  routeCheckViewRoute: 'Cek / ganti rute',
+  routeCheckBack: 'Kembali',
+  routeCheckError: 'Gagal mengecek IP keluar lewat rute ini. Coba cek ulang atau ganti rute.',
+  routeCheckFailed: 'Gagal mengecek rute',
+  routeCheckTimezoneHint: 'Zona waktu yang dipakai halaman Muse akun ini.',
   changeVpsOff: 'Belum tersambung - akun ini memakai proxy pool / koneksi langsung.',
   changeVpsEmpty: 'Belum ada profil VPS. Tambahkan di panel VPS.',
   changeVpsPick: 'Pilih profil VPS dulu untuk menyambungkan.',
@@ -844,6 +890,29 @@ const en: Dict = {
   changeVpsNone: 'No VPS (proxy pool / direct)',
   changeVpsWins: 'This account exits through the VPS while its profile tunnel is online; otherwise it uses its pool proxy / direct connection.',
   changeVpsConnect: 'Connect VPS',
+  vpsRouteLabel: 'VPS route',
+  nextWithoutProxyVps: 'Next without proxy/VPS',
+  connect: 'Connect',
+  popupProxyOff: 'Direct connection (no proxy)',
+  popupProxyOffHint: 'Proxy toggle is off: this account does not use a pool proxy.',
+  routeCheckTitle: 'Connection check before opening Muse',
+  routeCheckSub: 'Confirm the exit IP, location and timezone for this account:',
+  routeCheckChecking: 'Checking exit IP, location and timezone through the account\'s route...',
+  routeCheckIp: 'Exit IP',
+  routeCheckLocation: 'Location',
+  routeCheckTimezone: 'Timezone',
+  routeCheckRoute: 'Route',
+  routeCheckRouteVps: 'VPS',
+  routeCheckRouteProxy: 'Proxy pool',
+  routeCheckRouteDirect: 'Direct',
+  routeCheckPcClock: 'This PC clock (no route country yet)',
+  routeCheckRetry: 'Check again',
+  routeCheckOpen: 'Open Muse',
+  routeCheckViewRoute: 'Check / change route',
+  routeCheckBack: 'Back',
+  routeCheckError: 'Could not read the exit IP through this route. Try again or change the route.',
+  routeCheckFailed: 'Route check failed',
+  routeCheckTimezoneHint: 'Timezone used by this account\'s Muse pages.',
   changeVpsOff: 'Not connected - this account uses the proxy pool / direct connection.',
   changeVpsEmpty: 'No VPS profile yet. Add one in the VPS panel.',
   changeVpsPick: 'Pick a VPS profile first to connect.',

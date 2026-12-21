@@ -1062,6 +1062,63 @@ pub struct ExitInfo {
     pub country: Option<String>,
 }
 
+/// Richer exit read for the pre-entry route checker (IP + country + city).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExitDetails {
+    pub ip: String,
+    pub country: Option<String>,
+    pub city: Option<String>,
+}
+
+/// Exit IP, country and city through `upstream` (or direct when `None`).
+/// Same lookup order as `exit_info_through`; prefers an answer with a country.
+pub async fn exit_details_through(upstream: Option<&Upstream>) -> Option<ExitDetails> {
+    let attempts: [(&str, &str); 3] = [("ipinfo.io", "/json"), ("ipwho.is", "/"), ("ipapi.is", "/")];
+    let mut seen: Option<ExitDetails> = None;
+    for (host, path) in attempts {
+        let raw = lookup_via(upstream, host, path).await;
+        let Some(json) = raw else { continue };
+        let Some(info) = parse_details(host, &json) else { continue };
+        if info.country.is_some() {
+            return Some(info);
+        }
+        seen = Some(info);
+    }
+    seen
+}
+
+fn parse_details(host: &str, json: &serde_json::Value) -> Option<ExitDetails> {
+    let ip = json.get("ip").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if ip.is_empty() {
+        return None;
+    }
+    if host == "ipwho.is" && json.get("success").and_then(|v| v.as_bool()) == Some(false) {
+        return None;
+    }
+    let raw_country = match host {
+        "ipinfo.io" => json.get("country").and_then(|v| v.as_str()).unwrap_or(""),
+        "ipwho.is" => json.get("country_code").and_then(|v| v.as_str()).unwrap_or(""),
+        _ => json
+            .get("location")
+            .and_then(|l| l.get("country_code"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(""),
+    };
+    let city = match host {
+        "ipinfo.io" => json.get("city").and_then(|v| v.as_str()).unwrap_or(""),
+        "ipwho.is" => json.get("city").and_then(|v| v.as_str()).unwrap_or(""),
+        _ => json.get("location").and_then(|l| l.get("city")).and_then(|v| v.as_str()).unwrap_or(""),
+    };
+    let country = raw_country.trim().to_uppercase();
+    let city = city.trim();
+    Some(ExitDetails {
+        ip,
+        country: is_country(&country).then_some(country),
+        city: (!city.is_empty()).then(|| city.to_string()),
+    })
+}
+
 /// Probes an entry through itself: exit IP + country via the lookup services.
 /// The alive-check fallback on failure is run by the caller (`PoolProber.runEntry`).
 pub async fn probe(upstream: &Upstream) -> ProbeOutcome {
@@ -1114,6 +1171,10 @@ pub async fn exit_info_through(upstream: &Upstream, quick: bool) -> Option<ExitI
 }
 
 async fn lookup(upstream: &Upstream, host: &str, path: &str) -> Option<serde_json::Value> {
+    lookup_via(Some(upstream), host, path).await
+}
+
+async fn lookup_via(upstream: Option<&Upstream>, host: &str, path: &str) -> Option<serde_json::Value> {
     let body = match tokio::time::timeout(LOOKUP_TIMEOUT, read_lookup(upstream, host, path)).await {
         Ok(Ok(body)) => body,
         _ => return None,
@@ -1121,9 +1182,14 @@ async fn lookup(upstream: &Upstream, host: &str, path: &str) -> Option<serde_jso
     serde_json::from_str(body.trim()).ok()
 }
 
-async fn read_lookup(upstream: &Upstream, host: &str, path: &str) -> Result<String, String> {
+async fn read_lookup(upstream: Option<&Upstream>, host: &str, path: &str) -> Result<String, String> {
     use tokio::io::AsyncReadExt;
-    let mut stream = upstream.connect(host, 80).await.map_err(|e| format!("proxy tidak menjawab: {e}"))?;
+    let mut stream = match upstream {
+        Some(up) => up.connect(host, 80).await.map_err(|e| format!("proxy tidak menjawab: {e}"))?,
+        None => tokio::net::TcpStream::connect((host, 80))
+            .await
+            .map_err(|e| format!("koneksi langsung gagal: {e}"))?,
+    };
     let req = format!(
         "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: musecore-probe\r\n\r\n"
     );
@@ -1544,6 +1610,25 @@ mod tests {
         let bad = other.import_json(&serde_json::json!({ "hello": true })).unwrap();
         assert_eq!(bad.rejected[0].line, 0);
         assert_eq!(bad.rejected[0].reason, "not a proxy pool file");
+    }
+
+    #[test]
+    fn exit_details_reads_ip_country_and_city() {
+        let ipinfo = serde_json::json!({ "ip": "1.2.3.4", "country": "sg", "city": "Singapore" });
+        let d = parse_details("ipinfo.io", &ipinfo).unwrap();
+        assert_eq!(d.ip, "1.2.3.4");
+        assert_eq!(d.country.as_deref(), Some("SG"));
+        assert_eq!(d.city.as_deref(), Some("Singapore"));
+        let ipwho = serde_json::json!({ "ip": "5.6.7.8", "country_code": "US", "city": "New York", "success": true });
+        let d = parse_details("ipwho.is", &ipwho).unwrap();
+        assert_eq!((d.country.as_deref(), d.city.as_deref()), (Some("US"), Some("New York")));
+        let ipapi = serde_json::json!({ "ip": "9.9.9.9", "location": { "country_code": "JP", "city": "Tokyo" } });
+        let d = parse_details("ipapi.is", &ipapi).unwrap();
+        assert_eq!((d.country.as_deref(), d.city.as_deref()), (Some("JP"), Some("Tokyo")));
+        // A failed ipwho.is answer is ignored; a missing IP gives nothing.
+        let bad = serde_json::json!({ "ip": "1.1.1.1", "success": false });
+        assert!(parse_details("ipwho.is", &bad).is_none());
+        assert!(parse_details("ipinfo.io", &serde_json::json!({ "country": "SG" })).is_none());
     }
 
     #[test]

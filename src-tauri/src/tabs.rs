@@ -310,7 +310,7 @@ impl Tabs {
         self.panel_ids.lock().expect("panel_ids poisoned").clone()
     }
 
-    /// Sidebar width (0 when collapsed, 260 when open).
+    /// Sidebar width (58 = icon rail when collapsed, 260 when open).
     pub fn sidebar_width(&self) -> f64 {
         *self.sidebar_width.lock().expect("sidebar_width poisoned")
     }
@@ -318,7 +318,7 @@ impl Tabs {
     /// Sets sidebar width and triggers layout.
     pub fn set_sidebar_width(&self, app: &AppHandle, visible: bool) {
         let mut w = self.sidebar_width.lock().expect("sidebar_width poisoned");
-        *w = if visible { 260.0 } else { 0.0 };
+        *w = if visible { 260.0 } else { 58.0 };
         drop(w);
         place(app);
         // Electron setSidebarVisible emits only while split is on.

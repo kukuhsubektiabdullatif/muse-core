@@ -76,24 +76,23 @@ body {
   height: 100%;
 }
 
-/* Sidebar collapse: slide it out and re-expand the main area */
-.sidebar {
-  transition: margin-left 0.22s ease;
-}
-
-.app.sidebar-collapsed .sidebar {
-  margin-left: calc(-1 * (var(--sidebar-width) + 1px));
+/* Sidebar collapse: keep a narrow icon rail so the nav buttons stay
+   visible and clickable (--sidebar-width drives every offset below). */
+.app.sidebar-collapsed {
+  --sidebar-width: 58px;
 }
 
 /* ---------- Sidebar ---------- */
 .sidebar {
   width: var(--sidebar-width);
   flex: 0 0 var(--sidebar-width);
+  transition: width 0.22s ease, flex-basis 0.22s ease;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--sidebar-border);
   display: flex;
   flex-direction: column;
   height: 100%;
+  transition: width 0.22s ease, flex-basis 0.22s ease;
 }
 
 .sidebar-header {
@@ -103,6 +102,48 @@ body {
   gap: 8px;
   padding: 12px 10px 8px;
   -webkit-app-region: drag;
+}
+
+/* Collapsed sidebar = icon rail: labels, counts and account list are hidden;
+   icons stay visible and the buttons stay clickable. */
+.app.sidebar-collapsed .sidebar-header {
+  padding: 12px 0 8px;
+  justify-content: center;
+}
+.app.sidebar-collapsed .sidebar-nav {
+  overflow: visible;
+}
+.app.sidebar-collapsed .sidebar-nav .proxy-pool-btn {
+  margin: 0 8px 4px;
+  padding: 9px 0;
+  gap: 0;
+  font-size: 0;
+  justify-content: center;
+  position: relative;
+  overflow: visible;
+}
+.app.sidebar-collapsed .sidebar-acc-btn .sidebar-acc-name {
+  display: none;
+}
+.app.sidebar-collapsed .sidebar-nav .proxy-pool-btn svg {
+  width: 17px;
+  height: 17px;
+}
+.app.sidebar-collapsed .sidebar-acc-btn .sidebar-acc-chevron,
+.app.sidebar-collapsed .sidebar-acc-count,
+.app.sidebar-collapsed .sidebar-acc-list,
+.app.sidebar-collapsed .sidebar-version,
+.app.sidebar-collapsed .update-badge {
+  display: none;
+}
+.app.sidebar-collapsed .sidebar-nav .vps-nav-btn .vps-nav-dot {
+  position: absolute;
+  top: 6px;
+  right: 14px;
+}
+.app.sidebar-collapsed .menu-dropdown {
+  left: 100%;
+  top: 0;
 }
 
 
@@ -690,10 +731,6 @@ body {
   transition: left 0.22s ease;
 }
 
-.app.sidebar-collapsed .toolbar {
-  left: 0;
-}
-
 .toolbar-sep {
   width: 1px;
   height: 18px;
@@ -717,10 +754,6 @@ body {
   border-bottom: 1px solid var(--sidebar-border);
   -webkit-app-region: drag;
   transition: left 0.22s ease;
-}
-
-.app.sidebar-collapsed .tab-bar {
-  left: 0;
 }
 
 .tab-strip {
@@ -1661,10 +1694,6 @@ html.views-hidden .proxy-pool-panel {
   -webkit-app-region: no-drag;
 }
 
-.app.sidebar-collapsed .vps-gate {
-  left: 0;
-}
-
 .vps-gate-card {
   max-width: 420px;
   width: 100%;
@@ -2308,9 +2337,6 @@ html.views-hidden .proxy-pool-panel {
   -webkit-app-region: no-drag;
   pointer-events: auto;
 }
-.app.sidebar-collapsed .slot-panel {
-  left: 0;
-}
 html.views-hidden .slot-panel {
   z-index: 700;
 }
@@ -2794,11 +2820,34 @@ html.views-hidden .slot-panel {
   width: auto;
   right: 0;
 }
-.app.sidebar-collapsed .modal-overlay.content-overlay {
-  left: 0;
-}
 .modal-overlay.content-overlay .modal {
   max-width: 420px;
+}
+
+/* Modal header row with a switch on the right (Proxy / VPS toggles). */
+.modal-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.modal-field-row .modal-field-label {
+  margin-bottom: 0;
+}
+.change-vps-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.change-vps-head .change-vps-head-right .vps-state-badge {
+  margin-left: 0;
+}
+.change-vps.is-off .change-vps-select,
+.change-vps.is-off .change-vps-hint,
+.change-vps.is-off .change-vps-usage,
+.change-vps.is-off .popup-lock-row {
+  opacity: 0.5;
 }
 
 /* ---------- Slot card: actions + unread badge + inline rename restored ---------- */
@@ -3363,4 +3412,109 @@ html.views-hidden .slot-panel {
   background: var(--accent-soft);
   color: var(--accent);
   vertical-align: middle;
+}
+
+/* ---------- Pre-entry route check (IP / location / timezone) ---------- */
+.popup-footer-actions {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--sidebar-border);
+}
+.popup-error {
+  margin: 8px 0 0 !important;
+}
+.route-check-modal {
+  max-width: 460px !important;
+}
+.route-check-account {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 12px;
+}
+.route-check-account b {
+  color: var(--text);
+  font-size: 13px;
+}
+.route-check-loading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 16px 2px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.route-check-spinner {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  border-radius: 50%;
+  border: 2px solid var(--sidebar-border);
+  border-top-color: var(--accent);
+  animation: panel-spin 0.7s linear infinite;
+}
+.route-check-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--sidebar-border);
+  border-radius: 10px;
+  background: var(--input-bg);
+}
+.route-check-row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.route-check-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-dim);
+}
+.route-check-value {
+  color: var(--text);
+  min-width: 0;
+  word-break: break-word;
+}
+.route-check-value b {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.route-check-mono {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+.route-check-tz-src {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--accent);
+}
+.route-check-link {
+  margin-left: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.route-check-err {
+  color: var(--danger);
+  font-family: inherit;
+}
+.route-check-error {
+  margin-top: 10px !important;
+}
+.route-check-actions {
+  margin-top: 14px;
 }

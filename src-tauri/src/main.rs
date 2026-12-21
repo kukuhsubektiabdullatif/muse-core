@@ -172,6 +172,112 @@ fn accounts_timezones(app: AppHandle) -> serde_json::Value {
     })
 }
 
+/// Pre-entry connection check: confirms the exit IP, location (country/city)
+/// and timezone an account will use before its Muse browser opens.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RouteCheck {
+    ok: bool,
+    ip: Option<String>,
+    country: Option<String>,
+    city: Option<String>,
+    error: Option<String>,
+    /// `vps`, `proxy` or `direct`.
+    route: String,
+    /// Profile / pool entry name or `host:port` for display.
+    route_label: String,
+    /// Effective IANA timezone (explicit or automatic), `None` = PC clock.
+    timezone: Option<String>,
+    /// Automatic zone (route country), when known.
+    auto_timezone: Option<String>,
+    /// Explicit choice stored on the account (empty = auto).
+    explicit_timezone: String,
+}
+
+async fn check_account_route(app: &AppHandle, account: &Account) -> RouteCheck {
+    // Effective route: bound VPS tunnel online -> pool proxy -> direct.
+    let mut route = "direct".to_string();
+    let mut label = String::new();
+    let mut upstream: Option<proxy::Upstream> = None;
+    if let Some(vps_id) = account.vps_id.as_deref() {
+        let port = app
+            .try_state::<tunnel::Tunnel>()
+            .and_then(|t| t.0.get(vps_id))
+            .and_then(|r| r.status().socks_port());
+        if let Some(port) = port {
+            route = "vps".into();
+            label = app
+                .try_state::<Vps>()
+                .and_then(|v| v.0.lock().ok().and_then(|s| s.get(vps_id).map(|p| p.name.clone())))
+                .unwrap_or_else(|| vps_id.to_string());
+            upstream = Some(proxy::Upstream {
+                kind: proxy::Kind::Socks5,
+                host: "127.0.0.1".into(),
+                port,
+                username: None,
+                password: None,
+            });
+        }
+    }
+    if upstream.is_none() {
+        if let Some(pid) = account.proxy_id.as_deref() {
+            let entry = app
+                .try_state::<Proxies>()
+                .and_then(|p| p.0.lock().ok().and_then(|pool| {
+                    pool.upstream(pid).map(|u| (u, pool.view(pid)))
+                }));
+            if let Some((up, view)) = entry {
+                route = "proxy".into();
+                label = view
+                    .map(|v| format!("{}:{}", v.host, v.port))
+                    .unwrap_or_else(|| pid.to_string());
+                upstream = Some(up);
+            }
+        }
+    }
+    let details = proxies::exit_details_through(upstream.as_ref()).await;
+    let explicit = account.timezone.clone();
+    let auto = timezone::auto_for(app, &account.id);
+    let timezone = timezone::effective_for(app, &account.id);
+    match details {
+        Some(info) => RouteCheck {
+            ok: true,
+            ip: Some(info.ip),
+            country: info.country,
+            city: info.city,
+            error: None,
+            route,
+            route_label: label,
+            timezone,
+            auto_timezone: auto,
+            explicit_timezone: explicit,
+        },
+        None => RouteCheck {
+            ok: false,
+            ip: None,
+            country: None,
+            city: None,
+            error: Some("tidak bisa membaca IP keluar lewat rute ini".into()),
+            route,
+            route_label: label,
+            timezone,
+            auto_timezone: auto,
+            explicit_timezone: explicit,
+        },
+    }
+}
+
+/// Confirms exit IP + location + timezone for an account's current route.
+#[tauri::command]
+async fn accounts_check_route(app: AppHandle, id: String) -> Result<RouteCheck, String> {
+    let account = {
+        let accounts = app.state::<Accounts>();
+        let store = accounts.0.lock().expect("account store poisoned");
+        store.get(&id).cloned().ok_or("akun tidak ditemukan")?
+    };
+    Ok(check_account_route(&app, &account).await)
+}
+
 /// Updates an account. A label change from the UI is a manual rename, so it
 /// stops the profile name from overwriting it later (same rule as Electron).
 #[tauri::command]
@@ -1774,6 +1880,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             accounts_list,
             accounts_timezones,
+            accounts_check_route,
             accounts_add,
             accounts_update,
             accounts_sleep,

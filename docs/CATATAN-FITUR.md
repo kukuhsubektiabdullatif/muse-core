@@ -510,3 +510,63 @@ Popup Tambah akun (juga Change IP + detail slot) punya dropdown **zona waktu
   reconnect, profil JP terdeteksi `JP`, sumber + urutan dropdown di popup dan
   detail slot, pick manual lewat Change IP); `vps.json` uji dihapus,
   `accounts.json`/`pool.json` dipulihkan.
+
+## Perbaikan popup koneksi, sidebar rail, dan checker rute (permintaan user)
+
+Tiga perubahan atas permintaan user (setelah world time + auto-deteksi negara VPS):
+
+- **Popup Tambah akun / Change IP** (`ProxySetupModal.tsx`,
+  `ChangeProxyModal.tsx`, `VpsQuickSection.tsx`):
+  - Blok **Proxy** punya switch on/off di baris judul (sejajar label "Proxy" di
+    kanan); switch off = dropdown nonaktif, hint "Koneksi langsung (tanpa
+    proxy)", dan Connect mengirim rute direct.
+  - Blok **VPS** (`VpsQuickSection`, kini presentational: draft `enabled` /
+    `profileId` / `lock` dipegang popup) punya switch on/off di kanan badge
+    status ("Inactive" saat off; dropdown + lock redup).
+  - Tombol lama "Lanjut tanpa proxy", "Konfirmasi", "Sambungkan VPS", "Terapkan
+    VPS" / "Lepas VPS" dihapus. Di bawah dropdown timezone sekarang ada dua
+    tombol: **[Lanjut tanpa proxy/VPS]** (langsung, rute direct) dan
+    **[Connect]** (menerapkan binding VPS + lock bila switch VPS on, menyambung
+    tunnel profil VPS bila belum online, lalu memasang proxy pool / direct; popup
+    Change IP memakai alur yang sama untuk mengganti proxy + binding VPS).
+  - Timezone tetap di bawah blok VPS dengan baris sumber; preview-nya mengikuti
+    switch proxy/VPS dan profil/proxy yang dipilih.
+- **Sidebar di-hide jadi rail ikon** (`styles.css`, `tabs.rs`): saat
+  `sidebarHidden`, sidebar tidak lagi hilang total (margin negatif) melainkan
+  menyempit jadi rail 58px (`.app.sidebar-collapsed { --sidebar-width: 58px }`)
+  sehingga semua offset (toolbar, tab bar, panel, modal, gate) ikut 58px;
+  tombol Dashboard / Account / Proxy pool / VPS tetap tampil sebagai ikon
+  (label, jumlah, daftar akun, versi, badge update disembunyikan) dan tetap bisa
+  diklik (tooltip = label). `Tabs::set_sidebar_width` memakai 58px untuk
+  collapsed agar view Muse tidak tumpang tindih dengan rail; event settings tetap
+  menggambar ulang tata letak.
+  - Uji: `cargo test` (92 lulus: tes baru `exit_details_reads_ip_country_and_city`)
+    · `npm run build` · smoke CDP: rail 58px, toolbar/tab bar/panel mulai x=58,
+    tombol nav masuk hit-test + bisa membuka Dashboard, versi/badge tersembunyi,
+    sidebar kembali 260px saat ditampilkan; popup Tambah akun (switch proxy off
+    menonaktifkan dropdown + hint, switch VPS on -> badge Inactive, Connect tanpa
+    profil VPS menolak dengan pesan, Next without proxy/VPS membuat akun direct
+    dan membuka tab, Connect dengan proxy lokal + profil VPS menyambung tunnel,
+    bind + lock, membuka tab lewat VPS, auto-deteksi negara SG lalu sumber zona
+    "Automatic from VPS: Local SG (SG)" + jam Singapore; Change IP: switch proxy,
+    switch VPS, footer baru); data uji `vps.json` dihapus, `accounts.json` /
+    `pool.json` / `settings.json` dipulihkan.
+- **Checker status IP / lokasi / timezone sebelum masuk Muse**
+  (`RouteCheckModal.tsx`, `accounts_check_route` di `main.rs`,
+  `proxies::exit_details_through`): saat akun dibuka pertama kali dalam sesi
+  (dari kartu Dashboard, daftar, sidebar, atau "Buka di jendela baru") dan bukan
+  akun yang diblokir "Wajib lewat VPS", core membaca IP keluar + negara + kota
+  lewat rute akun itu (tunnel VPS online -> port SOCKS profil; proxy pool ->
+  upstream entry; direct -> koneksi langsung) memakai lookup yang sama
+  (ipinfo.io / ipwho.is / ipapi.is), lalu dialog menampilkan **Rute** (dengan
+  tautan Ganti IP), **IP keluar**, **Lokasi** (nama negara + kode + kota), dan
+  **Zona waktu** (jam live, kota, IANA, offset UTC, sumber: otomatis dari rute
+  atau jam PC) + tombol **Cek ulang** dan **Buka Muse**. Selama dialog terbuka
+  view Muse diparkir (`hideViews`); setelah "Buka Muse" akun diingat sudah
+  dikonfirmasi untuk sesi itu (klik berikutnya langsung fokus tab). Ganti rute
+  lewat Change IP menghapus ingatan konfirmasi akun itu sehingga cek muncul lagi.
+  Akun baru yang dibuat lewat popup Tambah akun sudah dikonfirmasi di popup
+  sehingga langsung terbuka tanpa cek ulang. Tombol "Connect" dari popup
+  Change IP tetap memakai alur `changeAccountProxy` (probe + rollback) dan cek
+  rute muncul lagi saat akun dibuka berikutnya; Buka Muse pada dialog tersedia
+  untuk semua akun.

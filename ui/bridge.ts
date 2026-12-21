@@ -24,6 +24,7 @@ import type {
   ProxyProbeStatus,
   NavAction,
   ProxyRemoveResult,
+  RouteCheck,
   TabsSnapshot,
   TimezonesResult,
   UpdateStatus,
@@ -118,6 +119,8 @@ const api = {
   openAccountIds: (): Promise<string[]> => invoke<string[]>('accounts_open_ids'),
   /** Timezone dropdown options + effective zone per account. */
   getTimezones: (): Promise<TimezonesResult> => invoke<TimezonesResult>('accounts_timezones'),
+  /** Pre-entry check: exit IP, location and timezone for the account's route. */
+  checkRoute: (id: string): Promise<RouteCheck> => invoke<RouteCheck>('accounts_check_route', { id }),
   /** Account ids with a hidden background monitor tab running. */
   monitoredAccountIds: (): Promise<string[]> => invoke<string[]>('accounts_monitored'),
   /** Refresh Muse usage/quota snapshots of live accounts; returns updated count. */

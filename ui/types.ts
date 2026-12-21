@@ -393,6 +393,21 @@ export type VpsExitIpResult = {
   error: string | null
 }
 
+/** Pre-entry connection check (exit IP + location + timezone of an account). */
+export type RouteCheck = {
+  ok: boolean
+  ip: string | null
+  country: string | null
+  city: string | null
+  error: string | null
+  route: 'vps' | 'proxy' | 'direct'
+  routeLabel: string
+  /** Effective IANA timezone, or null = PC clock. */
+  timezone: string | null
+  autoTimezone: string | null
+  explicitTimezone: string
+}
+
 /**
  * Header line of an embedded Muse view: account, site and proxy. Rendered by
  * the panel headers (`PanelHeaders`); with split off the tab strip carries it.

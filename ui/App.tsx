@@ -24,6 +24,7 @@ import { VpsGateBanner } from './components/VpsGateBanner'
 import { VpsPanel } from './components/VpsPanel'
 import { HostkeyModal } from './components/HostkeyModal'
 import { SlotPanel } from './components/SlotPanel'
+import { RouteCheckModal } from './components/RouteCheckModal'
 import { watchTheme } from './theme'
 import { I18nContext } from './I18nContext'
 import { getDict } from './i18n'
@@ -61,6 +62,10 @@ export function App(): JSX.Element {
   const [snap, setSnap] = useState<TabsSnapshot>(EMPTY_SNAPSHOT)
   /** Header "Change IP": which account's connection popup is open. */
   const [changeIp, setChangeIp] = useState<string | null>(null)
+  /** Pre-entry route check: account whose Muse is waiting for IP/location/timezone confirmation. */
+  const [routeCheck, setRouteCheck] = useState<string | null>(null)
+  /** Accounts already confirmed this session (their Muse opens straight away). */
+  const [routeConfirmed, setRouteConfirmed] = useState<Set<string>>(() => new Set())
   const [activeId, setActiveId] = useState<string | null>(null)
   /** VPS profiles + "Wajib lewat VPS" (`vps.json`). */
   const [vps, setVps] = useState<VpsState>({ profiles: [], selected: null, required: false, autoConnect: false })
@@ -214,11 +219,11 @@ export function App(): JSX.Element {
     // confirm dialogs, SSH fingerprint). Otherwise the native WebView2 child
     // window paints over the modal and it is only seen when a docked panel
     // happens to be open.
-    const modalOverContent = !!proxy || !!changeIp || !!del || !!vpsHostkey
+    const modalOverContent = !!proxy || !!changeIp || !!del || !!vpsHostkey || !!routeCheck
     window.muse
       .hideViews(poolOpen || vpsOpen || slotOpen || modalOverContent)
       .catch(() => undefined)
-  }, [poolOpen, vpsOpen, slotOpen, proxy, changeIp, del, vpsHostkey])
+  }, [poolOpen, vpsOpen, slotOpen, proxy, changeIp, del, vpsHostkey, routeCheck])
 
   // Refresh which accounts have an open standalone Muse window whenever the
   // panel is open or tabs change (the slot detail blocks deleting those).
@@ -248,27 +253,63 @@ export function App(): JSX.Element {
     } catch {}
   }, [proxy])
 
+  /** Opens the account's Muse tab (already route-checked or confirmed). */
+  const openAccountNow = useCallback(async (id: string) => {
+    setPoolOpen(false)
+    setSlotOpen(false)
+    setVpsOpen(false)
+    try {
+      await window.muse.showAccount(id)
+    } catch (err) {
+      // "Wajib lewat VPS": the core refused (tunnel offline); the banner
+      // already tells the user why and offers Connect VPS.
+      console.warn('accounts_show refused:', err)
+      return
+    }
+    setActiveId(id)
+  }, [])
+
   const handleShow = useCallback(
     async (id: string) => {
       // A sleeping account stays asleep until its card's sleep/wake button
       // wakes it: clicking the card does nothing.
-      if (accounts.find((a) => a.id === id)?.asleep) return
-      // Opening an account leaves docked panels: the Muse view is what the
-      // user asked for.
-      setPoolOpen(false)
-      setSlotOpen(false)
-      setVpsOpen(false)
-      try {
-        await window.muse.showAccount(id)
-      } catch (err) {
-        // "Wajib lewat VPS": the core refused (tunnel offline); the banner
-        // already tells the user why and offers Connect VPS.
-        console.warn('accounts_show refused:', err)
+      const account = accounts.find((a) => a.id === id)
+      if (account?.asleep) return
+      // Per-account gate "Wajib lewat VPS": blocked accounts get the banner, not
+      // a route check for a tunnel that is down.
+      if (account && vps.required && account.vpsId && vpsStatuses[account.vpsId]?.state !== 'online') {
+        await openAccountNow(id)
         return
       }
-      setActiveId(id)
+      // Already open in a tab: just focus it (no new network path).
+      if (tabs.some((tab) => tab.accountId === id)) {
+        await openAccountNow(id)
+        return
+      }
+      // First open this session: confirm exit IP / location / timezone first.
+      if (account && !routeConfirmed.has(id)) {
+        setPoolOpen(false)
+        setSlotOpen(false)
+        setVpsOpen(false)
+        setRouteCheck(id)
+        return
+      }
+      await openAccountNow(id)
     },
-    [accounts]
+    [accounts, tabs, vps.required, vpsStatuses, routeConfirmed, openAccountNow]
+  )
+
+  /** Route check confirmed: remember it for the session and open the account. */
+  const confirmRoute = useCallback(
+    (id: string) => {
+      setRouteConfirmed((prev) => {
+        const next = new Set(prev)
+        next.add(id)
+        return next
+      })
+      void openAccountNow(id)
+    },
+    [openAccountNow]
   )
 
   /** Next without proxy: the account becomes visible, then its tab opens. */
@@ -280,6 +321,7 @@ export function App(): JSX.Element {
     if (!res.ok) return
     await refresh()
     setSlotOpen(false)
+    setRouteConfirmed((prev) => new Set(prev).add(current.accountId))
     await window.muse.showAccount(current.accountId)
     setActiveId(current.accountId)
   }, [proxy, refresh])
@@ -294,6 +336,7 @@ export function App(): JSX.Element {
       if (!res.ok) return
       await refresh()
       setSlotOpen(false)
+      setRouteConfirmed((prev) => new Set(prev).add(current.accountId))
       await window.muse.showAccount(current.accountId)
       setActiveId(current.accountId)
     },
@@ -333,8 +376,16 @@ export function App(): JSX.Element {
   }, [del, refresh])
 
   const handleOpenWindow = useCallback(async (id: string) => {
+    const account = accounts.find((a) => a.id === id)
+    if (account && !routeConfirmed.has(id) && !(vps.required && account.vpsId && vpsStatuses[account.vpsId]?.state !== 'online')) {
+      setRouteCheck(id)
+      return
+    }
+    if (account && !routeConfirmed.has(id)) {
+      setRouteConfirmed((prev) => new Set(prev).add(id))
+    }
     await window.muse.openInWindow(id)
-  }, [])
+  }, [accounts, routeConfirmed, vps.required, vpsStatuses])
 
   const toggleSleep = useCallback(
     async (id: string) => {
@@ -360,11 +411,30 @@ export function App(): JSX.Element {
 
   const finishChangeIp = useCallback(
     async (res: ChangeProxyResult) => {
+      // Route changed: ask for the IP/location/timezone confirmation again the
+      // next time this account's Muse is opened.
+      if (changeIp) {
+        const id = changeIp
+        setRouteConfirmed((prev) => {
+          const next = new Set(prev)
+          next.delete(id)
+          return next
+        })
+      }
       setChangeIp(null)
       void res
       await refresh()
     },
-    [refresh]
+    [refresh, changeIp]
+  )
+
+  /** "Change IP" from the route check: open the connection popup for that account. */
+  const changeRouteFromCheck = useCallback(
+    (id: string) => {
+      setRouteCheck(null)
+      setChangeIp(id)
+    },
+    []
   )
 
   const activateTab = useCallback((id: string) => {
@@ -593,6 +663,27 @@ export function App(): JSX.Element {
             onCancel={() => setDel(null)}
           />
         )}
+
+        {routeCheck && (() => {
+          const acc = accounts.find((a) => a.id === routeCheck)
+          if (!acc) return null
+          return (
+            <RouteCheckModal
+              account={acc}
+              countryName={(code) => {
+                try {
+                  const name = new Intl.DisplayNames([appSettings.language === 'id' ? 'id' : 'en'], { type: 'region' }).of(code)
+                  return name && name !== code ? name : code
+                } catch {
+                  return code
+                }
+              }}
+              onClose={() => setRouteCheck(null)}
+              onOpen={() => confirmRoute(routeCheck)}
+              onChangeRoute={() => changeRouteFromCheck(routeCheck)}
+            />
+          )
+        })()}
 
         {proxy && (
           <ProxySetupModal

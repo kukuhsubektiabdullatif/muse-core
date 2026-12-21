@@ -54,6 +54,8 @@ export function Sidebar({
         <button
           type="button"
           className="proxy-pool-btn slot-nav-btn"
+          title={t.navDashboard}
+          aria-label={t.navDashboard}
           onClick={() => {
             closeAcc()
             onOpenSlot()
@@ -159,6 +161,8 @@ export function Sidebar({
         <button
           type="button"
           className="proxy-pool-btn"
+          title={t.proxyPool}
+          aria-label={t.proxyPool}
           onClick={() => {
             closeAcc()
             onOpenProxyPool()
@@ -176,6 +180,8 @@ export function Sidebar({
         <button
           type="button"
           className={`proxy-pool-btn vps-nav-btn ${vpsOnline ? 'online' : ''}`}
+          title={t.vpsTitle}
+          aria-label={t.vpsTitle}
           onClick={() => {
             closeAcc()
             onOpenVps()

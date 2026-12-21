@@ -9,9 +9,9 @@ type Props = {
   /** New account the connection popup is being set up for. */
   accountId: string
   onClose: () => void
-  /** Next without proxy: the account is kept and opens on the direct connection. */
+  /** Next without proxy/VPS: the account is kept and opens on the direct connection. */
   onDirect: () => void
-  /** Confirm: the account is connected through the chosen pool entry (+ lock). */
+  /** Connect: the account is connected through the chosen pool entry (+ lock). */
   onConfirm: (proxyId: string, lock: boolean) => void
   /** Per-account VPS route shown in the same popup (like the proxy pool). */
   vps: VpsState
@@ -29,14 +29,14 @@ type Props = {
 /**
  * Connection popup shown before a new account's login tab is created.
  *
- * The proxy is no longer typed by hand: it is picked from the proxy pool.
- * - Every entry still free for this account is listed (locked to this account
- *   or not used by anyone). An entry locked to another account is not offered.
- * - `Lock IP` keeps the entry for this account only; it is then never offered
- *   to the next account, and the lock is released if this account is deleted.
- * - `Next without proxy` keeps the account on the direct connection.
- * - The VPS block below offers the global tunnel route (connect a profile before
- *   confirming, or see that the VPS route already wins over the pool).
+ * Layout (top to bottom):
+ * - Proxy block: on/off switch next to the "Proxy" caption, pool dropdown,
+ *   country + lock; the switch off means the account goes direct.
+ * - VPS block: on/off switch next to the status badge, profile dropdown + lock.
+ * - World-time timezone dropdown (follows the route, or a manual pick).
+ * - Bottom actions: "Next without proxy/VPS" (direct) and "Connect" (applies
+ *   the picked proxy/VPS, connects the VPS tunnel when needed, then the core
+ *   confirms IP/location/timezone before Muse opens).
  */
 export function ProxySetupModal({
   accountId,
@@ -53,13 +53,16 @@ export function ProxySetupModal({
 }: Props): JSX.Element {
   const { t } = useI18n()
   const [entries, setEntries] = useState<ProxyEntryView[] | null>(null)
+  const [proxyOn, setProxyOn] = useState(true)
   const [proxyId, setProxyId] = useState('')
   const [lock, setLock] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [tz, setTz] = useState('')
-  const [vpsPick, setVpsPick] = useState<string | null>(null)
-
-  const onVpsPick = useCallback((id: string | null) => setVpsPick(id), [])
+  const [vpsOn, setVpsOn] = useState(false)
+  const [vpsPick, setVpsPickState] = useState('')
+  const [vpsLock, setVpsLock] = useState(false)
+  const onVpsPick = useCallback((id: string | null) => setVpsPickState(id ?? ''), [])
 
   useEffect(() => {
     let alive = true
@@ -83,14 +86,12 @@ export function ProxySetupModal({
    */
   const options = useMemo(() => (entries ?? []).filter((e) => !e.lockAt), [entries])
 
-  const chosen = options.find((e) => e.id === proxyId) ?? null
-  // Auto timezone follows the chosen proxy's exit country (the VPS block below
-  // is applied later through VpsQuickSection; the account's effective zone
-  // refreshes from the core after either change).
+  const chosen = proxyOn ? (options.find((e) => e.id === proxyId) ?? null) : null
+
+  // Auto timezone follows the route: the picked VPS profile, else the chosen
+  // proxy's exit country, else the account's automatic zone / PC clock.
   const preview = useMemo((): { zone: string | null; source: string } => {
-    // Draft VPS profile first (it wins over the pool once applied), then the
-    // chosen proxy's exit country, then the current route's automatic zone.
-    const prof = vpsPick ? vps.profiles.find((p) => p.id === vpsPick) ?? null : null
+    const prof = vpsOn ? (vps.profiles.find((p) => p.id === vpsPick) ?? null) : null
     if (prof) {
       const zone = countryZone(tzOptions, prof.negara)
       if (zone) {
@@ -99,7 +100,7 @@ export function ProxySetupModal({
           source: `${t.tzSourceVps}: ${prof.name}${prof.negara ? ` (${prof.negara})` : ''}`
         }
       }
-      return { zone: tzAuto, source: `${t.tzSourceVps}: ${prof.name}` }
+      return { zone: tzAuto, source: `${t.tzSourceVps}: ${prof.name} — ${t.tzSourceNoCountry}` }
     }
     if (chosen) {
       const code = chosen.negaraLokasi || chosen.negara
@@ -109,14 +110,14 @@ export function ProxySetupModal({
       }
     }
     return { zone: tzAuto, source: tzAuto ? t.tzSourceCurrent : t.tzSourcePc }
-  }, [chosen, tzOptions, tzAuto, vpsPick, vps.profiles, t])
+  }, [chosen, tzOptions, tzAuto, vpsOn, vpsPick, vps.profiles, t])
 
   const saveTimezone = async (next: string): Promise<void> => {
     setTz(next)
     try {
       await window.muse.updateAccount(accountId, { timezone: next })
     } catch {
-      // The picker stays usable; the next save/confirm retries from the value.
+      // The picker stays usable; the next save/connect retries from the value.
     }
   }
 
@@ -144,6 +145,78 @@ export function ProxySetupModal({
           : t.popupHeld
         : null
 
+  /**
+   * Applies the VPS route picked in the block (binding + lock, release when the
+   * switch is off, connect its tunnel when it is not online yet). Returns an
+   * error message when the binding/connect is refused.
+   */
+  const applyVpsRoute = async (): Promise<string | null> => {
+    if (vpsOn && vpsPick) {
+      const prof = vps.profiles.find((p) => p.id === vpsPick)
+      if (!prof) return t.changeVpsPick
+      if (prof.lockAt && prof.lockAt !== accountId) return t.changeVpsHeld
+      if (vpsLock && prof.dipakaiOleh.some((a) => a !== accountId)) return t.changeVpsSharedLockBlocked
+      const res = await window.muse.assignAccountVps(accountId, prof.id, vpsLock)
+      if (!res.ok) {
+        return res.reason === 'held'
+          ? t.changeVpsHeld
+          : res.reason === 'missing-vps'
+            ? t.changeVpsEmpty
+            : t.changeVpsPick
+      }
+      onVps(res.vps)
+      onAssigned()
+      const st = statuses[prof.id]?.state ?? 'off'
+      if (st !== 'online') {
+        try {
+          await window.muse.connectVps(prof.id)
+        } catch (err) {
+          onStatuses()
+          onVps(await window.muse.getVps().catch(() => res.vps))
+          return String(err)
+        }
+        onStatuses()
+      }
+      return null
+    }
+    return null
+  }
+
+  const nextWithout = async (): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    onDirect()
+  }
+
+  const connect = async (): Promise<void> => {
+    if (busy) return
+    // Connect with a proxy turned on needs a picked entry; with the switch off it
+    // goes direct. A VPS route turned on needs a picked profile.
+    if (proxyOn && !chosen) {
+      setError(t.popupPickHint)
+      return
+    }
+    if (vpsOn && !vpsPick) {
+      setError(t.changeVpsPick)
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const vpsError = await applyVpsRoute()
+      if (vpsError) {
+        setError(vpsError)
+        setBusy(false)
+        return
+      }
+      if (chosen) onConfirm(chosen.id, lock)
+      else onDirect()
+    } catch (err) {
+      setError(String(err))
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="modal-overlay content-overlay">
       <div className="modal">
@@ -161,13 +234,34 @@ export function ProxySetupModal({
           </button>
         </div>
 
-        <label className="modal-field-label" htmlFor="popup-proxy">
-          {t.popupProxy}
-        </label>
+        <div className="modal-field-row">
+          <label className="modal-field-label" htmlFor="popup-proxy">
+            {t.popupProxy}
+          </label>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={proxyOn}
+            aria-label={t.popupProxy}
+            className={`popup-switch ${proxyOn ? 'on' : ''}`}
+            disabled={busy}
+            onClick={() => {
+              setProxyOn((v) => !v)
+              setError(null)
+              if (proxyOn) {
+                setProxyId('')
+                setLock(false)
+              }
+            }}
+          >
+            <span className="popup-switch-knob" />
+          </button>
+        </div>
         <select
           id="popup-proxy"
           className="modal-input modal-select"
-          value={proxyId}
+          value={proxyOn ? proxyId : ''}
+          disabled={!proxyOn || busy}
           onChange={(e) => onPick(e.target.value)}
         >
           <option value="">{t.popupDirect}</option>
@@ -177,8 +271,9 @@ export function ProxySetupModal({
             </option>
           ))}
         </select>
-        {notice ? <div className="modal-hint">{notice}</div> : null}
-        {!notice && !chosen && options.length > 0 ? (
+        {!proxyOn ? <div className="modal-hint">{t.popupProxyOffHint}</div> : null}
+        {proxyOn && notice ? <div className="modal-hint">{notice}</div> : null}
+        {proxyOn && !notice && !chosen && options.length > 0 ? (
           <div className="modal-hint">{t.popupPickHint}</div>
         ) : null}
 
@@ -208,6 +303,7 @@ export function ProxySetupModal({
                 aria-checked={lock}
                 aria-label={t.popupLock}
                 className={`popup-switch ${lock ? 'on' : ''}`}
+                disabled={busy}
                 onClick={() => setLock((v) => !v)}
               >
                 <span className="popup-switch-knob" />
@@ -216,41 +312,31 @@ export function ProxySetupModal({
           </>
         ) : null}
 
-        <div className="modal-actions">
-          <button
-            type="button"
-            className="modal-btn ghost"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true)
-              onDirect()
-            }}
-          >
-            {t.nextWithoutProxy}
-          </button>
-          <button
-            type="button"
-            className="modal-btn primary"
-            disabled={!chosen || busy}
-            onClick={() => {
-              if (!chosen) return
-              setBusy(true)
-              onConfirm(chosen.id, lock)
-            }}
-          >
-            {t.confirm}
-          </button>
-        </div>
-
         <VpsQuickSection
           accountId={accountId}
           currentVpsId={null}
           vps={vps}
           statuses={statuses}
-          onVps={onVps}
-          onStatuses={onStatuses}
-          onAssigned={onAssigned}
-          onPick={onVpsPick}
+          enabled={vpsOn}
+          onEnabled={(next) => {
+            setVpsOn(next)
+            setError(null)
+            if (!next) {
+              setVpsPickState('')
+              setVpsLock(false)
+            }
+          }}
+          profileId={vpsPick}
+          onProfileId={(next) => {
+            onVpsPick(next || null)
+            setError(null)
+            const p = vps.profiles.find((pr) => pr.id === next)
+            setVpsLock(!!p && p.lockAt === accountId)
+          }}
+          lock={vpsLock}
+          onLock={setVpsLock}
+          error={null}
+          busy={busy}
         />
 
         <TimezoneSelect
@@ -262,6 +348,27 @@ export function ProxySetupModal({
           disabled={busy}
           options={tzOptions}
         />
+
+        {error ? <div className="modal-hint modal-error popup-error">{error}</div> : null}
+
+        <div className="modal-actions popup-footer-actions">
+          <button
+            type="button"
+            className="modal-btn ghost"
+            disabled={busy}
+            onClick={() => void nextWithout()}
+          >
+            {t.nextWithoutProxyVps}
+          </button>
+          <button
+            type="button"
+            className="modal-btn primary"
+            disabled={busy}
+            onClick={() => void connect()}
+          >
+            {t.connect}
+          </button>
+        </div>
       </div>
     </div>
   )
