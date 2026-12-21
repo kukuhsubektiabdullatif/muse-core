@@ -263,6 +263,29 @@ fn validate(input: &VpsInput) -> Result<CleanInput, String> {
     })
 }
 
+/// Builds an ephemeral profile for "Tes koneksi" without saving anything.
+/// Validated with the same rules as `save_profile`; the id is throwaway so the
+/// test tunnel never touches a real profile or its bindings.
+pub fn test_profile(input: &VpsInput, _secret: Option<&str>) -> Result<VpsProfile, String> {
+    let mut input = input.clone();
+    if input.name.trim().is_empty() {
+        input.name = "Tes koneksi".into();
+    }
+    let clean = validate(&input)?;
+    Ok(VpsProfile {
+        id: format!("__test__{}", crate::accounts::new_id()),
+        name: clean.name,
+        mode: clean.mode,
+        host: clean.host,
+        port: clean.port,
+        user: clean.user,
+        auth: clean.auth,
+        key_path: clean.key_path,
+        local_port: 0,
+        ..VpsProfile::default()
+    })
+}
+
 fn valid_host(host: &str) -> bool {
     let plain = !host.is_empty()
         && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));

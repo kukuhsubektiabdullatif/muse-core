@@ -1704,6 +1704,40 @@ async fn vps_connect(app: AppHandle, id: Option<String>) -> Result<tunnel::Tunne
     Ok(status)
 }
 
+/// "Tes koneksi" from the VPS form: tries the SSH tunnel with the typed
+/// host/user/password (password from the form, else the stored secret of the
+/// edited profile) on a throwaway profile, so the stored profile is never
+/// modified by a failed test.
+#[tauri::command]
+async fn vps_test_connect_draft(
+    app: AppHandle,
+    vps: State<'_, Vps>,
+    profile: vps::VpsInput,
+    secret: Option<String>,
+) -> Result<tunnel::TunnelStatus, String> {
+    if profile.mode != vps::VpsMode::Ssh {
+        return Err("mode ini tidak memakai tunnel SSH".into());
+    }
+    let stored = profile.id.as_deref().and_then(|id| {
+        let store = vps.0.lock().ok()?;
+        store.secret(id)
+    });
+    let pass = secret.filter(|s| !s.is_empty()).or(stored);
+    let temp = vps::test_profile(&profile, pass.as_deref())?;
+    let status = tunnel::connect_manual(&app, &temp, pass).await;
+    tunnel::disconnect_profile(&app, &temp.id).await;
+    app.state::<tunnel::Tunnel>().0.remove(&temp.id);
+    tunnel::cleanup_askpass(&app, &temp.id);
+    if status.state == tunnel::State::Online {
+        Ok(status)
+    } else {
+        Err(status
+            .error
+            .clone()
+            .unwrap_or_else(|| "koneksi VPS gagal".into()))
+    }
+}
+
 /// Disconnects one profile's tunnel (given `id`), or every tunnel when omitted.
 #[tauri::command]
 async fn vps_disconnect(app: AppHandle, id: Option<String>) {
@@ -1828,7 +1862,40 @@ async fn vps_test_exit_ip_draft(
         username: (!profile.user.trim().is_empty()).then(|| profile.user.trim().to_string()),
         password: pass,
     };
-    let info = proxies::exit_info_through(&upstream, true).await;
+    // Quick reachability + auth check first: a wrong password or an
+    // unreachable host fails fast with a clear message instead of waiting for
+    // every lookup service to time out.
+    let quick = std::time::Duration::from_secs(8);
+    match tokio::time::timeout(quick, upstream.connect("ipinfo.io", 80)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => {
+            return Ok(tunnel::ExitIpResult {
+                ok: false,
+                ip: None,
+                country: None,
+                error: Some(format!("koneksi ke proxy gagal: {e}")),
+            });
+        }
+        Err(_) => {
+            return Ok(tunnel::ExitIpResult {
+                ok: false,
+                ip: None,
+                country: None,
+                error: Some("proxy tidak menjawab (timeout)".into()),
+            });
+        }
+    }
+    // Bounded lookup so a proxy that accepts connections but never answers
+    // still reports a failure in reasonable time.
+    let info = match tokio::time::timeout(
+        std::time::Duration::from_secs(25),
+        proxies::exit_info_through(&upstream, true),
+    )
+    .await
+    {
+        Ok(info) => info,
+        Err(_) => None,
+    };
     let result = match info {
         Some(info) => tunnel::ExitIpResult {
             ok: true,
@@ -1988,6 +2055,7 @@ fn main() {
             vps_clear_secret,
             vps_pick_key_file,
             vps_connect,
+    vps_test_connect_draft,
             vps_disconnect,
             vps_status,
             vps_statuses,

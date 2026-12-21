@@ -403,6 +403,11 @@ impl Tunnels {
         self.runners.lock().expect("tunnels poisoned").get(profile_id).cloned()
     }
 
+    /// Drops a throwaway runner (e.g. after a "Tes koneksi" tunnel).
+    pub fn remove(&self, profile_id: &str) {
+        self.runners.lock().expect("tunnels poisoned").remove(profile_id);
+    }
+
     pub fn status_of(&self, profile_id: &str) -> TunnelStatus {
         self.get(profile_id)
             .map(|r| r.status())
@@ -561,6 +566,14 @@ fn ssh_args(profile: &VpsProfile, local_port: u16, known_hosts: &Path) -> Vec<St
 // ---------------------------------------------------------------------------
 
 /// Data dir for askpass prompt/answer files, per profile + generation.
+/// Removes the askpass state folder of a throwaway profile (used after a
+/// "Tes koneksi" SSH attempt).
+pub fn cleanup_askpass(app: &AppHandle, profile_id: &str) {
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        let _ = fs::remove_dir_all(data_dir.join("vps-askpass").join(profile_id));
+    }
+}
+
 fn askpass_dir(data_dir: &Path, profile_id: &str, generation: u64) -> PathBuf {
     let dir = data_dir
         .join("vps-askpass")

@@ -109,6 +109,12 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
   const [exitIp, setExitIp] = useState<{ id: string; res: VpsExitIpResult } | null>(null)
   /** "Tes IP keluar" is running (connect/probe in progress). */
   const [exitBusy, setExitBusy] = useState(false)
+  /** "Tes koneksi" result in the form: host/user/password check + Save turns blue on ok. */
+  const [testConn, setTestConn] = useState<{
+    status: 'idle' | 'testing' | 'ok' | 'err'
+    message?: string
+  }>({ status: 'idle' })
+  const [testBusy, setTestBusy] = useState(false)
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [showSecret, setShowSecret] = useState(false)
   // Impor Webshare (fitur #2): API key hanya hidup di state lokal popup ini
@@ -149,13 +155,22 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
     [vps, form.id]
   )
 
-  const patch = (p: Partial<Form>): void => setForm((f) => ({ ...f, ...p }))
+  const resetTestConn = (): void => setTestConn({ status: 'idle' })
+  const patch = (p: Partial<Form>): void => {
+    // Any connection field edited invalidates the last "Tes koneksi" result:
+    // Save goes back to ghost until the connection is tested again.
+    if (['mode', 'host', 'port', 'user', 'auth', 'keyPath', 'secret'].some((k) => k in p)) {
+      resetTestConn()
+    }
+    setForm((f) => ({ ...f, ...p }))
+  }
 
   const openAdd = (): void => {
     setForm(emptyForm())
     setShowSecret(false)
     setNote(null)
     setExitIp(null)
+    setTestConn({ status: 'idle' })
     setEditing({ id: null })
   }
 
@@ -164,6 +179,7 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
     setShowSecret(false)
     setNote(null)
     setExitIp(null)
+    setTestConn({ status: 'idle' })
     setEditing({ id: profile.id })
   }
 
@@ -172,6 +188,7 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
     setEditing(null)
     setNote(null)
     setExitIp(null)
+    setTestConn({ status: 'idle' })
   }
 
   const openWebshare = (): void => {
@@ -223,6 +240,7 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
   }
 
   const changeMode = (mode: VpsMode): void => {
+    resetTestConn()
     setForm((f) => ({ ...f, mode, port: defaultPort(mode) }))
   }
 
@@ -248,56 +266,84 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
     negara: form.negara.trim().toUpperCase()
   })
 
-  const save = useCallback(
-    async (connect: boolean): Promise<void> => {
-      if (busy) return
-      setBusy(true)
-      setNote(null)
-      try {
-        const next = await window.muse.saveVps(buildInput(), form.secret || undefined)
-        onVps(next)
-        const knownIds = new Set(vps.profiles.map((p) => p.id))
-        // A brand-new profile may not be selected yet (only the first one is);
-        // locate it by id diff, falling back to the current selection.
-        const saved =
-          (form.id ? next.profiles.find((p) => p.id === form.id) : null) ??
-          next.profiles.find((p) => !knownIds.has(p.id)) ??
-          next.profiles.find((p) => p.id === next.selected) ??
-          next.profiles[next.profiles.length - 1] ??
-          null
-        if (saved) {
-          setForm(formOf(saved))
-          setEditing({ id: saved.id })
+  /** Saves the form as-is; a brand-new profile is located by id diff. */
+  const saveDraft = async (): Promise<string> => {
+    const next = await window.muse.saveVps(buildInput(), form.secret || undefined)
+    onVps(next)
+    const knownIds = new Set(vps.profiles.map((p) => p.id))
+    const saved =
+      (form.id ? next.profiles.find((p) => p.id === form.id) : null) ??
+      next.profiles.find((p) => !knownIds.has(p.id)) ??
+      next.profiles.find((p) => p.id === next.selected) ??
+      next.profiles[next.profiles.length - 1] ??
+      null
+    if (!saved) throw new Error(t.vpsSave)
+    setForm(formOf(saved))
+    setEditing({ id: saved.id })
+    return saved.id
+  }
+
+  /** Save: stores the profile and closes the popup (blue once the test passed). */
+  const save = async (): Promise<void> => {
+    if (busy || testBusy) return
+    setBusy(true)
+    setNote(null)
+    try {
+      await saveDraft()
+      setEditing(null)
+      setTestConn({ status: 'idle' })
+      setPanelNote({ kind: 'ok', text: t.vpsSaved })
+    } catch (err) {
+      setNote({ kind: 'err', text: String(err).replace(/^Error:\s*/, '') })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
+   * Tes koneksi: verifies host/user/password with the form values, without
+   * saving the profile.
+   * - SSH: tries a throwaway tunnel with the typed host/user/password (host-key
+   *   prompt still shows; password falls back to the stored secret when the
+   *   form is left empty).
+   * - SOCKS5 / HTTP: probes the exit through the typed proxy values.
+   * Green "Connected" + Save turns blue on success; red error otherwise.
+   */
+  const testConnect = async (): Promise<void> => {
+    if (busy || testBusy) return
+    setBusy(true)
+    setTestBusy(true)
+    setNote(null)
+    setExitIp(null)
+    setTestConn({ status: 'testing' })
+    try {
+      if (form.mode === 'ssh') {
+        await window.muse.testVpsConnectDraft(buildInput(), form.secret || undefined)
+        setTestConn({ status: 'ok', message: t.vpsConnectOk })
+      } else {
+        const res = await window.muse.testVpsExitIpDraft(buildInput(), form.secret || undefined)
+        if (!res.ok) {
+          setTestConn({
+            status: 'err',
+            message: `${t.vpsConnectFailed}: ${res.error || t.vpsExitIpFailed}`
+          })
+          return
         }
-        if (connect) {
-          const target = saved?.id ?? form.id
-          if (target) {
-            try {
-              await window.muse.connectVps(target)
-              onStatuses()
-              setEditing(null)
-            } catch (err) {
-              // Keep the profile saved even when connecting failed (bad
-              // password, unreachable host, canceled fingerprint...).
-              onStatuses()
-              setNote({ kind: 'err', text: String(err) })
-            }
-          } else {
-            setNote({ kind: 'ok', text: t.vpsSaved })
-          }
-        } else {
-          setEditing(null)
-          setPanelNote({ kind: 'ok', text: t.vpsSaved })
-        }
-      } catch (err) {
-        setNote({ kind: 'err', text: String(err) })
-      } finally {
-        setBusy(false)
+        setTestConn({
+          status: 'ok',
+          message: `${t.vpsConnectOk} - ${res.ip ?? '-'}${res.country ? ` · ${res.country}` : ''}`
+        })
       }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [busy, form, vps.profiles, onVps, onStatuses, t]
-  )
+    } catch (err) {
+      setTestConn({
+        status: 'err',
+        message: `${t.vpsConnectFailed}: ${String(err).replace(/^Error:\s*/, '')}`
+      })
+    } finally {
+      setTestBusy(false)
+      setBusy(false)
+    }
+  }
 
   /** Row/banner connect for a specific profile. */
   const connectProfile = async (id: string): Promise<void> => {
@@ -920,16 +966,18 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
                 </div>
               </div>
 
+              <label className="modal-field-label" htmlFor="vps-user">
+                {showAuth ? t.vpsUser : t.vpsProxyUser}
+              </label>
+              <input
+                id="vps-user"
+                className="modal-input"
+                value={form.user}
+                onChange={(e) => patch({ user: e.target.value })}
+                placeholder={showAuth ? 'root' : t.vpsProxyUser}
+              />
               {showAuth ? (
                 <>
-                  <label className="modal-field-label" htmlFor="vps-user">{t.vpsUser}</label>
-                  <input
-                    id="vps-user"
-                    className="modal-input"
-                    value={form.user}
-                    onChange={(e) => patch({ user: e.target.value })}
-                    placeholder="root"
-                  />
                   <div className="modal-field-label">{t.vpsAuth}</div>
                   <div className="segmented vps-segmented" role="radiogroup" aria-label={t.vpsAuth}>
                     {(['password', 'key', 'agent'] as VpsAuth[]).map((a) => (
@@ -1028,6 +1076,22 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
                 </div>
               ) : null}
 
+              {testConn.status === 'testing' ? (
+                <div className="vps-note" role="status">
+                  {t.vpsTestingConnect}
+                </div>
+              ) : null}
+              {testConn.status === 'ok' ? (
+                <div className="vps-exit ok" role="status">
+                  {testConn.message || t.vpsConnectOk}
+                </div>
+              ) : null}
+              {testConn.status === 'err' ? (
+                <div className="vps-exit err" role="status">
+                  {testConn.message || t.vpsConnectFailed}
+                </div>
+              ) : null}
+
               {exitBusy ? (
                 <div className="vps-note" role="status">
                   {t.vpsExitChecking}
@@ -1046,17 +1110,29 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
               <div className="vps-actions">
                 <button
                   type="button"
-                  className="modal-btn primary"
-                  disabled={busy}
-                  onClick={() => void save(true)}
+                  className={`modal-btn ${
+                    testConn.status === 'ok'
+                      ? 'ok'
+                      : testConn.status === 'err'
+                        ? 'danger'
+                        : 'ghost'
+                  }`}
+                  disabled={busy || testBusy}
+                  onClick={() => void testConnect()}
                 >
-                  {t.vpsSaveConnect}
+                  {testBusy
+                    ? t.vpsTestingConnect
+                    : testConn.status === 'ok'
+                      ? t.vpsConnectOk
+                      : testConn.status === 'err'
+                        ? t.vpsConnectFailed
+                        : t.vpsTestConnect}
                 </button>
                 <button
                   type="button"
-                  className="modal-btn ghost"
-                  disabled={busy}
-                  onClick={() => void save(false)}
+                  className={`modal-btn ${testConn.status === 'ok' ? 'primary' : 'ghost'}`}
+                  disabled={busy || testBusy}
+                  onClick={() => void save()}
                 >
                   {t.vpsSave}
                 </button>

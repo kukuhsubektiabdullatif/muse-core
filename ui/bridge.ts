@@ -202,6 +202,9 @@ const api = {
   getVpsStatuses: (): Promise<VpsTunnelStatus[]> => invoke<VpsTunnelStatus[]>('vps_statuses'),
   testVpsExitIp: (id?: string): Promise<VpsExitIpResult> =>
     invoke<VpsExitIpResult>('vps_test_exit_ip', { id: id ?? null }),
+  /** Tries an SSH tunnel with the form values on a throwaway profile (no save). */
+  testVpsConnectDraft: (profile: VpsInput, secret?: string): Promise<VpsTunnelStatus> =>
+    invoke<VpsTunnelStatus>('vps_test_connect_draft', { profile, secret: secret || null }),
   /** Probe a SOCKS/HTTP profile straight from the form values (no tunnel yet). */
   testVpsExitIpDraft: (profile: VpsInput, secret?: string): Promise<VpsExitIpResult> =>
     invoke<VpsExitIpResult>('vps_test_exit_ip_draft', { profile, secret: secret || null }),

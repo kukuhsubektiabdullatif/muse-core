@@ -1303,6 +1303,11 @@ body {
   color: #fff;
 }
 
+.modal-btn.ok {
+  background: #16a34a;
+  color: #fff;
+}
+
 .modal-btn.danger:hover {
   filter: brightness(1.1);
 }

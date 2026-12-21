@@ -598,3 +598,42 @@ sebagai status sekali tampil; klik saat tombol mati tidak memberi umpan balik.
   keluar menampilkan "Exit IP: 10.9.9.9 · SG", profil tersimpan + popup pindah
   ke Edit tanpa tertutup, klik kedua tetap menampilkan hasil yang sama; profil
   uji dihapus, `accounts.json`/`pool.json`/`settings.json` dipulihkan.
+
+## Popup VPS: "Tes koneksi" menggantikan "Simpan & Hubungkan" (permintaan user)
+
+Perilaku popup Tambah/Edit VPS sekarang:
+
+- Tombol **Simpan & Hubungkan** dihapus, diganti **Tes koneksi** di posisi
+  pertama (`vpsTestConnect` / `vpsTestingConnect` / `vpsConnectOk` /
+  `vpsConnectFailed` di `i18n.ts`; kelas `.modal-btn.ok` hijau di
+  `styles.css`).
+- **Tes koneksi** mengecek host/user/password dari isian form tanpa menyimpan
+  profil:
+  - Mode **SSH**: command baru `vps_test_connect_draft` (`main.rs`) membuat
+    profil sementara `__test__*` (`vps::test_profile`, validasi sama seperti
+    `save_profile`) lalu `tunnel::connect_manual`; setelah selesai tunnel
+    diputus, runner dihapus (`Tunnels::remove`), folder askpass sementara
+    dibersihkan (`tunnel::cleanup_askpass`). Password form dipakai lebih dulu,
+    fallback ke secret tersimpan saat edit profil. Prompt fingerprint tetap
+    muncul bila host belum dikenal.
+  - Mode **SOCKS5 / HTTP**: `vps_test_exit_ip_draft` sekarang melakukan cek
+    koneksi + auth cepat (timeout 8 dtk ke `ipinfo.io:80` lewat proxy) sebelum
+    lookup, jadi password salah / host mati langsung gagal dengan pesan jelas
+    ("socks5: upstream rejected credentials", "connection refused",
+    "proxy tidak menjawab (timeout)"); lookup dibatasi 25 dtk.
+  - Hasil sukses: tombol jadi hijau bertuliskan **Connected** + baris hijau
+    "Connected - <ip> · <negara>" (untuk SOCKS/HTTP); hasil gagal: tombol merah
+    **Connection failed** + baris error merah. Mengubah field koneksi (mode,
+    host, port, user, auth, key, secret) mereset hasil tes.
+- **Simpan** tetap ada; tombol berubah biru (`primary`) setelah Tes koneksi
+  sukses, dan menekan Simpan menyimpan profil lalu **menutup popup** (tanpa
+  connect otomatis).
+- Field **Username** sekarang tampil di semua mode (label "Username SSH" untuk
+  SSH, "Username proxy (opsional)" untuk SOCKS5/HTTP) karena mode proxy juga
+  butuh user/password.
+- ✓ `cargo test` (92 lulus) · `npm run build` · smoke CDP dengan mock SOCKS5
+  lokal: password salah → tombol merah + pesan credentials ditolak; password
+  benar → tombol hijau "Connected" + Simpan biru; Simpan menutup popup dan
+  profil tersimpan; edit profil + port mati → merah, port benar → hijau lagi;
+  mode SSH ke port mati → merah "Connection refused" tanpa meninggalkan profil
+  atau folder askpass; data uji dipulihkan dari backup.

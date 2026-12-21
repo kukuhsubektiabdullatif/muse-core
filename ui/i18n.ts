@@ -268,6 +268,7 @@ export type Dict = {
   vpsHost: string
   vpsPort: string
   vpsUser: string
+  vpsProxyUser: string
   vpsAuth: string
   vpsAuthPassword: string
   vpsAuthKey: string
@@ -288,7 +289,6 @@ export type Dict = {
   vpsAutoConnect: string
   vpsAutoConnectHint: string
   vpsSave: string
-  vpsSaveConnect: string
   vpsTestExitIp: string
   vpsNeedOnline: string
   vpsDisconnect: string
@@ -310,6 +310,10 @@ export type Dict = {
   vpsExitIp: string
   vpsExitIpFailed: string
   vpsExitChecking: string
+  vpsTestConnect: string
+  vpsTestingConnect: string
+  vpsConnectOk: string
+  vpsConnectFailed: string
   vpsDeleteConfirmTitle: (name: string) => string
   vpsDeleteConfirmMessage: string
   vpsClearSecretConfirmTitle: string
@@ -640,6 +644,7 @@ const id: Dict = {
   vpsHost: 'Host',
   vpsPort: 'Port',
   vpsUser: 'Username SSH',
+  vpsProxyUser: 'Username proxy (opsional)',
   vpsAuth: 'Autentikasi',
   vpsAuthPassword: 'Password SSH',
   vpsAuthKey: 'Private Key',
@@ -660,7 +665,6 @@ const id: Dict = {
   vpsAutoConnect: 'Sambungkan otomatis & tetap aktif di latar belakang',
   vpsAutoConnectHint: 'Pertahankan tunnel saat jendela ditutup ke tray.',
   vpsSave: 'Simpan',
-  vpsSaveConnect: 'Simpan & Hubungkan',
   vpsTestExitIp: 'Tes IP keluar',
   vpsNeedOnline: 'Sambungkan tunnel dulu',
   vpsDisconnect: 'Putuskan',
@@ -682,6 +686,10 @@ const id: Dict = {
   vpsExitIp: 'IP keluar',
   vpsExitIpFailed: 'Tes IP keluar gagal.',
   vpsExitChecking: 'Mengecek IP keluar...',
+  vpsTestConnect: 'Tes koneksi',
+  vpsTestingConnect: 'Mengetes koneksi...',
+  vpsConnectOk: 'Tersambung',
+  vpsConnectFailed: 'Koneksi gagal',
   vpsDeleteConfirmTitle: (name) => `Hapus profil VPS "${name}"?`,
   vpsDeleteConfirmMessage: 'Password tersimpan ikut terhapus. Profil yang masih dipakai/dikunci akun tidak bisa dihapus.',
   vpsClearSecretConfirmTitle: 'Hapus password VPS tersimpan?',
@@ -1034,6 +1042,7 @@ const en: Dict = {
   vpsHost: 'Host',
   vpsPort: 'Port',
   vpsUser: 'SSH username',
+  vpsProxyUser: 'Proxy username (optional)',
   vpsAuth: 'Authentication',
   vpsAuthPassword: 'SSH password',
   vpsAuthKey: 'Private key',
@@ -1054,7 +1063,6 @@ const en: Dict = {
   vpsAutoConnect: 'Auto-connect & stay active in the background',
   vpsAutoConnectHint: 'Keep the tunnel alive when the window is closed to the tray.',
   vpsSave: 'Save',
-  vpsSaveConnect: 'Save & Connect',
   vpsTestExitIp: 'Test exit IP',
   vpsNeedOnline: 'Connect the tunnel first',
   vpsDisconnect: 'Disconnect',
@@ -1076,6 +1084,10 @@ const en: Dict = {
   vpsExitIp: 'Exit IP',
   vpsExitIpFailed: 'Exit IP test failed.',
   vpsExitChecking: 'Checking exit IP...',
+  vpsTestConnect: 'Test connect',
+  vpsTestingConnect: 'Testing connection...',
+  vpsConnectOk: 'Connected',
+  vpsConnectFailed: 'Connection failed',
   vpsDeleteConfirmTitle: (name) => `Delete VPS profile "${name}"?`,
   vpsDeleteConfirmMessage: 'The stored password is removed too. A profile still used or locked by an account cannot be deleted.',
   vpsClearSecretConfirmTitle: 'Remove the stored VPS password?',
