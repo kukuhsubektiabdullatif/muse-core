@@ -202,6 +202,9 @@ const api = {
   getVpsStatuses: (): Promise<VpsTunnelStatus[]> => invoke<VpsTunnelStatus[]>('vps_statuses'),
   testVpsExitIp: (id?: string): Promise<VpsExitIpResult> =>
     invoke<VpsExitIpResult>('vps_test_exit_ip', { id: id ?? null }),
+  /** Probe a SOCKS/HTTP profile straight from the form values (no tunnel yet). */
+  testVpsExitIpDraft: (profile: VpsInput, secret?: string): Promise<VpsExitIpResult> =>
+    invoke<VpsExitIpResult>('vps_test_exit_ip_draft', { profile, secret: secret || null }),
   /** Locks/unlocks a VPS profile like a pool entry; returns the new VPS state. */
   setVpsLock: (id: string, lock: boolean): Promise<VpsState> =>
     invoke<VpsState>('vps_set_lock', { id, lock }),

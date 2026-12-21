@@ -107,6 +107,8 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
   const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [panelNote, setPanelNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [exitIp, setExitIp] = useState<{ id: string; res: VpsExitIpResult } | null>(null)
+  /** "Tes IP keluar" is running (connect/probe in progress). */
+  const [exitBusy, setExitBusy] = useState(false)
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [showSecret, setShowSecret] = useState(false)
   // Impor Webshare (fitur #2): API key hanya hidup di state lokal popup ini
@@ -333,17 +335,56 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
   }
 
   const testExitIp = async (profileId?: string): Promise<void> => {
-    if (busy) return
+    if (busy || exitBusy) return
     setBusy(true)
+    setExitBusy(true)
     setNote(null)
     setExitIp(null)
-    const id = profileId ?? form.id ?? ''
+    const total = { ok: false, ip: null, country: null, error: null } as VpsExitIpResult
+    let id = profileId ?? form.id ?? ''
     try {
-      const res = await window.muse.testVpsExitIp(id || undefined)
+      // New profile: save it quietly first (keeps the popup open) so the
+      // result can be attached and SSH can connect its tunnel.
+      if (!id) {
+        const next = await window.muse.saveVps(buildInput(), form.secret || undefined)
+        onVps(next)
+        const known = new Set(vps.profiles.map((p) => p.id))
+        const saved =
+          next.profiles.find((p) => !known.has(p.id)) ??
+          next.profiles.find((p) => p.id === next.selected) ??
+          next.profiles[next.profiles.length - 1] ??
+          null
+        if (saved) {
+          id = saved.id
+          setForm(formOf(saved))
+          setEditing({ id: saved.id })
+        }
+        if (!id) throw new Error(t.vpsSave)
+      }
+      // SSH needs its tunnel online: connect it first (host-key prompt shows
+      // if needed). SOCKS/HTTP profiles are probed straight from the form.
+      const online = statusOf(id).state === 'online'
+      if (form.mode === 'ssh' && !online) {
+        await window.muse.connectVps(id)
+        onStatuses()
+      }
+      const res =
+        form.mode === 'ssh' || online
+          ? await window.muse.testVpsExitIp(id)
+          : await window.muse.testVpsExitIpDraft(buildInput(), form.secret || undefined)
       setExitIp({ id, res })
+      if (res.ok) {
+        onVps(await window.muse.getVps().catch(() => vps))
+        if (form.mode === 'ssh') onStatuses()
+      }
     } catch (err) {
-      setNote({ kind: 'err', text: String(err) })
+      setExitIp({
+        id,
+        res: { ...total, error: String(err).replace(/^Error:\s*/, '') }
+      })
+      if (form.mode === 'ssh') onStatuses()
     } finally {
+      setExitBusy(false)
       setBusy(false)
     }
   }
@@ -440,6 +481,7 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
   const showAuth = form.mode === 'ssh'
   const secretLabel = form.mode === 'ssh' ? t.vpsPassword : t.vpsProxySecret
   const selectedOnline = !!form.id && statusOf(form.id).state === 'online'
+  void selectedOnline
 
   return (
     <section className="proxy-pool-panel vps-panel" aria-label={t.vpsTitle}>
@@ -986,12 +1028,17 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
                 </div>
               ) : null}
 
-              {exitIp && exitIp.res.ok ? (
+              {exitBusy ? (
+                <div className="vps-note" role="status">
+                  {t.vpsExitChecking}
+                </div>
+              ) : null}
+              {!exitBusy && exitIp && exitIp.res.ok ? (
                 <div className="vps-exit ok" role="status">
                   {`${t.vpsExitIp}: ${exitIp.res.ip ?? '-'}${exitIp.res.country ? ` · ${exitIp.res.country}` : ''}`}
                 </div>
               ) : null}
-              {exitIp && !exitIp.res.ok && exitIp.id === form.id ? (
+              {!exitBusy && exitIp && !exitIp.res.ok ? (
                 <div className="vps-exit err" role="status">
                   {`${t.vpsExitIpFailed} ${exitIp.res.error ?? ''}`}
                 </div>
@@ -1016,11 +1063,11 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
                 <button
                   type="button"
                   className="modal-btn ghost"
-                  disabled={busy || !selectedOnline}
-                  title={selectedOnline ? t.vpsTestExitIp : t.vpsNeedOnline}
+                  disabled={busy || exitBusy}
+                  title={t.vpsTestExitIp}
                   onClick={() => void testExitIp(form.id ?? undefined)}
                 >
-                  {t.vpsTestExitIp}
+                  {exitBusy ? t.vpsExitChecking : t.vpsTestExitIp}
                 </button>
                 <button
                   type="button"

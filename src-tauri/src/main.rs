@@ -1794,6 +1794,74 @@ async fn vps_test_exit_ip(app: AppHandle, id: Option<String>, vps: State<'_, Vps
     Ok(result)
 }
 
+/// "Tes IP keluar" from the VPS form before/without a running tunnel: probes a
+/// SOCKS5/HTTP profile directly using the values typed in the form (password
+/// from the form, else the stored secret of the edited profile). SSH profiles
+/// still need their tunnel online (the UI saves + connects first).
+#[tauri::command]
+async fn vps_test_exit_ip_draft(
+    app: AppHandle,
+    vps: State<'_, Vps>,
+    profile: vps::VpsInput,
+    secret: Option<String>,
+) -> Result<tunnel::ExitIpResult, String> {
+    if profile.mode == vps::VpsMode::Ssh {
+        return Err("mode SSH: sambungkan tunnel dulu untuk membaca IP keluar".into());
+    }
+    let host = profile.host.trim().to_string();
+    if host.is_empty() || profile.port == 0 {
+        return Err("host dan port wajib diisi".into());
+    }
+    let stored = profile.id.as_deref().and_then(|id| {
+        let store = vps.0.lock().ok()?;
+        store.secret(id)
+    });
+    let pass = secret.filter(|s| !s.is_empty()).or(stored);
+    let kind = match profile.mode {
+        vps::VpsMode::Socks => proxy::Kind::Socks5,
+        _ => proxy::Kind::Http,
+    };
+    let upstream = proxy::Upstream {
+        kind,
+        host,
+        port: profile.port,
+        username: (!profile.user.trim().is_empty()).then(|| profile.user.trim().to_string()),
+        password: pass,
+    };
+    let info = proxies::exit_info_through(&upstream, true).await;
+    let result = match info {
+        Some(info) => tunnel::ExitIpResult {
+            ok: true,
+            ip: Some(info.ip),
+            country: info.country,
+            error: None,
+        },
+        None => tunnel::ExitIpResult {
+            ok: false,
+            ip: None,
+            country: None,
+            error: Some("tidak bisa membaca IP keluar lewat proxy ini".into()),
+        },
+    };
+    // A saved profile also records the detected country (default timezone).
+    if result.ok {
+        if let (Some(id), Some(country)) = (
+            profile.id.as_deref().filter(|id| !id.is_empty()),
+            result.country.as_deref(),
+        ) {
+            let updated = {
+                let mut store = vps.0.lock().expect("vps store poisoned");
+                store.set_detected_country(id, country)
+            };
+            if let Ok(Some(view)) = updated {
+                let _ = app.emit("vps:state-changed", &view);
+                timezone::apply_accounts_for_vps(&app, id);
+            }
+        }
+    }
+    Ok(result)
+}
+
 /// Answers a pending SSH host-key prompt (`accept` = Masuk / Percaya).
 /// A rejection stops that profile's tunnel (the profile is not trusted).
 #[tauri::command]
@@ -1926,6 +1994,7 @@ fn main() {
             vps_set_lock,
             vps_import_webshare,
             vps_test_exit_ip,
+            vps_test_exit_ip_draft,
             vps_answer_hostkey,
             vps_pending_hostkey,
             vps_pending_hostkeys,

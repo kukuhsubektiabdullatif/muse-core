@@ -309,6 +309,7 @@ export type Dict = {
   vpsSecretCleared: string
   vpsExitIp: string
   vpsExitIpFailed: string
+  vpsExitChecking: string
   vpsDeleteConfirmTitle: (name: string) => string
   vpsDeleteConfirmMessage: string
   vpsClearSecretConfirmTitle: string
@@ -680,6 +681,7 @@ const id: Dict = {
   vpsSecretCleared: 'Password tersimpan dihapus.',
   vpsExitIp: 'IP keluar',
   vpsExitIpFailed: 'Tes IP keluar gagal.',
+  vpsExitChecking: 'Mengecek IP keluar...',
   vpsDeleteConfirmTitle: (name) => `Hapus profil VPS "${name}"?`,
   vpsDeleteConfirmMessage: 'Password tersimpan ikut terhapus. Profil yang masih dipakai/dikunci akun tidak bisa dihapus.',
   vpsClearSecretConfirmTitle: 'Hapus password VPS tersimpan?',
@@ -1073,6 +1075,7 @@ const en: Dict = {
   vpsSecretCleared: 'Stored password removed.',
   vpsExitIp: 'Exit IP',
   vpsExitIpFailed: 'Exit IP test failed.',
+  vpsExitChecking: 'Checking exit IP...',
   vpsDeleteConfirmTitle: (name) => `Delete VPS profile "${name}"?`,
   vpsDeleteConfirmMessage: 'The stored password is removed too. A profile still used or locked by an account cannot be deleted.',
   vpsClearSecretConfirmTitle: 'Remove the stored VPS password?',
