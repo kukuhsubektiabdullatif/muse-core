@@ -235,6 +235,24 @@ fn on_menu_event(app: &AppHandle, id: &str) {
     }
 }
 
+/// Shows, unminimizes and focuses the main window (reopen from tray, second
+/// launch of the shortcut, or an account click) and reconnects the VPS tunnel
+/// when "Sambungkan otomatis" is on (already-online tunnels are left alone).
+pub fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_window("main") {
+        if window.is_minimized().unwrap_or(false) {
+            let _ = window.unminimize();
+        }
+        let _ = window.show();
+        let _ = window.set_focus();
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::monitor::Monitor::auto_connect_vps(&handle).await;
+        });
+    }
+    refresh(app);
+}
+
 /// Toggles the main window: hide when visible and not minimized, otherwise
 /// show / unminimize / focus (Electron `TrayController.toggle`).
 pub fn toggle_main(app: &AppHandle) {
@@ -245,14 +263,10 @@ pub fn toggle_main(app: &AppHandle) {
     let minimized = window.is_minimized().unwrap_or(false);
     if visible && !minimized {
         let _ = window.hide();
+        refresh(app);
     } else {
-        if minimized {
-            let _ = window.unminimize();
-        }
-        let _ = window.show();
-        let _ = window.set_focus();
+        show_main(app);
     }
-    refresh(app);
 }
 
 /// Quits the app (tray Quit item / `app:quit`).

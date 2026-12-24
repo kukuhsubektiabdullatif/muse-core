@@ -194,6 +194,76 @@ impl Monitor {
         }
     }
 
+    /// Stops and waits for the hidden monitor views of every account bound to
+    /// a VPS profile. Called before reconnecting that profile's tunnel so the
+    /// route change never races the monitor for the account's profile folder.
+    pub async fn stop_monitors_for_vps(app: &AppHandle, profile_id: &str) {
+        let account_ids: Vec<String> = app
+            .try_state::<Accounts>()
+            .map(|accounts| {
+                let store = accounts.0.lock().expect("account store poisoned");
+                store
+                    .list()
+                    .into_iter()
+                    .filter(|a| a.vps_id.as_deref() == Some(profile_id))
+                    .map(|a| a.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(monitor) = app.try_state::<Monitor>() {
+            let monitor = monitor.inner().clone();
+            for account_id in &account_ids {
+                monitor.stop_account_and_wait(app, account_id).await;
+            }
+        }
+    }
+
+    /// Reconnects every VPS profile bound to an account when the
+    /// "Sambungkan otomatis" switch is on. Called when the app starts and
+    /// when its window is reopened from the tray. Profiles already online or
+    /// connecting are left alone; failures are logged for diagnostics.
+    pub async fn auto_connect_vps(app: &AppHandle) {
+        let Some(vps) = app.try_state::<crate::Vps>() else {
+            return;
+        };
+        // "Sambungkan otomatis" is persisted in `vps.json`; default off.
+        let targets: Vec<String> = {
+            let store = vps.0.lock().expect("vps store poisoned");
+            if !store.auto_connect() {
+                return;
+            }
+            store
+                .view()
+                .profiles
+                .into_iter()
+                .filter(|p| !p.dipakai_oleh.is_empty() || p.lock_at.is_some())
+                .map(|p| p.id)
+                .collect()
+        };
+        for profile_id in targets {
+            let status = app
+                .try_state::<crate::tunnel::Tunnel>()
+                .map(|t| t.0.status_of(&profile_id))
+                .unwrap_or_else(|| crate::tunnel::TunnelStatus::off(&profile_id));
+            if matches!(
+                status.state,
+                crate::tunnel::State::Online | crate::tunnel::State::Connecting
+            ) {
+                continue;
+            }
+            let Some(tunnel) = app.try_state::<crate::tunnel::Tunnel>() else {
+                return;
+            };
+            let runner = tunnel.0.get_or_create(&profile_id);
+            runner.note_connect_intent(true);
+            let handle = app.clone();
+            let id = profile_id.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = crate::tunnel::connect_auto(&handle, &id).await;
+            });
+        }
+    }
+
     /// Drops one entry (its reload loop stops through the shared flag).
     fn remove_entry(&self, account_id: &str) {
         if let Some(entry) = self.entries.lock().expect("monitor entries poisoned").remove(account_id) {

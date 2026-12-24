@@ -286,17 +286,29 @@ export function App(): JSX.Element {
         await openAccountNow(id)
         return
       }
-      // First open this session: confirm exit IP / location / timezone first.
-      if (account && !routeConfirmed.has(id)) {
+      // First open this session: confirm exit IP / location / timezone first,
+      // except when auto-connect VPS is on and this account is bound to a VPS
+      // profile (the route was already confirmed when the profile was chosen;
+      // reopening the app should go straight in).
+      const autoVps = vps.autoConnect && !!account?.vpsId
+      if (account && !routeConfirmed.has(id) && !autoVps) {
         setPoolOpen(false)
         setSlotOpen(false)
         setVpsOpen(false)
         setRouteCheck(id)
         return
       }
+      if (autoVps) {
+        setRouteConfirmed((prev) => {
+          if (prev.has(id)) return prev
+          const next = new Set(prev)
+          next.add(id)
+          return next
+        })
+      }
       await openAccountNow(id)
     },
-    [accounts, tabs, vps.required, vpsStatuses, routeConfirmed, openAccountNow]
+    [accounts, tabs, vps.required, vpsStatuses, vps.autoConnect, routeConfirmed, openAccountNow]
   )
 
   /** Route check confirmed: remember it for the session and open the account. */
@@ -386,7 +398,8 @@ export function App(): JSX.Element {
 
   const handleOpenWindow = useCallback(async (id: string) => {
     const account = accounts.find((a) => a.id === id)
-    if (account && !routeConfirmed.has(id) && !(vps.required && account.vpsId && vpsStatuses[account.vpsId]?.state !== 'online')) {
+    const autoVps = vps.autoConnect && !!account?.vpsId
+    if (account && !routeConfirmed.has(id) && !autoVps && !(vps.required && account.vpsId && vpsStatuses[account.vpsId]?.state !== 'online')) {
       setRouteCheck(id)
       return
     }
@@ -394,7 +407,7 @@ export function App(): JSX.Element {
       setRouteConfirmed((prev) => new Set(prev).add(id))
     }
     await window.muse.openInWindow(id)
-  }, [accounts, routeConfirmed, vps.required, vpsStatuses])
+  }, [accounts, routeConfirmed, vps.required, vpsStatuses, vps.autoConnect])
 
   const toggleSleep = useCallback(
     async (id: string) => {

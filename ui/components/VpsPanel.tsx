@@ -318,8 +318,15 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
     setTestConn({ status: 'testing' })
     try {
       if (form.mode === 'ssh') {
-        await window.muse.testVpsConnectDraft(buildInput(), form.secret || undefined)
-        setTestConn({ status: 'ok', message: t.vpsConnectOk })
+        const status = await window.muse.testVpsConnectDraft(buildInput(), form.secret || undefined)
+        if (status.state === 'online') {
+          setTestConn({ status: 'ok', message: t.vpsConnectOk })
+        } else {
+          setTestConn({
+            status: 'err',
+            message: `${t.vpsConnectFailed}: ${status.error || t.vpsConnectFailed}`
+          })
+        }
       } else {
         const res = await window.muse.testVpsExitIpDraft(buildInput(), form.secret || undefined)
         if (!res.ok) {

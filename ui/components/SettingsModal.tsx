@@ -50,6 +50,14 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
     setSettings(saved)
   }
 
+  const toggleVpsAutoConnect = async (): Promise<void> => {
+    try {
+      onVps(await window.muse.setVpsAutoConnect(!vps.autoConnect))
+    } catch (err) {
+      console.error('setVpsAutoConnect failed:', err)
+    }
+  }
+
   const pickTheme = async (theme: ThemeMode): Promise<void> => {
     setSettings((s) => ({ ...s, theme }))
     applyTheme(theme)
@@ -123,6 +131,24 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
             aria-label={t.notifications}
             className={`toggle ${settings.notificationsEnabled ? 'on' : ''}`}
             onClick={() => void toggleNotifications()}
+            disabled={!loaded}
+          >
+            <span className="toggle-knob" />
+          </button>
+        </label>
+
+        <label className="settings-row">
+          <span className="settings-label">
+            {t.vpsAutoConnect}
+            <span className="settings-hint">{t.vpsAutoConnectHint}</span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={vps.autoConnect}
+            aria-label={t.vpsAutoConnect}
+            className={`toggle ${vps.autoConnect ? 'on' : ''}`}
+            onClick={() => void toggleVpsAutoConnect()}
             disabled={!loaded}
           >
             <span className="toggle-knob" />

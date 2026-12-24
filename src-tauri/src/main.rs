@@ -513,14 +513,8 @@ async fn accounts_show(app: AppHandle, id: String) -> Result<String, String> {
     if account.asleep {
         return Ok(String::new());
     }
-    // Bring the main window forward (from the tray too).
-    if let Some(window) = app.get_window("main") {
-        if window.is_minimized().unwrap_or(false) {
-            let _ = window.unminimize();
-        }
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    // Bring the main window forward (from the tray / second launch too).
+    tray::show_main(&app);
     // `tabs::open` pushes tabs:changed + accounts:active-changed and clears unread.
     crate::route::gate_for(&app, &id)?;
     // The hidden monitor view shares this account's profile folder: stop it
@@ -2060,6 +2054,12 @@ fn main() {
         std::process::exit(tunnel::run_ssh_askpass());
     }
     tauri::Builder::default()
+        // Must be registered first: launching the app again (e.g. desktop
+        // shortcut while it is hidden in the tray) focuses the running
+        // instance instead of spawning a second process/tunnel.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show_main(app);
+        }))
         .invoke_handler(tauri::generate_handler![
             accounts_list,
             accounts_timezones,
@@ -2191,7 +2191,14 @@ fn main() {
                 });
             }
             tray::init(app.handle());
-            tunnel::auto_connect_on_start(app.handle());
+            // Auto-connect VPS on startup (when "Sambungkan otomatis" is on),
+            // stopping hidden monitor views first so profile folders are free.
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    monitor::Monitor::auto_connect_vps(&handle).await;
+                });
+            }
             tunnel::spawn_supervisor(app.handle().clone());
             usage::spawn_scheduler(app.handle().clone());
             // Remove profile folders of accounts that are gone (deleted or

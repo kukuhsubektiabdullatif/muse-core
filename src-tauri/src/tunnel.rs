@@ -646,9 +646,30 @@ pub async fn connect_manual(app: &AppHandle, profile: &VpsProfile, secret: Optio
     runner.note_connect_intent(profile_auto_connect(app));
     let status = {
         let _guard = runner.connect_lock.lock().await;
+        // The bound accounts' hidden monitor views share their profile
+        // folders: stop and wait for them before the tunnel (re)connects.
+        crate::monitor::Monitor::stop_monitors_for_vps(app, &profile.id).await;
         connect(app, profile, secret).await
     };
+    if status.state != State::Online {
+        // A successful connect reopens the bound accounts (and their monitor
+        // views) through `route::sync_route`; a failed one brings the monitors
+        // back on the current fallback route.
+        if let Some(monitor) = app.try_state::<crate::monitor::Monitor>() {
+            monitor.inner().start(app);
+        }
+    }
     if status.state == State::Error {
+        // Test drafts are throwaway profiles; their errors are reported in the
+        // form, not logged as real VPS failures.
+        if !profile.id.starts_with("__test__") {
+            eprintln!(
+                "[musecore] koneksi VPS {} ({}) gagal: {}",
+                profile.id,
+                profile.host,
+                status.error.as_deref().unwrap_or("koneksi gagal")
+            );
+        }
         // A failure of the current attempt schedules the next backoff step
         // (a user disconnect in the meantime cancels it via `reset_retry`).
         if runner.status().state == State::Error && runner.desired.load(Ordering::SeqCst) {
@@ -675,46 +696,33 @@ pub async fn connect_auto(app: &AppHandle, profile_id: &str) -> TunnelStatus {
         if !runner.desired.load(Ordering::SeqCst) || runner.status().state == State::Online {
             return runner.status();
         }
+        // Stop the bound accounts' hidden monitor views first: they share the
+        // account profile folder, so the route change after going online must
+        // never race them for it.
+        crate::monitor::Monitor::stop_monitors_for_vps(app, profile_id).await;
         let status = connect(app, &profile, secret).await;
         if status.state == State::Error && runner.status().state == State::Error {
+            eprintln!(
+                "[musecore] sambung otomatis VPS {} ({}) gagal: {}",
+                profile.id,
+                profile.host,
+                status.error.as_deref().unwrap_or("koneksi gagal")
+            );
             if runner.desired.load(Ordering::SeqCst) {
                 runner.auto_retry.store(auto, Ordering::SeqCst);
                 runner.schedule_retry();
+            }
+            // Reconnect failed: bring the hidden monitors back on the current
+            // (fallback) route; a successful connect reopens them via sync_route.
+            if let Some(monitor) = app.try_state::<crate::monitor::Monitor>() {
+                monitor.inner().start(app);
             }
         }
         status
     }
 }
 
-/// Called once at startup: when "autoConnect" is on, every VPS profile that is
-/// bound to at least one account is connected in the background (failures stay
-/// quiet; the supervisor retries).
-pub fn auto_connect_on_start(app: &AppHandle) {
-    let Some(state) = app.try_state::<crate::Vps>() else {
-        return;
-    };
-    let targets: Vec<String> = {
-        let store = state.0.lock().expect("vps store poisoned");
-        if !store.auto_connect() {
-            return;
-        }
-        store
-            .view()
-            .profiles
-            .into_iter()
-            .filter(|p| !p.dipakai_oleh.is_empty() || p.lock_at.is_some())
-            .map(|p| p.id)
-            .collect()
-    };
-    for id in targets {
-        let runner = app.state::<Tunnel>().0.get_or_create(&id);
-        runner.note_connect_intent(true);
-        let handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let _ = connect_auto(&handle, &id).await;
-        });
-    }
-}
+
 
 /// Supervisor tick for one profile runner (sleep/resume, health check, retry).
 async fn tick_runner(app: &AppHandle, profile_id: &str, runner: &Arc<Runner>, woke: bool) {
@@ -1096,6 +1104,9 @@ async fn connect_ssh(
                 } else {
                     format!("tunnel SSH terputus: {exit}")
                 };
+                eprintln!(
+                    "[musecore] tunnel VPS {profile_id_watch} terputus: {message}"
+                );
                 let status = error_status(&profile_id_watch, &host_watch, message);
                 runner_watch.set_status(&app_watch, status);
                 // Unexpected drop (network change, server side): schedule a
