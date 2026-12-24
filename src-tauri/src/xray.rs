@@ -215,13 +215,79 @@ fn parse_uri_endpoint(raw: &str, scheme: &str) -> Result<Endpoint, String> {
         return Err("format tautan tidak valid (user@host:port tidak ditemukan)".into());
     };
     let id = percent_decode(raw_id).trim().to_string();
-    if id.is_empty() || id.len() > 128 || id.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("UUID / ID pengguna pada tautan tidak valid".into());
-    }
+    validate_user_id(&id)?;
     let (server, display_host, port) = split_host_port(host_port)?;
     let query = parse_query(query_str)?;
     let name = sanitize_name(&frag);
     Ok(Endpoint { id, server, display_host, port, query, name })
+}
+
+const USER_ID_HINT: &str = "UUID pada tautan tidak valid atau masih placeholder; salin UUID asli dari config server (format xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)";
+
+fn is_uuid(s: &str) -> bool {
+    (s.len() == 36
+        && s.char_indices().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        }))
+        || (s.len() == 32 && s.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Menolak UUID placeholder (`UUID`, `your-uuid`, `xxxx-...`) supaya tautan
+/// template tidak lolos lalu gagal samar di server. Xray juga menerima ID teks
+/// bebas 1-30 byte (dipetakan ke UUIDv5), jadi itu tetap diizinkan.
+fn validate_user_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || id.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(USER_ID_HINT.into());
+    }
+    if is_uuid(id) {
+        return Ok(());
+    }
+    let low = id.to_ascii_lowercase();
+    let bare = low.trim_matches(|c| matches!(c, '<' | '>' | '{' | '}' | '[' | ']'));
+    let placeholder = matches!(
+        bare,
+        "uuid" | "your-uuid" | "your_uuid" | "youruuid" | "uuid-here" | "id" | "userid" | "user-id" | "user_id"
+    ) || (bare.contains('x') && bare.chars().all(|c| c == 'x' || c == '-'));
+    if placeholder || id.len() > 30 {
+        return Err(USER_ID_HINT.into());
+    }
+    Ok(())
+}
+
+/// Ringkas output error xray.exe: buang banner versi, ambil penyebab terdalam
+/// (bagian setelah ` > ` terakhir) supaya tidak terpotong di UI.
+pub fn summarize_error(output: &str) -> String {
+    let lines: Vec<&str> = output.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let line = lines
+        .iter()
+        .rev()
+        .find(|l| {
+            let low = l.to_ascii_lowercase();
+            low.contains("failed") || low.contains("error")
+        })
+        .or(lines.last())
+        .copied()
+        .unwrap_or("");
+    let cause = line.rsplit(" > ").next().unwrap_or(line).trim();
+    let cause = cause.strip_prefix("common/errors: ").unwrap_or(cause);
+    let low = cause.to_ascii_lowercase();
+    let hint = if low.contains("address already in use") || low.contains("only one usage of each socket address") {
+        "port SOCKS lokal sudah dipakai aplikasi lain"
+    } else if low.contains("has been removed") || low.contains("deprecated") {
+        "format konfigurasi tidak cocok dengan versi xray.exe"
+    } else {
+        ""
+    };
+    let out = match (hint.is_empty(), cause.is_empty()) {
+        (_, true) => String::new(),
+        (true, false) => format!("Xray: {cause}"),
+        (false, false) => format!("Xray: {hint} ({cause})"),
+    };
+    out.chars().take(300).collect()
 }
 
 fn split_host_port(host_port: &str) -> Result<(String, String, u16), String> {
@@ -478,9 +544,7 @@ fn parse_vmess_v2rayn(raw: &str, encoded: &str) -> Result<ParsedLink, String> {
     let (server, display_host, port) = split_host_port(&host_port)?;
 
     let id = str_field("id");
-    if id.is_empty() || id.len() > 128 || id.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("UUID VMess tidak valid".into());
-    }
+    validate_user_id(&id)?;
     let aid_str = str_field("aid");
     let alter_id: u16 = if aid_str.is_empty() {
         0
@@ -913,5 +977,35 @@ mod tests {
             "vless://u@a.com:443?security=reality&pbk=short"
         )
         .is_err());
+    }
+
+    #[test]
+    fn rejects_placeholder_uuid_but_keeps_real_and_custom_ids() {
+        for bad in ["UUID", "<uuid>", "your-uuid", "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"] {
+            let link = format!("vless://{bad}@a.com:443?security=none#x");
+            let err = parse_link(VpsMode::Vless, &link).unwrap_err();
+            assert!(err.contains("UUID"), "{bad}: {err}");
+        }
+        assert!(parse_link(
+            VpsMode::Vless,
+            "vless://6273e582-b153-49f1-9c5d-5007fdbbb6b8@a.com:443?security=none"
+        )
+        .is_ok());
+        // Xray custom text id (1-30 bytes) stays accepted.
+        assert!(parse_link(VpsMode::Vless, "vless://my-node-1@a.com:443?security=none").is_ok());
+        assert!(parse_link(VpsMode::Vmess, "vmess://UUID@a.com:443?security=none").is_err());
+    }
+
+    #[test]
+    fn summarizes_xray_error_without_banner() {
+        let out = "Xray 26.12.22 (Xray, Penetrates Everything.) cb0b20e (go1.27.5 windows/amd64)\n\
+                   A unified platform for anti-censorship.\n\
+                   2026/12/24 15:30:41 [Info] infra/conf/serial: Reading config: &{Name:stdin: Format:json}\n\
+                   Failed to start: main: failed to load config files: [stdin:] > infra/conf: failed to build outbound config with tag  > infra/conf: failed to build outbound handler for protocol vless > common/errors: The feature VLESS outbound \"settings.vnext\" has been removed\n";
+        let s = summarize_error(out);
+        assert!(s.starts_with("Xray: format konfigurasi tidak cocok"), "{s}");
+        assert!(s.contains("settings.vnext"));
+        assert!(!s.contains("unified platform"));
+        assert_eq!(summarize_error(""), "");
     }
 }

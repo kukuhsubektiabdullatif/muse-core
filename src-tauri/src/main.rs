@@ -1989,7 +1989,24 @@ async fn vps_test_exit_ip_draft(
             )
             .await
             {
-                Ok(Ok(_)) => tunnel::test_exit_ip(port).await,
+                Ok(Ok(_)) => {
+                    // Inbound SOCKS Xray menjawab sukses sebelum server remote
+                    // menerima; gagal di sini hampir selalu berarti kredensial
+                    // tautan ditolak server.
+                    let mut res = tunnel::test_exit_ip(port).await;
+                    if !res.ok {
+                        let fields = if profile.mode == vps::VpsMode::Vless {
+                            "UUID, publicKey (pbk), shortId (sid), atau SNI"
+                        } else {
+                            "UUID, alterId, atau security/cipher"
+                        };
+                        res.error = Some(format!(
+                            "server {} menolak koneksi: kemungkinan {fields} di tautan tidak cocok dengan config server",
+                            profile.mode.label()
+                        ));
+                    }
+                    res
+                }
                 Ok(Err(e)) => tunnel::ExitIpResult {
                     ok: false,
                     ip: None,

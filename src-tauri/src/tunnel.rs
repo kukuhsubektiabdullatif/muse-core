@@ -1157,28 +1157,21 @@ fn read_child_stderr(child: &mut Child) -> String {
 }
 
 fn read_xray_output(child: &mut Child) -> String {
-    let stderr = read_child_stderr(child);
-    if !stderr.is_empty() {
-        return stderr;
+    // Banner versi Xray memenuhi batas 300 karakter sehingga penyebab error
+    // terpotong; baca stderr + stdout utuh lalu ringkas penyebabnya saja.
+    let mut text = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let mut raw = Vec::new();
+        let _ = pipe.read_to_end(&mut raw);
+        text.push_str(&String::from_utf8_lossy(&raw));
+        text.push('\n');
     }
-    let Some(mut out) = child.stdout.take() else {
-        return String::new();
-    };
-    let mut raw = Vec::new();
-    let _ = out.read_to_end(&mut raw);
-    let text = String::from_utf8_lossy(&raw);
-    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    lines
-        .iter()
-        .rev()
-        .take(3)
-        .rev()
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(" | ")
-        .chars()
-        .take(300)
-        .collect()
+    if let Some(mut out) = child.stdout.take() {
+        let mut raw = Vec::new();
+        let _ = out.read_to_end(&mut raw);
+        text.push_str(&String::from_utf8_lossy(&raw));
+    }
+    crate::xray::summarize_error(&text)
 }
 
 async fn connect_xray(
