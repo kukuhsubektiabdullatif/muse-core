@@ -364,7 +364,10 @@ fn parse_vless(raw: &str) -> Result<ParsedLink, String> {
             return Err("flow XTLS VLESS membutuhkan security TLS atau REALITY".into());
         }
     }
+    // Xray 26+ menghapus `settings.vnext`; server + user ditulis flat di `settings`.
     let mut user = Map::new();
+    user.insert("address".into(), Value::String(ep.server.clone()));
+    user.insert("port".into(), Value::from(ep.port));
     user.insert("id".into(), Value::String(ep.id));
     user.insert("encryption".into(), Value::String("none".into()));
     if !flow.is_empty() {
@@ -372,15 +375,7 @@ fn parse_vless(raw: &str) -> Result<ParsedLink, String> {
     }
     let outbound = json!({
         "protocol": "vless",
-        "settings": {
-            "vnext": [
-                {
-                    "address": ep.server,
-                    "port": ep.port,
-                    "users": [Value::Object(user)]
-                }
-            ]
-        },
+        "settings": Value::Object(user),
         "streamSettings": stream
     });
     Ok(ParsedLink {
@@ -574,20 +569,13 @@ fn build_vmess_outbound(
 ) -> Value {
     json!({
         "protocol": "vmess",
+        // Xray 26+ menghapus `settings.vnext`; server + user ditulis flat di `settings`.
         "settings": {
-            "vnext": [
-                {
-                    "address": server,
-                    "port": port,
-                    "users": [
-                        {
-                            "id": id,
-                            "alterId": alter_id,
-                            "security": cipher
-                        }
-                    ]
-                }
-            ]
+            "address": server,
+            "port": port,
+            "id": id,
+            "alterId": alter_id,
+            "security": cipher
         },
         "streamSettings": stream
     })
@@ -820,7 +808,7 @@ mod tests {
         assert_eq!(cfg["inbounds"][0]["protocol"], "socks");
         assert_eq!(cfg["outbounds"][0]["protocol"], "vless");
         assert_eq!(
-            cfg["outbounds"][0]["settings"]["vnext"][0]["users"][0]["flow"],
+            cfg["outbounds"][0]["settings"]["flow"],
             "xtls-rprx-vision"
         );
         assert_eq!(cfg["outbounds"][0]["streamSettings"]["security"], "reality");
@@ -894,7 +882,7 @@ mod tests {
         let cfg = parsed.build_config(30001);
         assert_eq!(cfg["outbounds"][0]["protocol"], "vmess");
         assert_eq!(
-            cfg["outbounds"][0]["settings"]["vnext"][0]["users"][0]["security"],
+            cfg["outbounds"][0]["settings"]["security"],
             "chacha20-poly1305"
         );
         assert_eq!(cfg["outbounds"][0]["streamSettings"]["network"], "ws");
