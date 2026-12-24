@@ -1,0 +1,5 @@
+{
+  "note": "Isi `allowed` dengan glob file yang boleh diubah untuk tugas/perbaikan yang sedang dikerjakan Antigravity, lalu kosongkan lagi (null) setelah selesai. `preexisting` = perubahan yang sudah ada sebelum tugas dan tidak boleh ditimpa.",
+  "allowed": null,
+  "preexisting": []
+}

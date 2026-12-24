@@ -1,0 +1,5 @@
+{
+  "note": "Salin ke task-scope.json sebelum menyuruh Antigravity memperbaiki sesuatu. Kosongkan/hapus file ini setelah selesai. allowed = glob file yang boleh diubah; preexisting = file yang sudah diubah sebelum tugas (diabaikan oleh scope-check).",
+  "allowed": ["ui/components/RouteCheckModal.tsx", "ui/App.tsx"],
+  "preexisting": []
+}
