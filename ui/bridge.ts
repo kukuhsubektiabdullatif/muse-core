@@ -182,6 +182,18 @@ const api = {
   clearVpsSecret: (id: string): Promise<VpsState> => invoke<VpsState>('vps_clear_secret', { id }),
   /** Native file dialog: path of the picked SSH private key, or null when canceled. */
   pickVpsKeyFile: (): Promise<string | null> => invoke<string | null>('vps_pick_key_file'),
+  /** Native file dialog: imports a `.txt`/`.conf` VLESS/VMess link directly in Rust (`null` when canceled). */
+  importVpsLinkFile: (
+    mode: 'vless' | 'vmess',
+    opts?: { id?: string | null; name?: string; negara?: string; localPort?: number }
+  ): Promise<VpsState | null> =>
+    invoke<VpsState | null>('vps_import_link_file', {
+      mode,
+      id: opts?.id ?? null,
+      name: opts?.name ?? null,
+      negara: opts?.negara ?? null,
+      localPort: opts?.localPort ?? null
+    }),
   /** Connects the (selected or given) profile; error message when it fails. */
   connectVps: (id?: string): Promise<VpsTunnelStatus> =>
     invoke<VpsTunnelStatus>('vps_connect', { id: id ?? null }),

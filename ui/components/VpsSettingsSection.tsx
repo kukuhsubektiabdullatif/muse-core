@@ -26,10 +26,15 @@ const OFF_STATUS: VpsTunnelStatus = {
   error: null
 }
 
-const MODE_LABEL: Record<VpsProfileView['mode'], 'vpsModeSsh' | 'vpsModeSocks' | 'vpsModeHttp'> = {
+const MODE_LABEL: Record<
+  VpsProfileView['mode'],
+  'vpsModeSsh' | 'vpsModeSocks' | 'vpsModeHttp' | 'vpsModeVless' | 'vpsModeVmess'
+> = {
   ssh: 'vpsModeSsh',
   socks: 'vpsModeSocks',
-  http: 'vpsModeHttp'
+  http: 'vpsModeHttp',
+  vless: 'vpsModeVless',
+  vmess: 'vpsModeVmess'
 }
 
 const STATE_LABEL: Record<VpsTunnelStatus['state'], 'vpsOnline' | 'vpsConnecting' | 'vpsOff' | 'vpsError'> = {

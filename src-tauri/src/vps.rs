@@ -28,6 +28,10 @@ pub enum VpsMode {
     Socks,
     /// Direct HTTP proxy (port 8080).
     Http,
+    /// VLESS tunnel via `xray.exe` (port 443).
+    Vless,
+    /// VMess tunnel via `xray.exe` (port 443).
+    Vmess,
 }
 
 impl Default for VpsMode {
@@ -37,13 +41,28 @@ impl Default for VpsMode {
 }
 
 impl VpsMode {
-    /// Default server port when the mode is chosen (Gemuse: 22/1080/8080).
+    /// Default server port when the mode is chosen (Gemuse: 22/1080/8080/443).
     #[allow(dead_code)]
     pub fn default_port(self) -> u16 {
         match self {
             VpsMode::Ssh => 22,
             VpsMode::Socks => 1080,
             VpsMode::Http => 8080,
+            VpsMode::Vless | VpsMode::Vmess => 443,
+        }
+    }
+
+    pub fn is_xray(self) -> bool {
+        matches!(self, VpsMode::Vless | VpsMode::Vmess)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VpsMode::Ssh => "SSH",
+            VpsMode::Socks => "SOCKS5",
+            VpsMode::Http => "HTTP",
+            VpsMode::Vless => "VLESS",
+            VpsMode::Vmess => "VMess",
         }
     }
 }
@@ -263,10 +282,58 @@ fn validate(input: &VpsInput) -> Result<CleanInput, String> {
     })
 }
 
+fn validate_country(raw: &str) -> Result<String, String> {
+    let negara = raw.trim().to_uppercase();
+    if !negara.is_empty() && (negara.len() != 2 || !negara.chars().all(|c| c.is_ascii_alphabetic())) {
+        return Err("kode negara harus 2 huruf (mis. SG) atau kosong".into());
+    }
+    Ok(negara)
+}
+
+fn validate_xray(input: &VpsInput, parsed: &crate::xray::ParsedLink) -> Result<CleanInput, String> {
+    let typed = input.name.trim();
+    let name = if !typed.is_empty() {
+        typed.to_string()
+    } else if !parsed.name.is_empty() {
+        parsed.name.clone()
+    } else {
+        input.mode.label().to_string()
+    };
+    let name_len = name.chars().count();
+    if name_len == 0 || name_len > MAX_NAME {
+        return Err(format!("nama profil harus 1-{MAX_NAME} karakter"));
+    }
+    let negara = validate_country(&input.negara)?;
+    Ok(CleanInput {
+        name,
+        mode: input.mode,
+        host: parsed.display_host.clone(),
+        port: parsed.port,
+        user: String::new(),
+        auth: VpsAuth::Password,
+        key_path: String::new(),
+        local_port: input.local_port,
+        negara,
+    })
+}
+
 /// Builds an ephemeral profile for "Tes koneksi" without saving anything.
 /// Validated with the same rules as `save_profile`; the id is throwaway so the
 /// test tunnel never touches a real profile or its bindings.
-pub fn test_profile(input: &VpsInput, _secret: Option<&str>) -> Result<VpsProfile, String> {
+pub fn test_profile(input: &VpsInput, secret: Option<&str>) -> Result<VpsProfile, String> {
+    if input.mode.is_xray() {
+        let parsed = crate::xray::parse_link(input.mode, secret.unwrap_or(""))?;
+        let clean = validate_xray(input, &parsed)?;
+        return Ok(VpsProfile {
+            id: format!("__test__{}", crate::accounts::new_id()),
+            name: clean.name,
+            mode: clean.mode,
+            host: clean.host,
+            port: clean.port,
+            local_port: 0,
+            ..VpsProfile::default()
+        });
+    }
     let mut input = input.clone();
     if input.name.trim().is_empty() {
         input.name = "Tes koneksi".into();
@@ -455,16 +522,8 @@ impl VpsStore {
 
     /// Creates (no/unknown id) or updates a profile. `secret`: `None` or an
     /// empty string keeps the stored secret; a non-empty value seals the new
-    /// password (use `clear_secret` to drop it).
+    /// password/link (use `clear_secret` to drop it).
     pub fn save_profile(&mut self, input: &VpsInput, secret: Option<&str>) -> Result<VpsStateView, String> {
-        let clean = validate(input)?;
-        if let Some(secret) = secret {
-            if secret.chars().count() > MAX_SECRET {
-                return Err("password terlalu panjang".into());
-            }
-        }
-        let sealed = secret.filter(|s| !s.is_empty()).and_then(seal);
-
         let existing = input
             .id
             .as_deref()
@@ -474,6 +533,37 @@ impl VpsStore {
                 let index = self.state.profiles.iter().position(|p| p.id == id);
                 (id.to_string(), index)
             });
+
+        let (clean, sealed) = if input.mode.is_xray() {
+            let typed = secret.map(str::trim).filter(|s| !s.is_empty());
+            match typed {
+                Some(raw) => {
+                    let parsed = crate::xray::parse_link(input.mode, raw)?;
+                    let clean = validate_xray(input, &parsed)?;
+                    (clean, seal(&parsed.raw))
+                }
+                None => {
+                    let stored = existing
+                        .as_ref()
+                        .and_then(|(_, idx)| *idx)
+                        .and_then(|i| self.state.profiles[i].secret_enc.as_deref())
+                        .and_then(unseal)
+                        .ok_or_else(|| format!("tautan {} wajib diisi", input.mode.label()))?;
+                    let parsed = crate::xray::parse_link(input.mode, &stored)?;
+                    let clean = validate_xray(input, &parsed)?;
+                    (clean, None)
+                }
+            }
+        } else {
+            let clean = validate(input)?;
+            if let Some(secret) = secret {
+                if secret.chars().count() > MAX_SECRET {
+                    return Err("password terlalu panjang".into());
+                }
+            }
+            let sealed = secret.filter(|s| !s.is_empty()).and_then(seal);
+            (clean, sealed)
+        };
 
         match existing {
             Some((id, Some(index))) => {
@@ -1030,5 +1120,36 @@ mod tests {
             let raw = fs::read_to_string(dir.join("vps.json")).unwrap();
             assert!(raw.contains("enc:"), "plain secret must be re-sealed on load: {raw}");
         }
+    }
+
+    #[test]
+    fn vless_and_vmess_profiles_extract_host_port_name_and_seal_link() {
+        let dir = temp_dir("xray-profiles");
+        let mut store = VpsStore::load(&dir);
+
+        let vless_link = "vless://11111111-2222-3333-4444-555555555555@sg-node.example.com:8443?type=ws&security=tls&path=%2Fws#SG%20Fast";
+        let mut input = VpsInput {
+            mode: VpsMode::Vless,
+            ..VpsInput::default()
+        };
+        let state = store.save_profile(&input, Some(vless_link)).unwrap();
+        let p = &state.profiles[0];
+        assert_eq!(p.mode, VpsMode::Vless);
+        assert_eq!(p.name, "SG Fast");
+        assert_eq!(p.host, "sg-node.example.com");
+        assert_eq!(p.port, 8443);
+        assert!(p.has_secret);
+
+        let raw_file = fs::read_to_string(dir.join("vps.json")).unwrap();
+        assert!(!raw_file.contains("11111111-2222"), "UUID must never be plain in vps.json");
+
+        // Renaming and setting country without re-entering the link keeps the sealed link.
+        input.id = Some(p.id.clone());
+        input.name = "SG Utama".into();
+        input.negara = "sg".into();
+        let updated = store.save_profile(&input, None).unwrap();
+        assert_eq!(updated.profiles[0].name, "SG Utama");
+        assert_eq!(updated.profiles[0].negara, "SG");
+        assert_eq!(store.secret(&p.id).as_deref(), Some(vless_link));
     }
 }

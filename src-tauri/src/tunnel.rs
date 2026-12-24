@@ -18,7 +18,7 @@ use crate::vps::{VpsAuth, VpsMode, VpsProfile};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -192,6 +192,7 @@ struct PendingHostkey {
 /// Active backend of the tunnel.
 enum Backend {
     Ssh { child: Child },
+    Xray { child: Child },
     Relay { shutdown: watch::Sender<bool>, _upstream: Upstream },
 }
 
@@ -483,10 +484,10 @@ fn ssh_available(path: &Path) -> bool {
 // Upstream / route helpers
 // ---------------------------------------------------------------------------
 
-/// Upstream proxy for `socks`/`http` profiles (none for `ssh`).
+/// Upstream proxy for `socks`/`http` profiles (none for `ssh`/`vless`/`vmess`).
 pub fn upstream_of(profile: &VpsProfile, secret: Option<&str>) -> Option<Upstream> {
     match profile.mode {
-        VpsMode::Ssh => None,
+        VpsMode::Ssh | VpsMode::Vless | VpsMode::Vmess => None,
         VpsMode::Socks => Some(Upstream {
             kind: Kind::Socks5,
             host: profile.host.clone(),
@@ -623,6 +624,9 @@ pub async fn connect(app: &AppHandle, profile: &VpsProfile, secret: Option<Strin
 
     let status = match profile.mode {
         VpsMode::Ssh => connect_ssh(app, &runner, profile, secret, local_port, generation).await,
+        VpsMode::Vless | VpsMode::Vmess => {
+            connect_xray(app, &runner, profile, secret, local_port, generation).await
+        }
         VpsMode::Socks | VpsMode::Http => {
             connect_relay(app, &runner, profile, secret, local_port, generation).await
         }
@@ -1152,6 +1156,226 @@ fn read_child_stderr(child: &mut Child) -> String {
         .collect()
 }
 
+fn read_xray_output(child: &mut Child) -> String {
+    let stderr = read_child_stderr(child);
+    if !stderr.is_empty() {
+        return stderr;
+    }
+    let Some(mut out) = child.stdout.take() else {
+        return String::new();
+    };
+    let mut raw = Vec::new();
+    let _ = out.read_to_end(&mut raw);
+    let text = String::from_utf8_lossy(&raw);
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    lines
+        .iter()
+        .rev()
+        .take(3)
+        .rev()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" | ")
+        .chars()
+        .take(300)
+        .collect()
+}
+
+async fn connect_xray(
+    app: &AppHandle,
+    runner: &Arc<Runner>,
+    profile: &VpsProfile,
+    secret: Option<String>,
+    local_port: u16,
+    generation: u64,
+) -> TunnelStatus {
+    let Some(exe) = crate::xray::find_xray_exe(Some(app)) else {
+        return fail(
+            app,
+            runner,
+            generation,
+            &profile.id,
+            &profile.host,
+            "xray.exe tidak ditemukan di paket aplikasi".into(),
+        );
+    };
+    let raw_link = secret.as_deref().unwrap_or("").trim();
+    if raw_link.is_empty() {
+        return fail(
+            app,
+            runner,
+            generation,
+            &profile.id,
+            &profile.host,
+            format!("tautan {} belum diisi", profile.mode.label()),
+        );
+    }
+    let parsed = match crate::xray::parse_link(profile.mode, raw_link) {
+        Ok(p) => p,
+        Err(err) => return fail(app, runner, generation, &profile.id, &profile.host, err),
+    };
+    let config_bytes = match serde_json::to_vec(&parsed.build_config(local_port)) {
+        Ok(b) => b,
+        Err(err) => {
+            return fail(
+                app,
+                runner,
+                generation,
+                &profile.id,
+                &profile.host,
+                format!("konfigurasi Xray gagal disusun: {err}"),
+            );
+        }
+    };
+
+    let mut command = Command::new(&exe);
+    command
+        .args(["-format", "json", "-config", "stdin:"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            return fail(
+                app,
+                runner,
+                generation,
+                &profile.id,
+                &profile.host,
+                format!("gagal menjalankan xray.exe: {err}"),
+            );
+        }
+    };
+
+    if let Some(mut stdin) = child.stdin.take() {
+        if let Err(err) = stdin.write_all(&config_bytes) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return fail(
+                app,
+                runner,
+                generation,
+                &profile.id,
+                &profile.host,
+                format!("gagal mengirim konfigurasi ke xray.exe: {err}"),
+            );
+        }
+    }
+
+    let deadline = Instant::now() + READY_TIMEOUT;
+    let mut online = false;
+    let mut exit_reason: Option<String> = None;
+    while Instant::now() < deadline {
+        if runner.generation.load(Ordering::SeqCst) != generation {
+            let _ = child.kill();
+            let _ = child.wait();
+            return runner.status();
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let detail = read_xray_output(&mut child);
+                exit_reason = Some(if detail.is_empty() {
+                    format!("core Xray berhenti ({status})")
+                } else {
+                    detail
+                });
+                break;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                exit_reason = Some(format!("xray: {err}"));
+                break;
+            }
+        }
+        if tokio::net::TcpStream::connect(("127.0.0.1", local_port)).await.is_ok() {
+            online = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    if !online {
+        let _ = child.kill();
+        let _ = child.wait();
+        if runner.generation.load(Ordering::SeqCst) != generation {
+            return runner.status();
+        }
+        let message = exit_reason
+            .unwrap_or_else(|| "core Xray tidak membuka port SOCKS lokal".into());
+        return fail(app, runner, generation, &profile.id, &profile.host, message);
+    }
+
+    if runner.generation.load(Ordering::SeqCst) != generation {
+        let _ = child.kill();
+        let _ = child.wait();
+        return runner.status();
+    }
+
+    // Drain unused pipes once online so nothing can block even on unexpected warnings.
+    let _ = child.stdout.take();
+    let _ = child.stderr.take();
+
+    *runner.backend.lock().expect("tunnel backend poisoned") = Some(Backend::Xray { child });
+    let status = TunnelStatus {
+        state: State::Online,
+        profile_id: Some(profile.id.clone()),
+        host: Some(profile.host.clone()),
+        port: Some(local_port),
+        error: None,
+    };
+    runner.had_online.store(true, Ordering::SeqCst);
+    runner.set_status(app, status.clone());
+    spawn_country_detect(app, &profile.id, local_port);
+
+    let app_watch = app.clone();
+    let runner_watch = runner.clone();
+    let profile_id_watch = profile.id.clone();
+    let host_watch = profile.host.clone();
+    let mode_label = profile.mode.label();
+    std::thread::spawn(move || loop {
+        if runner_watch.generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let exited = {
+            let mut guard = runner_watch.backend.lock().expect("tunnel backend poisoned");
+            match guard.as_mut() {
+                Some(Backend::Xray { child }) => match child.try_wait() {
+                    Ok(Some(st)) => Some((st.to_string(), guard.take())),
+                    Ok(None) => None,
+                    Err(err) => Some((format!("xray: {err}"), guard.take())),
+                },
+                _ => None,
+            }
+        };
+        if let Some((exit, taken)) = exited {
+            drop(taken);
+            if runner_watch.generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            let message = format!("tunnel {mode_label} terputus ({exit})");
+            eprintln!("[musecore] tunnel VPS {profile_id_watch} terputus: {message}");
+            let status = error_status(&profile_id_watch, &host_watch, message);
+            runner_watch.set_status(&app_watch, status);
+            runner_watch.schedule_retry();
+            return;
+        }
+        if runner_watch.status().state == State::Off {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    });
+
+    status
+}
+
 /// Stops whatever backend is running (child killed, relay shut down), without
 /// touching the status. Bumps the generation so watchers stop.
 async fn stop_backend(app: &AppHandle, runner: &Arc<Runner>) {
@@ -1168,7 +1392,7 @@ async fn stop_backend(app: &AppHandle, runner: &Arc<Runner>) {
     let backend = runner.backend.lock().expect("tunnel backend poisoned").take();
     if let Some(backend) = backend {
         match backend {
-            Backend::Ssh { mut child } => {
+            Backend::Ssh { mut child } | Backend::Xray { mut child } => {
                 let _ = child.kill();
                 let _ = child.wait();
             }
@@ -1228,7 +1452,7 @@ fn stop_backend_sync(runner: &Arc<Runner>) {
     let backend = runner.backend.lock().expect("tunnel backend poisoned").take();
     if let Some(backend) = backend {
         match backend {
-            Backend::Ssh { mut child } => {
+            Backend::Ssh { mut child } | Backend::Xray { mut child } => {
                 let _ = child.kill();
                 let _ = child.wait();
             }

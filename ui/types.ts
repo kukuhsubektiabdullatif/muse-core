@@ -14,7 +14,7 @@ export type ProxyScheme = 'socks5' | 'http'
 export type ProxyStatus = 'bebas' | 'dipegang' | 'mati' | 'tag_salah'
 
 /** VPS connection mode (same ids as Gemuse). */
-export type VpsMode = 'ssh' | 'socks' | 'http'
+export type VpsMode = 'ssh' | 'socks' | 'http' | 'vless' | 'vmess'
 
 /** VPS SSH authentication method. */
 export type VpsAuth = 'password' | 'key' | 'agent'

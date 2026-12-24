@@ -994,11 +994,23 @@ export function SlotPanel({
                     <option value="">{t.changeVpsNone}</option>
                     {vps.profiles
                       .filter((p) => !p.lockAt || p.lockAt === selected.id)
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {`${p.name} - ${p.mode === 'ssh' ? t.vpsModeSsh : p.mode === 'socks' ? t.vpsModeSocks : t.vpsModeHttp} - ${p.host}`}
-                        </option>
-                      ))}
+                      .map((p) => {
+                        const mLabel =
+                          p.mode === 'ssh'
+                            ? t.vpsModeSsh
+                            : p.mode === 'socks'
+                              ? t.vpsModeSocks
+                              : p.mode === 'http'
+                                ? t.vpsModeHttp
+                                : p.mode === 'vless'
+                                  ? t.vpsModeVless
+                                  : t.vpsModeVmess
+                        return (
+                          <option key={p.id} value={p.id}>
+                            {`${p.name} - ${mLabel} - ${p.host}`}
+                          </option>
+                        )
+                      })}
                   </select>
                 </div>
                 {vps.profiles.length === 0 ? <div className="modal-hint">{t.changeVpsEmpty}</div> : null}

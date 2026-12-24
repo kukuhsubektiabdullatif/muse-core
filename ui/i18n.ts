@@ -264,10 +264,22 @@ export type Dict = {
   vpsActiveBanner: string
   vpsName: string
   vpsNamePlaceholder: string
+  vpsNameAutoPlaceholder: string
   vpsMode: string
   vpsModeSsh: string
   vpsModeSocks: string
   vpsModeHttp: string
+  vpsModeVless: string
+  vpsModeVmess: string
+  vpsLinkLabel: (mode: string) => string
+  vpsLinkPlaceholderVless: string
+  vpsLinkPlaceholderVmess: string
+  vpsLinkStoredPlaceholder: string
+  vpsLinkHintVless: string
+  vpsLinkHintVmess: string
+  vpsImportLinkFile: (mode: string) => string
+  vpsClearLink: (mode: string) => string
+  vpsLinkImported: string
   vpsHost: string
   vpsPort: string
   vpsUser: string
@@ -643,10 +655,24 @@ const id: Dict = {
   vpsActiveBanner: 'Tunnel sedang aktif —',
   vpsName: 'Nama profil',
   vpsNamePlaceholder: 'VPS Tokyo',
+  vpsNameAutoPlaceholder: 'Opsional — kosongkan untuk pakai nama dari tautan',
   vpsMode: 'Mode',
   vpsModeSsh: 'Tunnel SSH',
   vpsModeSocks: 'Proxy SOCKS5',
   vpsModeHttp: 'Proxy HTTP',
+  vpsModeVless: 'VLESS',
+  vpsModeVmess: 'VMess',
+  vpsLinkLabel: (mode) => `Tautan ${mode}`,
+  vpsLinkPlaceholderVless: 'vless://uuid@server:443?...',
+  vpsLinkPlaceholderVmess: 'vmess://...',
+  vpsLinkStoredPlaceholder: 'Tautan sudah tersimpan terenkripsi (kosongkan jika tidak diganti)',
+  vpsLinkHintVless:
+    'Mendukung TLS atau REALITY lewat TCP, WebSocket, gRPC, HTTPUpgrade, dan XHTTP. Tautan disimpan terenkripsi.',
+  vpsLinkHintVmess:
+    'Mendukung format v2rayN (base64) atau URI lewat TCP, WebSocket, gRPC, HTTPUpgrade, dan XHTTP. Tautan disimpan terenkripsi.',
+  vpsImportLinkFile: (mode) => `Impor file ${mode} (.txt)`,
+  vpsClearLink: (mode) => `Hapus tautan ${mode} tersimpan`,
+  vpsLinkImported: 'Konfigurasi VLESS/VMess disimpan terenkripsi.',
   vpsHost: 'Host',
   vpsPort: 'Port',
   vpsUser: 'Username SSH',
@@ -1044,10 +1070,24 @@ const en: Dict = {
   vpsActiveBanner: 'Tunnel is active —',
   vpsName: 'Profile name',
   vpsNamePlaceholder: 'Tokyo VPS',
+  vpsNameAutoPlaceholder: 'Optional — leave empty to use the link name',
   vpsMode: 'Mode',
   vpsModeSsh: 'SSH tunnel',
   vpsModeSocks: 'SOCKS5 proxy',
   vpsModeHttp: 'HTTP proxy',
+  vpsModeVless: 'VLESS',
+  vpsModeVmess: 'VMess',
+  vpsLinkLabel: (mode) => `${mode} link`,
+  vpsLinkPlaceholderVless: 'vless://uuid@server:443?...',
+  vpsLinkPlaceholderVmess: 'vmess://...',
+  vpsLinkStoredPlaceholder: 'Link already stored encrypted (leave empty to keep)',
+  vpsLinkHintVless:
+    'Supports TLS or REALITY over TCP, WebSocket, gRPC, HTTPUpgrade, and XHTTP. Link is stored encrypted.',
+  vpsLinkHintVmess:
+    'Supports v2rayN (base64) or URI format over TCP, WebSocket, gRPC, HTTPUpgrade, and XHTTP. Link is stored encrypted.',
+  vpsImportLinkFile: (mode) => `Import ${mode} file (.txt)`,
+  vpsClearLink: (mode) => `Remove stored ${mode} link`,
+  vpsLinkImported: 'VLESS/VMess configuration saved encrypted.',
   vpsHost: 'Host',
   vpsPort: 'Port',
   vpsUser: 'SSH username',

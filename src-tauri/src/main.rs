@@ -26,6 +26,7 @@ mod usage;
 mod vps;
 mod webshare;
 mod windows;
+mod xray;
 
 use accounts::{Account, AccountInput, AccountPatch, AccountStore};
 use proxies::{ProxyPatch, ProxyStore, ProxyView};
@@ -1715,6 +1716,56 @@ fn vps_pick_key_file(app: AppHandle) -> Option<String> {
     )
 }
 
+/// Picks a `.txt` / `.conf` VLESS or VMess link file and saves (or updates)
+/// the profile directly in Rust so the secret never crosses IPC to the UI.
+#[tauri::command]
+fn vps_import_link_file(
+    app: AppHandle,
+    vps: State<'_, Vps>,
+    mode: vps::VpsMode,
+    id: Option<String>,
+    name: Option<String>,
+    negara: Option<String>,
+    local_port: Option<u16>,
+) -> Result<Option<vps::VpsStateView>, String> {
+    if !mode.is_xray() {
+        return Err("mode ini bukan VLESS/VMess".into());
+    }
+    let title = format!("Pilih file tautan {}", mode.label());
+    let Some(path) = pick_file(
+        &app,
+        &title,
+        "File teks (*.txt;*.conf)\0*.txt;*.conf\0Semua file\0*\0\0",
+        "",
+        false,
+    ) else {
+        return Ok(None);
+    };
+    let meta = std::fs::metadata(&path).map_err(|e| format!("gagal membaca file: {e}"))?;
+    if meta.len() > xray::MAX_LINK_LEN as u64 {
+        return Err("file konfigurasi terlalu besar".into());
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("gagal membaca file: {e}"))?;
+    let id_before = id.clone().filter(|s| !s.trim().is_empty());
+    let input = vps::VpsInput {
+        id: id_before.clone(),
+        name: name.unwrap_or_default(),
+        mode,
+        local_port: local_port.unwrap_or(0),
+        negara: negara.unwrap_or_default(),
+        ..vps::VpsInput::default()
+    };
+    let view = vps
+        .0
+        .lock()
+        .expect("vps store poisoned")
+        .save_profile(&input, Some(&text))?;
+    if let Some(id) = id_before {
+        timezone::apply_accounts_for_vps(&app, &id);
+    }
+    Ok(Some(view))
+}
+
 /// Connects the selected profile (or the given `id`). Returns the new status.
 #[tauri::command]
 async fn vps_connect(app: AppHandle, id: Option<String>) -> Result<tunnel::TunnelStatus, String> {
@@ -1757,8 +1808,8 @@ async fn vps_test_connect_draft(
     profile: vps::VpsInput,
     secret: Option<String>,
 ) -> Result<tunnel::TunnelStatus, String> {
-    if profile.mode != vps::VpsMode::Ssh {
-        return Err("mode ini tidak memakai tunnel SSH".into());
+    if profile.mode != vps::VpsMode::Ssh && !profile.mode.is_xray() {
+        return Err("mode ini tidak memakai tunnel SSH/Xray".into());
     }
     let stored = profile.id.as_deref().and_then(|id| {
         let store = vps.0.lock().ok()?;
@@ -1767,9 +1818,41 @@ async fn vps_test_connect_draft(
     let pass = secret.filter(|s| !s.is_empty()).or(stored);
     let temp = vps::test_profile(&profile, pass.as_deref())?;
     let status = tunnel::connect_manual(&app, &temp, pass).await;
+    // Xray binds its local SOCKS port before dialing the remote VLESS/VMess
+    // server, so verify an actual outbound TCP connection through the tunnel
+    // before tearing the temporary runner down.
+    let mut xray_err: Option<String> = None;
+    if profile.mode.is_xray() && status.state == tunnel::State::Online {
+        if let Some(port) = status.port {
+            let upstream = proxy::Upstream {
+                kind: proxy::Kind::Socks5,
+                host: "127.0.0.1".into(),
+                port,
+                username: None,
+                password: None,
+            };
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                upstream.connect("ipinfo.io", 80),
+            )
+            .await
+            {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => {
+                    xray_err = Some(format!("koneksi lewat {} gagal: {e}", profile.mode.label()));
+                }
+                Err(_) => {
+                    xray_err = Some(format!("server {} tidak menjawab (timeout)", profile.mode.label()));
+                }
+            }
+        }
+    }
     tunnel::disconnect_profile(&app, &temp.id).await;
     app.state::<tunnel::Tunnel>().0.remove(&temp.id);
     tunnel::cleanup_askpass(&app, &temp.id);
+    if let Some(err) = xray_err {
+        return Err(err);
+    }
     if status.state == tunnel::State::Online {
         Ok(status)
     } else {
@@ -1883,6 +1966,73 @@ async fn vps_test_exit_ip_draft(
 ) -> Result<tunnel::ExitIpResult, String> {
     if profile.mode == vps::VpsMode::Ssh {
         return Err("mode SSH: sambungkan tunnel dulu untuk membaca IP keluar".into());
+    }
+    if profile.mode.is_xray() {
+        let stored = profile.id.as_deref().and_then(|id| {
+            let store = vps.0.lock().ok()?;
+            store.secret(id)
+        });
+        let pass = secret.filter(|s| !s.is_empty()).or(stored);
+        let temp = vps::test_profile(&profile, pass.as_deref())?;
+        let status = tunnel::connect_manual(&app, &temp, pass).await;
+        let result = if let Some(port) = status.socks_port() {
+            let local_socks = proxy::Upstream {
+                kind: proxy::Kind::Socks5,
+                host: "127.0.0.1".into(),
+                port,
+                username: None,
+                password: None,
+            };
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(8),
+                local_socks.connect("ipinfo.io", 80),
+            )
+            .await
+            {
+                Ok(Ok(_)) => tunnel::test_exit_ip(port).await,
+                Ok(Err(e)) => tunnel::ExitIpResult {
+                    ok: false,
+                    ip: None,
+                    country: None,
+                    error: Some(format!("koneksi lewat {} gagal: {e}", profile.mode.label())),
+                },
+                Err(_) => tunnel::ExitIpResult {
+                    ok: false,
+                    ip: None,
+                    country: None,
+                    error: Some(format!("server {} tidak menjawab (timeout)", profile.mode.label())),
+                },
+            }
+        } else {
+            tunnel::ExitIpResult {
+                ok: false,
+                ip: None,
+                country: None,
+                error: Some(
+                    status
+                        .error
+                        .unwrap_or_else(|| format!("koneksi {} gagal", profile.mode.label())),
+                ),
+            }
+        };
+        tunnel::disconnect_profile(&app, &temp.id).await;
+        app.state::<tunnel::Tunnel>().0.remove(&temp.id);
+        if result.ok {
+            if let (Some(id), Some(country)) = (
+                profile.id.as_deref().filter(|id| !id.is_empty()),
+                result.country.as_deref(),
+            ) {
+                let updated = {
+                    let mut store = vps.0.lock().expect("vps store poisoned");
+                    store.set_detected_country(id, country)
+                };
+                if let Ok(Some(view)) = updated {
+                    let _ = app.emit("vps:state-changed", &view);
+                    timezone::apply_accounts_for_vps(&app, id);
+                }
+            }
+        }
+        return Ok(result);
     }
     let host = profile.host.trim().to_string();
     if host.is_empty() || profile.port == 0 {
@@ -2102,6 +2252,7 @@ fn main() {
             vps_set_auto_connect,
             vps_clear_secret,
             vps_pick_key_file,
+            vps_import_link_file,
             vps_connect,
     vps_test_connect_draft,
             vps_disconnect,

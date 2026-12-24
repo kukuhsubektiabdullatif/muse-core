@@ -12,3 +12,6 @@ ui/*.css.map
 
 # Installed bundle
 src-tauri/gen/
+
+# Bundled third-party binaries
+src-tauri/bin/xray.exe

@@ -48,11 +48,15 @@ type Form = {
   secret: string
 }
 
-const MODES: { value: VpsMode; label: string; port: number }[] = [
-  { value: 'ssh', label: 'SSH', port: 22 },
-  { value: 'socks', label: 'SOCKS5', port: 1080 },
-  { value: 'http', label: 'HTTP', port: 8080 }
+const MODES: { value: VpsMode; port: number }[] = [
+  { value: 'ssh', port: 22 },
+  { value: 'socks', port: 1080 },
+  { value: 'http', port: 8080 },
+  { value: 'vless', port: 443 },
+  { value: 'vmess', port: 443 }
 ]
+
+const isXrayMode = (mode: VpsMode): boolean => mode === 'vless' || mode === 'vmess'
 
 const defaultPort = (mode: VpsMode): number => MODES.find((m) => m.value === mode)?.port ?? 22
 
@@ -250,6 +254,29 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
       if (path) patch({ keyPath: path })
     } catch (err) {
       setNote({ kind: 'err', text: String(err) })
+    }
+  }
+
+  const importLinkFile = async (): Promise<void> => {
+    if (busy || testBusy || !isXrayMode(form.mode)) return
+    setBusy(true)
+    setNote(null)
+    try {
+      const next = await window.muse.importVpsLinkFile(form.mode === 'vless' ? 'vless' : 'vmess', {
+        id: form.id,
+        name: form.name.trim() || undefined,
+        negara: form.negara.trim().toUpperCase() || undefined,
+        localPort: Number(form.localPort) || 0
+      })
+      if (!next) return
+      onVps(next)
+      setEditing(null)
+      setTestConn({ status: 'idle' })
+      setPanelNote({ kind: 'ok', text: t.vpsLinkImported })
+    } catch (err) {
+      setNote({ kind: 'err', text: String(err).replace(/^Error:\s*/, '') })
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -507,7 +534,15 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
   }
 
   const modeLabel = (mode: VpsMode): string =>
-    mode === 'ssh' ? t.vpsModeSsh : mode === 'socks' ? t.vpsModeSocks : t.vpsModeHttp
+    mode === 'ssh'
+      ? t.vpsModeSsh
+      : mode === 'socks'
+        ? t.vpsModeSocks
+        : mode === 'http'
+          ? t.vpsModeHttp
+          : mode === 'vless'
+            ? t.vpsModeVless
+            : t.vpsModeVmess
   const fmtTime = (iso: string | null): string => {
     if (!iso) return '-'
     const d = new Date(iso)
@@ -532,7 +567,17 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
   }
 
   const showAuth = form.mode === 'ssh'
-  const secretLabel = form.mode === 'ssh' ? t.vpsPassword : t.vpsProxySecret
+  const isXray = isXrayMode(form.mode)
+  const hasStoredSecretForMode = !!(
+    form.id &&
+    selectedProfile?.hasSecret &&
+    selectedProfile.mode === form.mode
+  )
+  const secretLabel = isXray
+    ? t.vpsLinkLabel(modeLabel(form.mode))
+    : form.mode === 'ssh'
+      ? t.vpsPassword
+      : t.vpsProxySecret
   const selectedOnline = !!form.id && statusOf(form.id).state === 'online'
   void selectedOnline
 
@@ -929,7 +974,7 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
                 value={form.name}
                 maxLength={60}
                 onChange={(e) => patch({ name: e.target.value })}
-                placeholder={t.vpsNamePlaceholder}
+                placeholder={isXray ? t.vpsNameAutoPlaceholder : t.vpsNamePlaceholder}
               />
 
               <div className="modal-field-label">{t.vpsMode}</div>
@@ -943,46 +988,50 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
                     className={form.mode === m.value ? 'active' : ''}
                     onClick={() => changeMode(m.value)}
                   >
-                    {m.label === 'SSH' ? t.vpsModeSsh : m.label === 'SOCKS5' ? t.vpsModeSocks : t.vpsModeHttp}
+                    {modeLabel(m.value)}
                   </button>
                 ))}
               </div>
 
-              <div className="vps-grid">
-                <div>
-                  <label className="modal-field-label" htmlFor="vps-host">{t.vpsHost}</label>
-                  <input
-                    id="vps-host"
-                    className="modal-input"
-                    value={form.host}
-                    onChange={(e) => patch({ host: e.target.value })}
-                    placeholder="203.0.113.10 / vps.example.com"
-                  />
-                </div>
-                <div>
-                  <label className="modal-field-label" htmlFor="vps-port">{t.vpsPort}</label>
-                  <input
-                    id="vps-port"
-                    className="modal-input"
-                    type="number"
-                    min={1}
-                    max={65535}
-                    value={form.port}
-                    onChange={(e) => patch({ port: Number(e.target.value) })}
-                  />
-                </div>
-              </div>
+              {!isXray ? (
+                <>
+                  <div className="vps-grid">
+                    <div>
+                      <label className="modal-field-label" htmlFor="vps-host">{t.vpsHost}</label>
+                      <input
+                        id="vps-host"
+                        className="modal-input"
+                        value={form.host}
+                        onChange={(e) => patch({ host: e.target.value })}
+                        placeholder="203.0.113.10 / vps.example.com"
+                      />
+                    </div>
+                    <div>
+                      <label className="modal-field-label" htmlFor="vps-port">{t.vpsPort}</label>
+                      <input
+                        id="vps-port"
+                        className="modal-input"
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={form.port}
+                        onChange={(e) => patch({ port: Number(e.target.value) })}
+                      />
+                    </div>
+                  </div>
 
-              <label className="modal-field-label" htmlFor="vps-user">
-                {showAuth ? t.vpsUser : t.vpsProxyUser}
-              </label>
-              <input
-                id="vps-user"
-                className="modal-input"
-                value={form.user}
-                onChange={(e) => patch({ user: e.target.value })}
-                placeholder={showAuth ? 'root' : t.vpsProxyUser}
-              />
+                  <label className="modal-field-label" htmlFor="vps-user">
+                    {showAuth ? t.vpsUser : t.vpsProxyUser}
+                  </label>
+                  <input
+                    id="vps-user"
+                    className="modal-input"
+                    value={form.user}
+                    onChange={(e) => patch({ user: e.target.value })}
+                    placeholder={showAuth ? 'root' : t.vpsProxyUser}
+                  />
+                </>
+              ) : null}
               {showAuth ? (
                 <>
                   <div className="modal-field-label">{t.vpsAuth}</div>
@@ -1029,9 +1078,18 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
                   value={form.secret}
                   onChange={(e) => patch({ secret: e.target.value })}
                   placeholder={
-                    form.id && selectedProfile?.hasSecret ? t.vpsSecretStoredPlaceholder : t.vpsSecretPlaceholder
+                    hasStoredSecretForMode
+                      ? isXray
+                        ? t.vpsLinkStoredPlaceholder
+                        : t.vpsSecretStoredPlaceholder
+                      : isXray
+                        ? form.mode === 'vless'
+                          ? t.vpsLinkPlaceholderVless
+                          : t.vpsLinkPlaceholderVmess
+                        : t.vpsSecretPlaceholder
                   }
-                  autoComplete="new-password"
+                  autoComplete="off"
+                  spellCheck={false}
                 />
                 <button
                   type="button"
@@ -1043,15 +1101,34 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
                   {showSecret ? t.vpsHide : t.vpsShow}
                 </button>
               </div>
-              {form.id && selectedProfile?.hasSecret ? (
-                <button
-                  type="button"
-                  className="vps-link"
-                  disabled={busy}
-                  onClick={() => setConfirm({ kind: 'clear-secret', id: form.id as string })}
-                >
-                  {t.vpsClearSecret}
-                </button>
+              {isXray ? (
+                <div className="modal-hint">
+                  {form.mode === 'vless' ? t.vpsLinkHintVless : t.vpsLinkHintVmess}
+                </div>
+              ) : null}
+              {isXray || hasStoredSecretForMode ? (
+                <div className="vps-link-row" style={{ marginTop: -2, marginBottom: 10 }}>
+                  {isXray ? (
+                    <button
+                      type="button"
+                      className="vps-link"
+                      disabled={busy || testBusy}
+                      onClick={() => void importLinkFile()}
+                    >
+                      {t.vpsImportLinkFile(modeLabel(form.mode))}
+                    </button>
+                  ) : null}
+                  {hasStoredSecretForMode ? (
+                    <button
+                      type="button"
+                      className="vps-link danger"
+                      disabled={busy}
+                      onClick={() => setConfirm({ kind: 'clear-secret', id: form.id as string })}
+                    >
+                      {isXray ? t.vpsClearLink(modeLabel(form.mode)) : t.vpsClearSecret}
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
 
               <label className="modal-field-label" htmlFor="vps-local">{t.vpsLocalPort}</label>
