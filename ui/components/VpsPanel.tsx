@@ -129,21 +129,10 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
   const [webshareBusy, setWebshareBusy] = useState(false)
   const [webshareNote, setWebshareNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
-  const online = vps.profiles.some((p) => (statuses[p.id] ?? OFF_STATUS).state === 'online')
-
   const statusOf = useCallback(
     (id: string): VpsTunnelStatus => statuses[id] ?? OFF_STATUS,
     [statuses]
   )
-  /** First profile online (or connecting): shown on the path/banner. */
-  const activeProfile = useMemo(() => {
-    const onlineOne = vps.profiles.find((p) => statusOf(p.id).state === 'online')
-    if (onlineOne) return onlineOne
-    return vps.profiles.find((p) => statusOf(p.id).state === 'connecting') ?? null
-  }, [vps.profiles, statusOf])
-  const activeStatus = activeProfile ? statusOf(activeProfile.id) : OFF_STATUS
-  const activeName = activeProfile?.name ?? ''
-  const connecting = activeStatus.state === 'connecting'
 
   const accountLabel = useCallback(
     (id: string): string => {
@@ -559,13 +548,6 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
           ? t.vpsError
           : t.vpsOff
 
-  const statusText = (): string => {
-    if (activeStatus.state === 'online') return t.vpsOnline
-    if (activeStatus.state === 'connecting') return t.vpsConnecting
-    if (activeStatus.state === 'error') return activeStatus.error ?? t.vpsFailed
-    return t.vpsOff
-  }
-
   const showAuth = form.mode === 'ssh'
   const isXray = isXrayMode(form.mode)
   const hasStoredSecretForMode = !!(
@@ -631,36 +613,6 @@ export function VpsPanel({ vps, statuses, accounts, onVps, onStatuses, onClose }
 
       {vps.profiles.length > 0 ? (
         <>
-          {/* Path + status */}
-          <div className="vps-path vps-panel-path">
-            <span className="vps-path-node">{t.vpsThisDevice}</span>
-            <span className="vps-path-arrow">→</span>
-            <span className={`vps-path-node ${online ? 'on' : ''}`}>
-              {online && activeName ? activeName : t.vpsTunnelNode}
-            </span>
-            <span className="vps-path-arrow">→</span>
-            <span className="vps-path-node">Muse</span>
-            <span className={`vps-state-badge s-${activeStatus.state}`}>{statusText()}</span>
-          </div>
-
-          {online || connecting ? (
-            <div className="vps-banner on">
-              <span>
-                {connecting
-                  ? `${t.vpsConnecting} ${activeName}`
-                  : `${t.vpsActiveBanner} ${activeName}`}
-              </span>
-              <button
-                type="button"
-                className="pool-probe-all"
-                disabled={busy}
-                onClick={() => void disconnect(activeProfile?.id)}
-              >
-                {t.vpsDisconnect}
-              </button>
-            </div>
-          ) : null}
-
           {vps.profiles
             .filter((p) => statusOf(p.id).state === 'error' && statusOf(p.id).error)
             .map((p) => {
