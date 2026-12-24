@@ -178,6 +178,16 @@ fn main_window_size(app: &AppHandle) -> (f64, f64) {
     valid.unwrap_or((1280.0, 820.0))
 }
 
+/// Column count for split panels: 2+ panels always get at least 2 columns so
+/// the second panel splits side-by-side even while the 260px sidebar is open;
+/// 3+ columns still require `MIN_PANEL_WIDTH` per panel.
+fn split_columns(count: usize, content_w: f64) -> usize {
+    if count <= 1 {
+        return 1;
+    }
+    columns_for(count, content_w, MIN_PANEL_WIDTH).max(2)
+}
+
 /// Computes panel geometry for split view, mirroring Electron's computeGeometry().
 /// Returns a map of tab_id -> (x, y, width, height) in CSS pixels (panel header included).
 /// Gets window size from the main Tauri window.
@@ -212,7 +222,7 @@ fn compute_panel_geometry(app: &AppHandle, panel_ids: &[String]) -> HashMap<Stri
         return geometry;
     }
 
-    let cols = columns_for(n, content_w, MIN_PANEL_WIDTH);
+    let cols = split_columns(n, content_w);
     let rows = n.div_ceil(cols);
     let panel_w = ((content_w - GUTTER * (cols - 1) as f64) / cols as f64).floor().max(0.0);
     let row_h = ((content_h - GUTTER * (rows - 1) as f64) / rows as f64).floor().max(0.0);
@@ -2130,15 +2140,32 @@ mod tests {
     fn split_with_chrome_width() {
         let geometry = test_geometry_for_panels(1400.0, 900.0, 260.0, 200.0, &["tab-0".into(), "tab-1".into()]);
         
-        // content_w = 1400 - 260 - 200 = 940: 2*480+6=966 > 940 → 1 column, 2 rows.
-        // panel_w = 940, row_h = floor((860 - 6) / 2) = 427
+        // content_w = 1400 - 260 - 200 = 940: 2 panels still split into 2 columns side-by-side.
+        // panel_w = floor((940 - 6) / 2) = 467
         let first = geometry.get("tab-0").unwrap();
         let second = geometry.get("tab-1").unwrap();
         
         assert_eq!(first.0, 460.0); // 260 + 200
-        assert_eq!(second.0, 460.0); // single column
-        assert_eq!(second.1, 473.0); // 40 + 427 + 6
-        assert_eq!(second.2, 940.0); // full content width
+        assert_eq!(second.0, 933.0); // 460 + 467 + 6
+        assert_eq!(first.1, 40.0);
+        assert_eq!(second.1, 40.0);
+        assert_eq!(first.2, 467.0);
+        assert_eq!(second.2, 467.0);
+    }
+
+    #[test]
+    fn split_two_panels_with_sidebar_open_stays_side_by_side() {
+        // Narrow window (e.g. minWidth 900 or 1100px laptop) with sidebar open (260px):
+        // content_w < 966px, second panel must still split side-by-side, not vertically.
+        for win_w in [900.0, 1092.0, 1200.0] {
+            let geometry = test_geometry_for_panels(win_w, 820.0, 260.0, 0.0, &["tab-0".into(), "tab-1".into()]);
+            let first = geometry.get("tab-0").unwrap();
+            let second = geometry.get("tab-1").unwrap();
+            assert_eq!(first.0, 260.0);
+            assert!(second.0 > first.0);
+            assert_eq!(first.1, 40.0);
+            assert_eq!(second.1, 40.0);
+        }
     }
 
     #[test]
@@ -2169,7 +2196,7 @@ mod tests {
             return HashMap::new();
         }
         
-        let cols = columns_for(n, content_w, MIN_PANEL_WIDTH);
+        let cols = split_columns(n, content_w);
         let rows = n.div_ceil(cols);
         let panel_w = ((content_w - GUTTER * (cols - 1) as f64) / cols as f64).floor().max(0.0);
         let row_h = ((content_h - GUTTER * (rows - 1) as f64) / rows as f64).floor().max(0.0);

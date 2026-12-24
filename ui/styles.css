@@ -1573,6 +1573,7 @@ body {
 /* Panel headers: the chip sits before the close button, pushed right. */
 .panel-header .proxy-chip {
   margin-left: auto;
+  min-width: 0;
 }
 
 .panel-header .panel-close {
@@ -1596,6 +1597,7 @@ body {
   box-sizing: border-box;
   background: var(--sidebar-bg);
   border-bottom: 1px solid var(--sidebar-border);
+  overflow: hidden;
   pointer-events: auto;
   -webkit-app-region: no-drag;
 }
@@ -1628,6 +1630,7 @@ body {
 }
 
 .panel-site {
+  flex: 0 0 auto;
   font-size: 9px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -1636,6 +1639,7 @@ body {
 }
 
 .panel-unread {
+  flex: 0 0 7px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
