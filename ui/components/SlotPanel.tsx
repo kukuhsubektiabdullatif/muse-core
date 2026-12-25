@@ -5,6 +5,7 @@ import { useI18n } from '../I18nContext'
 import { TimezoneSelect } from './TimezoneSelect'
 import { formatClock } from '../timezone'
 import { AVATAR_COLOR_IDS, AVATAR_COLOR_HEX, avatarColorHex, avatarImage, fileToJpegDataUrl, initialOf } from '../avatar'
+import { cleanEmail, findEmailConflict, isValidEmail, slotNumber } from '../email'
 
 type Props = {
   accounts: Account[]
@@ -45,6 +46,7 @@ type SortMode = 'name' | 'activity' | 'usage'
 /** Patch sent to `accounts_update`; empty string clears a manual field. */
 type SlotPatch = {
   label?: string
+  email?: string
   avatarColor?: string
   avatarPhoto?: string
   statusManual?: SlotStatus | ''
@@ -114,6 +116,11 @@ export function SlotPanel({
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [draftName, setDraftName] = useState('')
+  const [draftEmail, setDraftEmail] = useState('')
+  /** Duplicate-email feedback for the slot detail (exact = blocked, alias = warning). */
+  const [emailNote, setEmailNote] = useState<
+    { kind: 'ok' | 'err' | 'warn'; text: string; jumpId?: string } | null
+  >(null)
   /** Inline rename on a card/row (same interaction the sidebar card had). */
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editLabel, setEditLabel] = useState('')
@@ -186,6 +193,13 @@ export function SlotPanel({
     if (selected) setDraftName(selected.label)
   }, [selected?.id, selected?.label])
 
+  useEffect(() => {
+    if (selected) {
+      setDraftEmail(selected.email ?? '')
+      setEmailNote(null)
+    }
+  }, [selected?.id, selected?.email])
+
   // Ctrl/Cmd+F focuses the search box while the Akun screen is open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -224,7 +238,13 @@ export function SlotPanel({
       if (statusFilter && effectiveStatus(a) !== statusFilter) return false
       if (sessionFilter === 'focal' && !a.focal) return false
       if (sessionFilter === 'login' && !a.loggedIn) return false
-      if (q && !a.label.toLowerCase().includes(q) && !a.id.toLowerCase().includes(q)) return false
+      if (
+        q &&
+        !a.label.toLowerCase().includes(q) &&
+        !a.id.toLowerCase().includes(q) &&
+        !(a.email ?? '').toLowerCase().includes(q)
+      )
+        return false
       return true
     })
     return rows.sort((a, b) => {
@@ -309,6 +329,48 @@ export function SlotPanel({
     const next = draftName.trim()
     if (!next || next === account.label) return
     await apply(account.id, { label: next }, t.slotNameSaved)
+  }
+
+  /**
+   * Saves the slot email: an exact duplicate of another slot is blocked with a
+   * jump link; a Gmail alias variant is saved but flagged as a warning.
+   */
+  const commitEmail = async (account: Account): Promise<void> => {
+    const next = cleanEmail(draftEmail)
+    if (next === cleanEmail(account.email ?? '')) return
+    if (next && !isValidEmail(next)) {
+      setEmailNote({ kind: 'err', text: t.slotEmailInvalid })
+      return
+    }
+    const conflict = findEmailConflict(accounts, next, account.id)
+    if (conflict?.kind === 'exact') {
+      setEmailNote({
+        kind: 'err',
+        text: t.slotEmailTaken(conflict.account.label, slotNumber(conflict.slot)),
+        jumpId: conflict.account.id
+      })
+      return
+    }
+    setBusy(true)
+    setNote(null)
+    try {
+      const updated = await window.muse.updateAccount(account.id, { email: next })
+      if (!updated) return
+      onAccounts(await window.muse.listAccounts())
+      if (conflict?.kind === 'alias') {
+        setEmailNote({
+          kind: 'warn',
+          text: t.slotEmailAlias(conflict.account.label, slotNumber(conflict.slot)),
+          jumpId: conflict.account.id
+        })
+      } else {
+        setEmailNote({ kind: 'ok', text: t.slotEmailSaved })
+      }
+    } catch (err) {
+      setEmailNote({ kind: 'err', text: String(err).replace(/^Error:\s*/, '') })
+    } finally {
+      setBusy(false)
+    }
   }
 
   const cycleColor = async (account: Account, direction: 1 | -1, event?: React.MouseEvent): Promise<void> => {
@@ -825,6 +887,55 @@ export function SlotPanel({
             </div>
 
             <div className="slot-detail-section">
+              <label className="modal-field-label" htmlFor="slot-detail-email">{t.slotEmail}</label>
+              <div className="slot-inline-row">
+                <input
+                  id="slot-detail-email"
+                  className="modal-input"
+                  type="email"
+                  value={draftEmail}
+                  maxLength={254}
+                  placeholder={t.slotEmailPlaceholder}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(e) => {
+                    setDraftEmail(e.target.value)
+                    setEmailNote(null)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void commitEmail(selected)
+                  }}
+                />
+                <button
+                  type="button"
+                  className="modal-btn ghost"
+                  disabled={busy || cleanEmail(draftEmail) === cleanEmail(selected.email ?? '')}
+                  onClick={() => void commitEmail(selected)}
+                >
+                  {t.vpsSave}
+                </button>
+              </div>
+              <div className="modal-hint">{t.slotEmailHint}</div>
+              {emailNote ? (
+                <div className={`slot-email-note ${emailNote.kind}`} role="status">
+                  <span>{emailNote.text}</span>
+                  {emailNote.jumpId ? (
+                    <button
+                      type="button"
+                      className="vps-link"
+                      onClick={() => {
+                        const target = emailNote.jumpId
+                        if (target) setSelectedId(target)
+                      }}
+                    >
+                      {t.slotEmailOpenSlot}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="slot-detail-section">
               <div className="modal-field-label">{t.slotAvatarColor}</div>
               <div className="slot-color-row">
                 {AVATAR_COLOR_IDS.map((color) => (
@@ -1050,6 +1161,10 @@ export function SlotPanel({
                   </button>
                 </div>
                 {vpsNote ? <div className="modal-hint">{vpsNote}</div> : null}
+              </div>
+              <div className="slot-info-row">
+                <span className="slot-info-label">{t.slotEmail}</span>
+                <span>{selected.email ? selected.email : '—'}</span>
               </div>
               <div className="slot-info-row">
                 <span className="slot-info-label">{t.slotPoolRoute}</span>

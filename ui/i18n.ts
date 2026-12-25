@@ -379,6 +379,14 @@ export type Dict = {
   slotPhotoInvalid: string
   slotName: string
   slotNameSaved: string
+  slotEmail: string
+  slotEmailPlaceholder: string
+  slotEmailHint: string
+  slotEmailSaved: string
+  slotEmailInvalid: string
+  slotEmailTaken: (name: string, slot: string) => string
+  slotEmailAlias: (name: string, slot: string) => string
+  slotEmailOpenSlot: string
   slotAvatarColor: string
   slotColorNames: Record<string, string>
   slotManualStatus: string
@@ -787,6 +795,15 @@ const id: Dict = {
   slotPhotoInvalid: 'Foto tidak bisa dipakai. Unggah JPEG maksimal 256 KB.',
   slotName: 'Nama slot',
   slotNameSaved: 'Nama slot disimpan.',
+  slotEmail: 'Email akun',
+  slotEmailPlaceholder: 'nama@contoh.com',
+  slotEmailHint: 'Dipakai untuk cek email kembar dan isi otomatis di halaman login Muse.',
+  slotEmailSaved: 'Email disimpan.',
+  slotEmailInvalid: 'Format email tidak valid.',
+  slotEmailTaken: (name, slot) => `Email ini sudah dipakai ${name} (slot ${slot}).`,
+  slotEmailAlias: (name, slot) =>
+    `Mirip email ${name} (slot ${slot}). Gmail menganggap titik dan +alias sebagai alamat yang sama.`,
+  slotEmailOpenSlot: 'Buka slot',
   slotAvatarColor: 'Warna avatar',
   slotColorNames: {
     arang: 'Arang',
@@ -1202,6 +1219,15 @@ const en: Dict = {
   slotPhotoInvalid: 'That photo could not be used. Pick a JPEG up to 256 KB.',
   slotName: 'Slot name',
   slotNameSaved: 'Slot name saved.',
+  slotEmail: 'Account email',
+  slotEmailPlaceholder: 'name@example.com',
+  slotEmailHint: 'Used to detect duplicate emails and autofill the Muse login page.',
+  slotEmailSaved: 'Email saved.',
+  slotEmailInvalid: 'Invalid email format.',
+  slotEmailTaken: (name, slot) => `This email is already used by ${name} (slot ${slot}).`,
+  slotEmailAlias: (name, slot) =>
+    `Similar to ${name}'s email (slot ${slot}). Gmail treats dots and +aliases as the same address.`,
+  slotEmailOpenSlot: 'Open slot',
   slotAvatarColor: 'Avatar colour',
   slotColorNames: {
     arang: 'Charcoal',

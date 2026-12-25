@@ -190,6 +190,19 @@ impl AccountWindows {
             builder = builder.additional_browser_args(arg);
         }
 
+        // Autofill the account's email on Muse's login page (when one is stored).
+        if let Some(script) = app
+            .try_state::<crate::Accounts>()
+            .and_then(|accounts| {
+                let store = accounts.0.lock().ok()?;
+                store
+                    .get(&spec.account_id)
+                    .and_then(|a| crate::accounts::email_autofill_script(&a.email))
+            })
+        {
+            builder = builder.initialization_script(script);
+        }
+
         let account_for_tz = spec.account_id.clone();
         builder = builder.on_page_load(move |window, _payload| {
             let app = window.app_handle();

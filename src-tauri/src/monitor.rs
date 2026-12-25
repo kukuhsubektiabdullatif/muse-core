@@ -329,7 +329,13 @@ impl Monitor {
                 monitor.remove_entry(&account_id);
                 return;
             }
-            let spec = ExtraViewSpec { label: label_clone.clone(), url, data_dir, args };
+            let spec = ExtraViewSpec {
+                label: label_clone.clone(),
+                url,
+                data_dir,
+                args,
+                account_id: Some(account_id.clone()),
+            };
             spawn_extra_view(&app_for_args, spec);
             // Creation is async: if the view never appears (failed), drop the
             // entry and retry once later so the account is not left unmonitored.

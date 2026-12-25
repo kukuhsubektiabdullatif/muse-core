@@ -98,6 +98,8 @@ pub struct AccountUsage {
 pub struct Account {
     pub id: String,
     pub label: String,
+    /// Login email of the Muse account (used for duplicate checks + login autofill).
+    pub email: String,
     /// Latest Muse usage/quota snapshot (refreshed by the usage scheduler).
     pub usage: Option<AccountUsage>,
     /// Avatar as a data URL, captured from the logged-in Muse account.
@@ -142,6 +144,7 @@ impl Default for Account {
         Self {
             id: String::new(),
             label: String::new(),
+            email: String::new(),
             usage: None,
             avatar: None,
             avatar_color: default_avatar_color(),
@@ -253,6 +256,8 @@ fn strip_title_prefix(value: &str) -> String {
 #[serde(rename_all = "camelCase", default)]
 pub struct AccountPatch {
     pub label: Option<String>,
+    /// Account email; empty string clears it.
+    pub email: Option<String>,
     pub avatar: Option<Option<String>>,
     /// One of `AVATAR_COLORS`.
     pub avatar_color: Option<String>,
@@ -385,12 +390,28 @@ impl AccountStore {
                 other.focal = false;
             }
         }
+        if let Some(email) = &patch.email {
+            let trimmed = email.trim();
+            if !trimmed.is_empty() {
+                // Same address on two slots is refused; Gmail alias variants are
+                // only warned about in the UI (still a different login flow).
+                let taken = self.accounts.iter().enumerate().any(|(i, other)| {
+                    i != index && other.email.trim().eq_ignore_ascii_case(trimmed)
+                });
+                if taken {
+                    return Err(invalid_input("Email ini sudah dipakai akun lain".into()));
+                }
+            }
+        }
         let account = &mut self.accounts[index];
         if let Some(label) = patch.label {
             let trimmed = label.trim();
             if !trimmed.is_empty() {
                 account.label = trimmed.to_string();
             }
+        }
+        if let Some(email) = patch.email {
+            account.email = email.trim().to_string();
         }
         if let Some(avatar) = patch.avatar {
             account.avatar = avatar;
@@ -504,6 +525,50 @@ impl AccountStore {
 
 fn invalid_input(err: String) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, err)
+}
+
+/// Login-page email autofill script for an account's Muse views. Fills the
+/// email field on muse.ai's login page for 12 seconds after each load and
+/// stops as soon as the user types something themselves.
+pub fn email_autofill_script(email: &str) -> Option<String> {
+    let trimmed = email.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let json = serde_json::to_string(trimmed).ok()?;
+    Some(format!(
+        r#"(function(){{
+  var EMAIL = {json};
+  var host = location.hostname || '';
+  if (!/(^|\.)muse\.ai$/i.test(host)) return;
+  var userTyped = false;
+  var deadline = Date.now() + 12000;
+  function onUserInput(e) {{ if (e && e.isTrusted) userTyped = true; }}
+  document.addEventListener('keydown', onUserInput, true);
+  document.addEventListener('input', onUserInput, true);
+  var timer = setInterval(fill, 400);
+  function fill() {{
+    if (userTyped || Date.now() > deadline) {{ clearInterval(timer); return; }}
+    var inputs = document.querySelectorAll('input');
+    for (var i = 0; i < inputs.length; i++) {{
+      var el = inputs[i];
+      if (el.type === 'password' || el.type === 'hidden' || el.type === 'checkbox') continue;
+      var hint = ((el.getAttribute('placeholder') || '') + ' ' + (el.getAttribute('name') || '') + ' ' + (el.getAttribute('autocomplete') || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+      if (el.type === 'email' || hint.indexOf('email') >= 0 || hint.indexOf('mobile number') >= 0) {{
+        if (el.value === EMAIL) {{ clearInterval(timer); return; }}
+        if (el.value) continue;
+        var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(el, EMAIL);
+        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+        el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        clearInterval(timer);
+        return;
+      }}
+    }}
+  }}
+  fill();
+}})();"#
+    ))
 }
 
 /// Random UUID-v4-ish id without pulling in a crate.
@@ -657,6 +722,48 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(cleared.status_manual.is_none());
+    }
+
+    #[test]
+    fn email_is_stored_trimmed_and_duplicates_blocked() {
+        let dir = temp_dir("slot-email");
+        let mut store = AccountStore::load(&dir);
+        let a = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
+        let b = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
+        let updated = store
+            .update(&a.id, AccountPatch { email: Some("  Bejo@Example.com ".into()), ..Default::default() })
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.email, "Bejo@Example.com");
+
+        // Same address (case-insensitive) on another slot is refused.
+        assert!(store
+            .update(&b.id, AccountPatch { email: Some("bejo@example.com".into()), ..Default::default() })
+            .is_err());
+        // Saving the same account again is fine, and empty clears it.
+        assert!(store
+            .update(&a.id, AccountPatch { email: Some("Bejo@Example.com".into()), ..Default::default() })
+            .is_ok());
+        let cleared = store
+            .update(&a.id, AccountPatch { email: Some(String::new()), ..Default::default() })
+            .unwrap()
+            .unwrap();
+        assert!(cleared.email.is_empty());
+
+        // Old files without `email` load with an empty field.
+        drop(store);
+        let dir2 = temp_dir("slot-email-old");
+        fs::write(dir2.join("accounts.json"), r#"[{"id":"x","label":"X","siap":true}]"#).unwrap();
+        let old = AccountStore::load(&dir2);
+        assert_eq!(old.get("x").unwrap().email, "");
+    }
+
+    #[test]
+    fn autofill_script_only_for_non_empty_email() {
+        assert!(email_autofill_script("   ").is_none());
+        let script = email_autofill_script("bejo@example.com").unwrap();
+        assert!(script.contains("\"bejo@example.com\""));
+        assert!(script.contains("12000"));
     }
 
     #[test]

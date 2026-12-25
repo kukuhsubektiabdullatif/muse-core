@@ -91,6 +91,8 @@ export type AccountUsage = {
 export type Account = {
   id: string
   label: string
+  /** Login email of the Muse account (duplicate checks + login autofill). */
+  email?: string
   /** Latest Muse usage / quota snapshot (refreshed in the background). */
   usage?: AccountUsage | null
   /** Avatar as a data URL, captured from the logged-in Muse account. */
@@ -136,6 +138,7 @@ export type Account = {
 /** New account; `siap: false` makes it wait for the connection popup. */
 export type AccountInput = {
   label?: string
+  email?: string
   avatar?: string
   avatarColor?: AvatarColor
   siap?: boolean

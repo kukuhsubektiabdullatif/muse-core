@@ -2761,6 +2761,36 @@ html.views-hidden .slot-panel {
 .slot-info-label {
   color: var(--text-dim);
 }
+.slot-email-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.slot-email-note.ok {
+  color: #34d399;
+  background: rgba(52, 211, 153, 0.1);
+}
+.slot-email-note.warn {
+  color: #d9a441;
+  background: rgba(217, 164, 65, 0.14);
+}
+.slot-email-note.err {
+  color: var(--danger);
+  background: rgba(229, 72, 77, 0.12);
+}
+.slot-email-note .vps-link {
+  margin: 0;
+}
+.slot-email-warn {
+  color: #d9a441;
+  opacity: 1;
+}
 .slot-detail-actions {
   display: flex;
   flex-wrap: wrap;

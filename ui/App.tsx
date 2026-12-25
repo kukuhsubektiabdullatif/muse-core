@@ -713,6 +713,7 @@ export function App(): JSX.Element {
         {proxy && (
           <ProxySetupModal
             accountId={proxy.accountId}
+            accounts={accounts}
             onClose={() => void cancelConnect()}
             onDirect={() => void connectDirect()}
             onConfirm={(id, lock) => void connectProxy(id, lock)}

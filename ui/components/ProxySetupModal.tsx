@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { ProxyEntryView, TimezoneOption, VpsState, VpsTunnelStatus } from '../types'
+import type { Account, ProxyEntryView, TimezoneOption, VpsState, VpsTunnelStatus } from '../types'
 import { useI18n } from '../I18nContext'
 import { VpsQuickSection } from './VpsQuickSection'
 import { TimezoneSelect } from './TimezoneSelect'
 import { countryZone } from '../timezone'
+import { cleanEmail, findEmailConflict, isValidEmail, slotNumber } from '../email'
 
 type Props = {
   /** New account the connection popup is being set up for. */
   accountId: string
+  /** Existing accounts (duplicate-email check for the new slot). */
+  accounts: Account[]
   onClose: () => void
   /** Next without proxy/VPS: the account is kept and opens on the direct connection. */
   onDirect: () => void
@@ -40,6 +43,7 @@ type Props = {
  */
 export function ProxySetupModal({
   accountId,
+  accounts,
   onClose,
   onDirect,
   onConfirm,
@@ -61,6 +65,8 @@ export function ProxySetupModal({
   /** Progress line while Connect runs (VPS tunnel connect). */
   const [status, setStatus] = useState<string | null>(null)
   const [tz, setTz] = useState('')
+  const [email, setEmail] = useState(() => accounts.find((a) => a.id === accountId)?.email ?? '')
+  const [emailError, setEmailError] = useState<string | null>(null)
   const [vpsOn, setVpsOn] = useState(false)
   const [vpsPick, setVpsPickState] = useState('')
   const [vpsLock, setVpsLock] = useState(false)
@@ -113,6 +119,34 @@ export function ProxySetupModal({
     }
     return { zone: tzAuto, source: tzAuto ? t.tzSourceCurrent : t.tzSourcePc }
   }, [chosen, tzOptions, tzAuto, vpsOn, vpsPick, vps.profiles, t])
+
+  const emailConflict = useMemo(
+    () => findEmailConflict(accounts, email, accountId),
+    [accounts, email, accountId]
+  )
+
+  /** Saves the typed email before the account is confirmed; blocks exact duplicates. */
+  const saveEmail = async (): Promise<boolean> => {
+    const next = cleanEmail(email)
+    const current = cleanEmail(accounts.find((a) => a.id === accountId)?.email ?? '')
+    if (next === current) return true
+    if (next && !isValidEmail(next)) {
+      setEmailError(t.slotEmailInvalid)
+      return false
+    }
+    if (emailConflict?.kind === 'exact') {
+      setEmailError(t.slotEmailTaken(emailConflict.account.label, slotNumber(emailConflict.slot)))
+      return false
+    }
+    try {
+      await window.muse.updateAccount(accountId, { email: next })
+      setEmailError(null)
+      return true
+    } catch (err) {
+      setEmailError(String(err).replace(/^Error:\s*/, ''))
+      return false
+    }
+  }
 
   const saveTimezone = async (next: string): Promise<void> => {
     setTz(next)
@@ -188,11 +222,16 @@ export function ProxySetupModal({
   const nextWithout = async (): Promise<void> => {
     if (busy) return
     setBusy(true)
+    if (!(await saveEmail())) {
+      setBusy(false)
+      return
+    }
     onDirect()
   }
 
   const connect = async (): Promise<void> => {
     if (busy) return
+    if (!(await saveEmail())) return
     // Connect with a proxy turned on needs a picked entry; with the switch off it
     // goes direct. A VPS route turned on needs a picked profile.
     if (proxyOn && !chosen) {
@@ -239,6 +278,34 @@ export function ProxySetupModal({
             ✕
           </button>
         </div>
+
+        <label className="modal-field-label" htmlFor="popup-email">
+          {t.slotEmail}
+        </label>
+        <input
+          id="popup-email"
+          className="modal-input"
+          type="email"
+          value={email}
+          maxLength={254}
+          placeholder={t.slotEmailPlaceholder}
+          autoComplete="off"
+          spellCheck={false}
+          disabled={busy}
+          onChange={(e) => {
+            setEmail(e.target.value)
+            setEmailError(null)
+          }}
+        />
+        {emailError ? (
+          <div className="modal-hint modal-error">{emailError}</div>
+        ) : emailConflict?.kind === 'alias' ? (
+          <div className="modal-hint slot-email-warn">
+            {t.slotEmailAlias(emailConflict.account.label, slotNumber(emailConflict.slot))}
+          </div>
+        ) : (
+          <div className="modal-hint">{t.slotEmailHint}</div>
+        )}
 
         <div className="modal-field-row">
           <label className="modal-field-label" htmlFor="popup-proxy">

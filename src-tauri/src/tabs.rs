@@ -787,6 +787,12 @@ fn embedded_view(
     if let Some(args) = &entry.args {
         builder = builder.additional_browser_args(args);
     }
+    // Autofill the account's email on Muse's login page (when one is stored).
+    if let Some(script) = store_account(window.app_handle(), &entry.account_id)
+        .and_then(|a| crate::accounts::email_autofill_script(&a.email))
+    {
+        builder = builder.initialization_script(script);
+    }
     let view: Webview = window
         .add_child(builder, LogicalPosition::new(born.x, born.y), LogicalSize::new(born.width.max(1.0), born.height.max(1.0)))
         .map_err(|e| format!("view Muse gagal dibuat: {e}"))?;
@@ -1168,6 +1174,8 @@ pub struct ExtraViewSpec {
     pub url: String,
     pub data_dir: PathBuf,
     pub args: Option<String>,
+    /// Account that owns this view (`monitor-<id>`): used for login email autofill.
+    pub account_id: Option<String>,
 }
 
 /// Creates an extra hidden child view on the main thread (safe path: the same
@@ -1226,6 +1234,17 @@ fn create_extra_view(app: &AppHandle, spec: &ExtraViewSpec) {
         });
     if let Some(args) = &spec.args {
         builder = builder.additional_browser_args(args);
+    }
+    if let Some(account_id) = &spec.account_id {
+        if let Some(script) = app
+            .try_state::<crate::Accounts>()
+            .and_then(|accounts| {
+                let store = accounts.0.lock().ok()?;
+                store.get(account_id).and_then(|a| crate::accounts::email_autofill_script(&a.email))
+            })
+        {
+            builder = builder.initialization_script(script);
+        }
     }
     let born = PARKED_RECT;
     CREATING.store(true, Ordering::SeqCst);
