@@ -15,6 +15,8 @@ type Props = {
   onOpenSlot: () => void
   onOpenProxyPool: () => void
   onOpenVps: () => void
+  /** Tab "Skill": katalog prompt siap tempel untuk chat Muse. */
+  onOpenSkill: () => void
   /** Tunnel is online for the VPS screen's nav indicator. */
   vpsOnline: boolean
 }
@@ -27,6 +29,7 @@ export function Sidebar({
   onOpenBackup,
   onOpenProxyPool,
   onOpenVps,
+  onOpenSkill,
   onOpenSlot,
   vpsOnline
 }: Props): JSX.Element {
@@ -201,6 +204,27 @@ export function Sidebar({
           </svg>
           {t.vpsTitle}
           {vpsOnline ? <span className="vps-nav-dot" title={t.vpsOnline} /> : null}
+        </button>
+
+        <button
+          type="button"
+          className="proxy-pool-btn skill-nav-btn"
+          title={t.skillTitle}
+          aria-label={t.skillTitle}
+          onClick={() => {
+            closeAcc()
+            onOpenSkill()
+          }}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M12 6.5Q9.5 4.5 3 4.5v13q6.5 0 9 2 2.5-2 9-2v-13q-6.5 0-9 2zM12 6.5v13"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+          </svg>
+          {t.skillTitle}
         </button>
       </nav>
 

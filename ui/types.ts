@@ -25,12 +25,23 @@ export type ThemeMode = 'system' | 'dark' | 'light'
 /** UI language. */
 export type Language = 'id' | 'en'
 
+/** A skill saved by the user from the Skill Library panel. */
+export type CustomSkill = {
+  id: string
+  name: string
+  desc: string
+  /** Prompt copied to the clipboard as-is. */
+  content: string
+}
+
 /** Settings persisted in `settings.json`. */
 export type AppSettings = {
   notificationsEnabled: boolean
   theme: ThemeMode
   sidebarHidden: boolean
   language: Language
+  /** Absent in old/default literals; the backend always sends an array. */
+  customSkills?: CustomSkill[]
 }
 
 /** Partial settings change; omitted fields keep their value. */

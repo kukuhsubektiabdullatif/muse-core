@@ -23,6 +23,17 @@ pub enum Language {
     En,
 }
 
+/// A skill saved by the user from the Skill Library panel. `content` is the
+/// prompt copied to the clipboard as-is.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CustomSkill {
+    pub id: String,
+    pub name: String,
+    pub desc: String,
+    pub content: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -32,6 +43,8 @@ pub struct AppSettings {
     /// Sidebar collapsed (the Muse views take the full width).
     pub sidebar_hidden: bool,
     pub language: Language,
+    /// User-saved skills (Skill Library). Optional in old files: default empty.
+    pub custom_skills: Vec<CustomSkill>,
 }
 
 impl Default for AppSettings {
@@ -43,6 +56,7 @@ impl Default for AppSettings {
             // Same default as Electron. Locale sniffing ("id-ID" -> id) comes
             // with the first-run step; this keeps old files identical.
             language: Language::En,
+            custom_skills: Vec::new(),
         }
     }
 }
@@ -55,6 +69,7 @@ pub struct SettingsPatch {
     pub theme: Option<ThemeMode>,
     pub sidebar_hidden: Option<bool>,
     pub language: Option<Language>,
+    pub custom_skills: Option<Vec<CustomSkill>>,
 }
 
 pub struct SettingsStore {
@@ -88,6 +103,9 @@ impl SettingsStore {
         }
         if let Some(v) = patch.language {
             self.current.language = v;
+        }
+        if let Some(v) = patch.custom_skills {
+            self.current.custom_skills = v;
         }
         self.save()?;
         Ok(self.get())
@@ -136,6 +154,29 @@ mod tests {
         assert!(reloaded.get().sidebar_hidden);
         // Untouched fields keep their default.
         assert!(reloaded.get().notifications_enabled);
+    }
+
+    #[test]
+    fn custom_skills_survive_reload_and_old_file_defaults_empty() {
+        let dir = temp_dir("skills");
+        fs::write(dir.join("settings.json"), r#"{"language":"id"}"#).unwrap();
+        let mut store = SettingsStore::load(&dir);
+        assert!(store.get().custom_skills.is_empty());
+
+        let skill = CustomSkill {
+            id: "s1".into(),
+            name: "Riset".into(),
+            desc: "Bantu riset".into(),
+            content: "Baca aturan ini...".into(),
+        };
+        store
+            .update(SettingsPatch { custom_skills: Some(vec![skill.clone()]), ..Default::default() })
+            .unwrap();
+        drop(store);
+
+        let reloaded = SettingsStore::load(&dir);
+        assert_eq!(reloaded.get().custom_skills, vec![skill]);
+        assert_eq!(reloaded.get().language, Language::Id);
     }
 
     #[test]

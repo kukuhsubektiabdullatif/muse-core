@@ -457,6 +457,72 @@ export type Dict = {
   monitorFilterLogin: string
   monitorOrderActivity: string
   monitorActivityHint: string
+  // Tab Skill (katalog prompt)
+  skillTitle: string
+  skillHeading: string
+  skillIntro: string
+  skillSteps: string[]
+  skillNote: string
+  skillCopyAll: string
+  skillCopy: string
+  skillCopied: (name: string) => string
+  skillCopiedAll: (title: string) => string
+  skillCopyFail: string
+  skillAllTitle: (title: string) => string
+  skillAllHint: (n: number) => string
+  skillToolsTitle: string
+  skillToolsAbout: string
+  skillCopyLink: string
+  skillLinkCopied: (name: string) => string
+  skillPrompt: (links: string[]) => string
+  skillGroups: SkillGroup[]
+  skillTools: SkillTool[]
+  // Skill Library: skill buatan pengguna
+  skillMineTitle: string
+  skillMineEmpty: string
+  skillAdd: string
+  skillNewTitle: string
+  skillEditTitle: string
+  skillName: string
+  skillNamePlaceholder: string
+  skillDescLabel: string
+  skillDescPlaceholder: string
+  skillContentLabel: string
+  skillContentPlaceholder: string
+  skillSave: string
+  skillEdit: string
+  skillDelete: string
+  skillSaved: (name: string) => string
+  skillDeleted: (name: string) => string
+  skillSaveFail: string
+  skillRequired: string
+}
+
+/** One skill inside a catalog group; `id` is the folder name in the repo. */
+export type SkillItem = {
+  id: string
+  name: string
+  desc: string
+}
+
+/** A prompt-catalog group (e.g. YouTube, Anti-slop). */
+export type SkillGroup = {
+  id: string
+  title: string
+  about: string
+  by: string
+  /** Raw GitHub base URL of the `skills/` folder. */
+  baseUrl: string
+  /** Core skill that is always included together with every other item. */
+  coreId?: string
+  items: SkillItem[]
+}
+
+/** A desktop helper program linked from the Skill tab (not a Muse skill). */
+export type SkillTool = {
+  name: string
+  url: string
+  desc: string
 }
 
 
@@ -911,6 +977,96 @@ const id: Dict = {
   monitorFilterLogin: 'Login terdeteksi',
   monitorOrderActivity: 'Urutan aktivitas',
   monitorActivityHint: 'Diurutkan dari aktivitas terakhir (dibuka, balasan baru, login berubah).',
+  skillTitle: 'Skill Library',
+  skillHeading: 'Skill untuk Muse',
+  skillIntro:
+    'Skill itu seperti buku panduan yang membuat Muse lebih ahli untuk satu pekerjaan. Muse tidak punya tombol pasang skill, jadi caranya cukup tempel perintah di chat.',
+  skillSteps: [
+    'Tekan "Salin semua" untuk semua skill satu grup sekaligus, atau pilih satu skill lalu tekan "Salin".',
+    'Buka Muse, mulai chat baru, tempel (Ctrl+V), lalu kirim.',
+    'Muse akan bertanya "Allow Muse to access the web". Tekan Allow supaya Muse bisa membaca skill.',
+    'Muse membalas "Siap". Sekarang minta pekerjaanmu, misalnya "buatkan naskah tentang ...".'
+  ],
+  skillNote: 'Skill hanya berlaku di chat itu. Di chat baru, tempel lagi.',
+  skillCopyAll: 'Salin semua',
+  skillCopy: 'Salin',
+  skillCopied: (name) => `Skill ${name} disalin. Tempel di chat Muse.`,
+  skillCopiedAll: (title) => `Semua skill ${title} disalin. Tempel di chat Muse.`,
+  skillCopyFail: 'Gagal menyalin. Coba lagi.',
+  skillAllTitle: (title) => `Semua skill ${title}`,
+  skillAllHint: (n) => `${n} skill dalam satu perintah. Muse butuh waktu lebih lama untuk membaca semuanya.`,
+  skillToolsTitle: 'Alat pendukung',
+  skillToolsAbout:
+    'Ini program untuk komputer, bukan skill Muse. Dipasang di komputermu sendiri, biasanya lewat Terminal.',
+  skillCopyLink: 'Salin link',
+  skillLinkCopied: (name) => `Link ${name} disalin.`,
+  skillPrompt: (links) =>
+    `Baca aturan skill di link ini: ${links.join(', ')} lalu pakai aturan itu untuk membantu saya di chat ini. Kalau sudah dibaca, balas "Siap" lalu jelaskan dalam 3 poin singkat apa yang bisa kamu bantu dengan aturan ini.`,
+  skillGroups: [
+    {
+      id: 'youtube',
+      title: 'YouTube',
+      about:
+        'Membantu mengurus channel YouTube, dari ide sampai upload. Muse hanya menulis, kamu yang mengunggah.',
+      by: 'youtube-agent-skill oleh Jake Schincariol, lisensi MIT',
+      baseUrl: 'https://raw.githubusercontent.com/Jakeschincariol/youtube-agent-skill/main/skills/',
+      items: [
+        { id: 'yt-script', name: 'Naskah video', desc: 'Dari ide mentah jadi 5 pilihan kalimat pembuka yang dinilai, lalu naskah lengkap.' },
+        { id: 'yt-package', name: 'Judul dan thumbnail', desc: 'Judul dan teks thumbnail yang saling melengkapi, dicek supaya tidak terpotong.' },
+        { id: 'yt-edit', name: 'Daftar potongan edit', desc: 'Dari transkrip: bagian hening, kata pengisi, dan pengambilan ulang, lengkap dengan waktunya.' },
+        { id: 'yt-comment', name: 'Balas komentar', desc: 'Memilah komentar jadi 4 kelompok, menulis balasan, dan menyarankan komentar yang di-pin.' },
+        { id: 'yt-plan', name: 'Jadwal upload', desc: 'Rencana seminggu yang pas dengan waktu luangmu.' },
+        { id: 'yt-viral', name: 'Cari yang sedang laris', desc: 'Video yang paling melampaui rata-rata channelnya sendiri di niche kamu.' },
+        { id: 'yt-retention', name: 'Baca retensi', desc: 'Dari data YouTube Studio: detik ke berapa penonton pergi dan apa yang perlu diubah.' },
+        { id: 'yt-shorts', name: 'Potong jadi Shorts', desc: 'Bagian video panjang yang bisa jadi Shorts, dengan kalimat pembuka baru.' },
+        { id: 'yt-seo', name: 'Deskripsi dan tag', desc: 'Deskripsi, tag yang berguna, dan kata kunci yang dicari orang.' },
+        { id: 'yt-chapters', name: 'Bab video', desc: 'Bab (chapters) dari transkrip, sesuai aturan YouTube supaya tampil.' },
+        { id: 'yt-audit', name: 'Periksa channel', desc: 'Memeriksa seluruh channel lalu memberi satu perbaikan terpenting.' }
+      ]
+    },
+    {
+      id: 'antislop',
+      title: 'Anti-slop',
+      about: 'Supaya desain, tulisan, dan kode buatan AI tidak terlihat pasaran. Bagian inti selalu ikut dibaca.',
+      by: 'anti-slop oleh Miqdad Badjuber, lisensi MIT',
+      baseUrl: 'https://raw.githubusercontent.com/miqdadbadjuber/anti-slop/main/skills/',
+      coreId: 'antislop',
+      items: [
+        { id: 'antislop', name: 'Inti', desc: 'Aturan dasar untuk semua pekerjaan desain, tulisan, dan kode.' },
+        { id: 'antislop-ui', name: 'Tampilan', desc: 'Warna, tata letak, tombol, dan animasi.' },
+        { id: 'antislop-copywriting', name: 'Tulisan', desc: 'Judul, ajakan, gaya bahasa, dan angka yang jujur.' },
+        { id: 'antislop-human', name: 'Ramah semua orang', desc: 'Kontras warna, bisa dipakai dengan keyboard, dan tanda fokus.' },
+        { id: 'antislop-layoutmobile', name: 'Rapi di HP', desc: 'Tampilan tetap rapi dari layar HP sampai layar lebar.' },
+        { id: 'antislop-code', name: 'Komentar kode', desc: 'Merapikan komentar di kode buatan AI.' },
+        { id: 'antislop-pixel', name: 'Tiru ukuran desain', desc: 'Mengukur desain dari screenshot atau link menjadi HTML dan CSS.' }
+      ]
+    }
+  ],
+  skillTools: [
+    { name: 'Remotion', url: 'https://github.com/remotion-dev/remotion', desc: 'Membuat video dengan kode, cocok untuk video motion graphic otomatis.' },
+    { name: 'HyperFrames', url: 'https://github.com/heygen-com/hyperframes', desc: 'Membuat video dari halaman HTML, buatan HeyGen.' },
+    { name: 'FFmpeg', url: 'https://github.com/FFmpeg/FFmpeg', desc: 'Alat serbaguna video dan audio: potong, gabung, ubah format, kecilkan ukuran.' },
+    { name: 'Whisper', url: 'https://github.com/openai/whisper', desc: 'Mengubah suara jadi teks untuk subtitle atau transkrip, buatan OpenAI.' },
+    { name: 'yt-dlp', url: 'https://github.com/yt-dlp/yt-dlp', desc: 'Mengunduh video dari YouTube dan situs lain. Pakai untuk video milikmu atau yang boleh diunduh.' }
+  ],
+  skillMineTitle: 'Skill saya',
+  skillMineEmpty: 'Belum ada skill sendiri. Tekan "+ Skill" untuk menyimpan skill buatanmu.',
+  skillAdd: '+ Skill',
+  skillNewTitle: 'Tambah skill',
+  skillEditTitle: 'Ubah skill',
+  skillName: 'Nama',
+  skillNamePlaceholder: 'misalnya Riset kompetitor',
+  skillDescLabel: 'Keterangan singkat',
+  skillDescPlaceholder: 'Dipakai untuk apa',
+  skillContentLabel: 'Isi skill (perintah yang disalin)',
+  skillContentPlaceholder: 'Tempel di sini isi skill-mu, misalnya: Baca aturan skill di link ini ...',
+  skillSave: 'Simpan',
+  skillEdit: 'Ubah',
+  skillDelete: 'Hapus',
+  skillSaved: (name) => `Skill ${name} disimpan.`,
+  skillDeleted: (name) => `Skill ${name} dihapus.`,
+  skillSaveFail: 'Gagal menyimpan skill. Coba lagi.',
+  skillRequired: 'Nama dan isi skill wajib diisi.',
 }
 
 const en: Dict = {
@@ -1364,6 +1520,96 @@ const en: Dict = {
   monitorFilterLogin: 'Login detected',
   monitorOrderActivity: 'Activity order',
   monitorActivityHint: 'Sorted by the latest activity (opened, new reply, login change).',
+  skillTitle: 'Skill Library',
+  skillHeading: 'Skills for Muse',
+  skillIntro:
+    'A skill is like a handbook that makes Muse better at one job. Muse has no install button for skills, so the way is to paste a prompt into chat.',
+  skillSteps: [
+    'Press "Copy all" to copy every skill in one group at once, or pick one skill and press "Copy".',
+    'Open Muse, start a new chat, paste (Ctrl+V), then send.',
+    'Muse will ask "Allow Muse to access the web". Press Allow so Muse can read the skill.',
+    'Muse replies "Ready". Now ask for your work, for example "write a script about ...".'
+  ],
+  skillNote: 'A skill only applies to that chat. In a new chat, paste it again.',
+  skillCopyAll: 'Copy all',
+  skillCopy: 'Copy',
+  skillCopied: (name) => `Skill ${name} copied. Paste it in Muse chat.`,
+  skillCopiedAll: (title) => `All ${title} skills copied. Paste them in Muse chat.`,
+  skillCopyFail: 'Copy failed. Try again.',
+  skillAllTitle: (title) => `All ${title} skills`,
+  skillAllHint: (n) => `${n} skills in one prompt. Muse takes longer to read all of them.`,
+  skillToolsTitle: 'Supporting tools',
+  skillToolsAbout:
+    'These are desktop programs, not Muse skills. Install them on your own computer, usually via Terminal.',
+  skillCopyLink: 'Copy link',
+  skillLinkCopied: (name) => `${name} link copied.`,
+  skillPrompt: (links) =>
+    `Read the skill rules at these links: ${links.join(', ')} then use those rules to help me in this chat. When done, reply "Ready" then explain in 3 short points what you can help me with using these rules.`,
+  skillGroups: [
+    {
+      id: 'youtube',
+      title: 'YouTube',
+      about:
+        'Helps run a YouTube channel, from idea to upload. Muse only writes; you upload.',
+      by: 'youtube-agent-skill by Jake Schincariol, MIT license',
+      baseUrl: 'https://raw.githubusercontent.com/Jakeschincariol/youtube-agent-skill/main/skills/',
+      items: [
+        { id: 'yt-script', name: 'Video script', desc: 'From a rough idea to 5 rated opening lines, then a full script.' },
+        { id: 'yt-package', name: 'Title and thumbnail', desc: 'Title and thumbnail text that complement each other, checked so they are not cut off.' },
+        { id: 'yt-edit', name: 'Edit cut list', desc: 'From a transcript: silences, filler words, and retakes, with timestamps.' },
+        { id: 'yt-comment', name: 'Reply to comments', desc: 'Sorts comments into 4 groups, writes replies, and suggests comments to pin.' },
+        { id: 'yt-plan', name: 'Upload schedule', desc: 'A one-week plan that fits your free time.' },
+        { id: 'yt-viral', name: 'Find what is trending', desc: 'Videos that most outperform their own channel average in your niche.' },
+        { id: 'yt-retention', name: 'Read retention', desc: 'From YouTube Studio data: at which second viewers leave and what to change.' },
+        { id: 'yt-shorts', name: 'Cut into Shorts', desc: 'Parts of a long video that can become Shorts, with new opening lines.' },
+        { id: 'yt-seo', name: 'Description and tags', desc: 'Description, useful tags, and keywords people search for.' },
+        { id: 'yt-chapters', name: 'Video chapters', desc: 'Chapters from a transcript, following YouTube rules so they show up.' },
+        { id: 'yt-audit', name: 'Channel audit', desc: 'Checks the whole channel and gives the single most important fix.' }
+      ]
+    },
+    {
+      id: 'antislop',
+      title: 'Anti-slop',
+      about: 'So AI-made design, writing, and code do not look generic. The core part is always read too.',
+      by: 'anti-slop by Miqdad Badjuber, MIT license',
+      baseUrl: 'https://raw.githubusercontent.com/miqdadbadjuber/anti-slop/main/skills/',
+      coreId: 'antislop',
+      items: [
+        { id: 'antislop', name: 'Core', desc: 'Base rules for all design, writing, and code work.' },
+        { id: 'antislop-ui', name: 'Interface', desc: 'Colors, layout, buttons, and motion.' },
+        { id: 'antislop-copywriting', name: 'Writing', desc: 'Headlines, calls to action, tone, and honest numbers.' },
+        { id: 'antislop-human', name: 'Accessible to everyone', desc: 'Color contrast, keyboard usable, and focus indicators.' },
+        { id: 'antislop-layoutmobile', name: 'Clean on mobile', desc: 'Stays clean from phone screens to wide monitors.' },
+        { id: 'antislop-code', name: 'Code comments', desc: 'Tidies comments in AI-generated code.' },
+        { id: 'antislop-pixel', name: 'Match design size', desc: 'Measures a design from a screenshot or link into HTML and CSS.' }
+      ]
+    }
+  ],
+  skillTools: [
+    { name: 'Remotion', url: 'https://github.com/remotion-dev/remotion', desc: 'Make videos with code, good for automated motion graphics.' },
+    { name: 'HyperFrames', url: 'https://github.com/heygen-com/hyperframes', desc: 'Make videos from HTML pages, by HeyGen.' },
+    { name: 'FFmpeg', url: 'https://github.com/FFmpeg/FFmpeg', desc: 'All-round video and audio tool: cut, join, convert, shrink.' },
+    { name: 'Whisper', url: 'https://github.com/openai/whisper', desc: 'Turns speech into text for subtitles or transcripts, by OpenAI.' },
+    { name: 'yt-dlp', url: 'https://github.com/yt-dlp/yt-dlp', desc: 'Download videos from YouTube and other sites. Use for your own or allowed videos.' }
+  ],
+  skillMineTitle: 'My skills',
+  skillMineEmpty: 'No custom skills yet. Press "+ Skill" to save your own skill.',
+  skillAdd: '+ Skill',
+  skillNewTitle: 'Add skill',
+  skillEditTitle: 'Edit skill',
+  skillName: 'Name',
+  skillNamePlaceholder: 'e.g. Competitor research',
+  skillDescLabel: 'Short description',
+  skillDescPlaceholder: 'What it is used for',
+  skillContentLabel: 'Skill content (the prompt that gets copied)',
+  skillContentPlaceholder: 'Paste your skill content here, e.g.: Read the skill rules at these links ...',
+  skillSave: 'Save',
+  skillEdit: 'Edit',
+  skillDelete: 'Delete',
+  skillSaved: (name) => `Skill ${name} saved.`,
+  skillDeleted: (name) => `Skill ${name} deleted.`,
+  skillSaveFail: 'Failed to save the skill. Try again.',
+  skillRequired: 'Name and skill content are required.',
 }
 
 

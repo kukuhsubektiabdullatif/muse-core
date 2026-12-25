@@ -25,6 +25,7 @@ import { VpsGateBanner } from './components/VpsGateBanner'
 import { VpsPanel } from './components/VpsPanel'
 import { HostkeyModal } from './components/HostkeyModal'
 import { SlotPanel } from './components/SlotPanel'
+import { SkillPanel } from './components/SkillPanel'
 import { RouteCheckModal } from './components/RouteCheckModal'
 import { watchTheme } from './theme'
 import { I18nContext } from './I18nContext'
@@ -59,6 +60,8 @@ export function App(): JSX.Element {
   const [vpsOpen, setVpsOpen] = useState(false)
   /** Slot akun screen (fitur #3), docked like the proxy pool. */
   const [slotOpen, setSlotOpen] = useState(false)
+  /** Tab "Skill": katalog prompt, docked like the proxy pool. */
+  const [skillOpen, setSkillOpen] = useState(false)
   /** Account ids with a standalone Muse window open (block slot delete). */
   const [openWindowIds, setOpenWindowIds] = useState<string[]>([])
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
@@ -231,9 +234,9 @@ export function App(): JSX.Element {
       settingsOpen ||
       backupOpen
     window.muse
-      .hideViews(poolOpen || vpsOpen || slotOpen || modalOverContent)
+      .hideViews(poolOpen || vpsOpen || slotOpen || skillOpen || modalOverContent)
       .catch(() => undefined)
-  }, [poolOpen, vpsOpen, slotOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen])
+  }, [poolOpen, vpsOpen, slotOpen, skillOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen])
 
   // Refresh which accounts have an open standalone Muse window whenever the
   // panel is open or tabs change (the slot detail blocks deleting those).
@@ -268,6 +271,7 @@ export function App(): JSX.Element {
     setPoolOpen(false)
     setSlotOpen(false)
     setVpsOpen(false)
+    setSkillOpen(false)
     try {
       await window.muse.showAccount(id)
     } catch (err) {
@@ -305,6 +309,7 @@ export function App(): JSX.Element {
         setPoolOpen(false)
         setSlotOpen(false)
         setVpsOpen(false)
+        setSkillOpen(false)
         setRouteCheck(id)
         return
       }
@@ -343,6 +348,7 @@ export function App(): JSX.Element {
     if (!res.ok) return
     await refresh()
     setSlotOpen(false)
+    setSkillOpen(false)
     setRouteConfirmed((prev) => new Set(prev).add(current.accountId))
     await window.muse.showAccount(current.accountId)
     setActiveId(current.accountId)
@@ -358,6 +364,7 @@ export function App(): JSX.Element {
       if (!res.ok) return
       await refresh()
       setSlotOpen(false)
+      setSkillOpen(false)
       setRouteConfirmed((prev) => new Set(prev).add(current.accountId))
       await window.muse.showAccount(current.accountId)
       setActiveId(current.accountId)
@@ -573,6 +580,7 @@ export function App(): JSX.Element {
   const togglePool = useCallback(() => {
     setVpsOpen(false)
     setSlotOpen(false)
+    setSkillOpen(false)
     setPoolOpen((v) => !v)
   }, [])
 
@@ -580,6 +588,7 @@ export function App(): JSX.Element {
   const toggleVps = useCallback(() => {
     setPoolOpen(false)
     setSlotOpen(false)
+    setSkillOpen(false)
     setVpsOpen((v) => !v)
   }, [])
 
@@ -587,7 +596,16 @@ export function App(): JSX.Element {
   const toggleSlot = useCallback(() => {
     setPoolOpen(false)
     setVpsOpen(false)
+    setSkillOpen(false)
     setSlotOpen((v) => !v)
+  }, [])
+
+  /** Tab "Skill" (katalog prompt), docked like the other panels. */
+  const toggleSkill = useCallback(() => {
+    setPoolOpen(false)
+    setVpsOpen(false)
+    setSlotOpen(false)
+    setSkillOpen((v) => !v)
   }, [])
 
   return (
@@ -601,6 +619,7 @@ export function App(): JSX.Element {
           onOpenBackup={() => setBackupOpen(true)}
           onOpenProxyPool={togglePool}
           onOpenVps={toggleVps}
+          onOpenSkill={toggleSkill}
           onOpenSlot={toggleSlot}
           vpsOnline={Object.values(vpsStatuses).some((st) => st.state === 'online')}
         />
@@ -640,6 +659,7 @@ export function App(): JSX.Element {
             onClose={() => setVpsOpen(false)}
           />
         )}
+        {skillOpen && <SkillPanel onClose={() => setSkillOpen(false)} />}
         {accounts.length > 0 ? (
           <Toolbar
             settings={appSettings}
@@ -674,7 +694,7 @@ export function App(): JSX.Element {
           />
         ) : null}
 
-        {blockedAccounts.length > 0 && !poolOpen && !vpsOpen && !slotOpen && (() => {
+        {blockedAccounts.length > 0 && !poolOpen && !vpsOpen && !slotOpen && !skillOpen && (() => {
           const first = blockedAccounts[0]
           const profile = vps.profiles.find((p) => p.id === first.vpsId) ?? null
           const st = first.vpsId ? vpsStatuses[first.vpsId] : undefined

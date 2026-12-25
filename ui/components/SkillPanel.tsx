@@ -1,0 +1,365 @@
+import { useEffect, useRef, useState } from 'react'
+import { useI18n } from '../I18nContext'
+import type { SkillGroup } from '../i18n'
+import type { CustomSkill } from '../types'
+
+type Props = {
+  onClose: () => void
+}
+
+/** Form state for adding/editing a custom skill (`id` empty = new). */
+type SkillDraft = {
+  id: string
+  name: string
+  desc: string
+  content: string
+}
+
+const EMPTY_DRAFT: SkillDraft = { id: '', name: '', desc: '', content: '' }
+
+/** Writes text to the clipboard; falls back to a hidden textarea if needed. */
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return
+  } catch {
+    // WebView2 may refuse the async clipboard API; the legacy path still works.
+  }
+  const area = document.createElement('textarea')
+  area.value = text
+  area.style.position = 'fixed'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  area.select()
+  const ok = document.execCommand('copy')
+  area.remove()
+  if (!ok) throw new Error('copy failed')
+}
+
+/** Skill links for one item; the group's core skill always rides along. */
+function linksFor(group: SkillGroup, itemId: string): string[] {
+  const ids =
+    group.coreId && group.coreId !== itemId ? [group.coreId, itemId] : [itemId]
+  return ids.map((id) => `${group.baseUrl}${id}/SKILL.md`)
+}
+
+/**
+ * Tab "Skill Library" — katalog prompt siap tempel untuk chat Muse. Katalog
+ * bawaan ada di i18n; skill buatan pengguna disimpan di `settings.json`
+ * (`customSkills`) lewat settings_get/settings_set.
+ */
+export function SkillPanel({ onClose }: Props): JSX.Element {
+  const { t } = useI18n()
+  const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const timer = useRef<number | null>(null)
+  const [mine, setMine] = useState<CustomSkill[]>([])
+  const [draft, setDraft] = useState<SkillDraft | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    window.muse
+      .getSettings()
+      .then((s) => setMine(s.customSkills ?? []))
+      .catch(() => undefined)
+    return () => {
+      if (timer.current) window.clearTimeout(timer.current)
+    }
+  }, [])
+
+  const flash = (kind: 'ok' | 'err', text: string): void => {
+    setNote({ kind, text })
+    if (timer.current) window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setNote(null), 2600)
+  }
+
+  const copy = (text: string, okText: string): void => {
+    void copyText(text).then(
+      () => flash('ok', okText),
+      () => flash('err', t.skillCopyFail)
+    )
+  }
+
+  const submitDraft = async (): Promise<void> => {
+    if (!draft) return
+    const name = draft.name.trim()
+    const desc = draft.desc.trim()
+    const content = draft.content.trim()
+    if (!name || !content) {
+      flash('err', t.skillRequired)
+      return
+    }
+    const item: CustomSkill = {
+      id: draft.id || `s-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      desc,
+      content
+    }
+    const exists = mine.some((s) => s.id === item.id)
+    const next = exists ? mine.map((s) => (s.id === item.id ? item : s)) : [...mine, item]
+    setSaving(true)
+    try {
+      const saved = await window.muse.setSettings({ customSkills: next })
+      setMine(saved.customSkills ?? next)
+      setDraft(null)
+      flash('ok', t.skillSaved(name))
+    } catch {
+      flash('err', t.skillSaveFail)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const removeMine = async (skill: CustomSkill): Promise<void> => {
+    const next = mine.filter((s) => s.id !== skill.id)
+    setSaving(true)
+    try {
+      const saved = await window.muse.setSettings({ customSkills: next })
+      setMine(saved.customSkills ?? next)
+      if (draft?.id === skill.id) setDraft(null)
+      flash('ok', t.skillDeleted(skill.name))
+    } catch {
+      flash('err', t.skillSaveFail)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="proxy-pool-panel skill-panel" aria-label={t.skillTitle}>
+      <header className="proxy-pool-header">
+        <span className="proxy-pool-title">{t.skillTitle}</span>
+        <div className="proxy-pool-head-actions">
+          <button
+            type="button"
+            className="proxy-pool-close"
+            title={t.close}
+            aria-label={t.close}
+            onClick={onClose}
+          >
+            ✕
+          </button>
+        </div>
+      </header>
+
+      {note ? (
+        <div className={`vps-panel-note ${note.kind}`} role="status">
+          <span>{note.text}</span>
+        </div>
+      ) : null}
+
+      <div className="skill-body">
+        <h1 className="skill-heading">{t.skillHeading}</h1>
+        <p className="skill-intro">{t.skillIntro}</p>
+
+        <ol className="skill-steps">
+          {t.skillSteps.map((step, i) => (
+            <li key={i}>{step}</li>
+          ))}
+          <li className="skill-note">{t.skillNote}</li>
+        </ol>
+
+        <section className="skill-section" aria-label={t.skillMineTitle}>
+          <div className="skill-section-head">
+            <h2 className="skill-section-title">{t.skillMineTitle}</h2>
+            <span className="skill-count">{mine.length}</span>
+            <button
+              type="button"
+              className="pool-probe-all skill-add-btn"
+              aria-label={t.skillAdd}
+              disabled={saving}
+              onClick={() => setDraft(EMPTY_DRAFT)}
+            >
+              {t.skillAdd}
+            </button>
+          </div>
+
+          {draft ? (
+            <div className="skill-card skill-form">
+              <div className="skill-form-title">
+                {draft.id ? t.skillEditTitle : t.skillNewTitle}
+              </div>
+              <label className="modal-field-label" htmlFor="skill-name-input">
+                {t.skillName}
+              </label>
+              <input
+                id="skill-name-input"
+                className="skill-input"
+                type="text"
+                spellCheck={false}
+                value={draft.name}
+                placeholder={t.skillNamePlaceholder}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              />
+              <label className="modal-field-label" htmlFor="skill-desc-input">
+                {t.skillDescLabel}
+              </label>
+              <input
+                id="skill-desc-input"
+                className="skill-input"
+                type="text"
+                value={draft.desc}
+                placeholder={t.skillDescPlaceholder}
+                onChange={(e) => setDraft({ ...draft, desc: e.target.value })}
+              />
+              <label className="modal-field-label" htmlFor="skill-content-input">
+                {t.skillContentLabel}
+              </label>
+              <textarea
+                id="skill-content-input"
+                className="skill-input skill-textarea"
+                rows={6}
+                spellCheck={false}
+                value={draft.content}
+                placeholder={t.skillContentPlaceholder}
+                onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+              />
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="modal-btn ghost"
+                  disabled={saving}
+                  onClick={() => setDraft(null)}
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="button"
+                  className="modal-btn primary"
+                  disabled={saving}
+                  onClick={() => void submitDraft()}
+                >
+                  {t.skillSave}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {mine.length === 0 && !draft ? (
+            <p className="skill-about skill-mine-empty">{t.skillMineEmpty}</p>
+          ) : null}
+
+          {mine.length > 0 ? (
+            <div className="skill-card">
+              {mine.map((skill) => (
+                <div key={skill.id} className="skill-row">
+                  <div className="skill-row-text">
+                    <strong>{skill.name}</strong>
+                    {skill.desc ? <small>{skill.desc}</small> : null}
+                  </div>
+                  <div className="skill-row-actions">
+                    <button
+                      type="button"
+                      className="pool-import-toggle"
+                      aria-label={`${t.skillCopy} ${skill.name}`}
+                      onClick={() => copy(skill.content, t.skillCopied(skill.name))}
+                    >
+                      {t.skillCopy}
+                    </button>
+                    <button
+                      type="button"
+                      className="pool-import-toggle"
+                      aria-label={`${t.skillEdit} ${skill.name}`}
+                      disabled={saving}
+                      onClick={() =>
+                        setDraft({
+                          id: skill.id,
+                          name: skill.name,
+                          desc: skill.desc,
+                          content: skill.content
+                        })
+                      }
+                    >
+                      {t.skillEdit}
+                    </button>
+                    <button
+                      type="button"
+                      className="pool-import-toggle skill-delete-btn"
+                      aria-label={`${t.skillDelete} ${skill.name}`}
+                      disabled={saving}
+                      onClick={() => void removeMine(skill)}
+                    >
+                      {t.skillDelete}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </section>
+
+        {t.skillGroups.map((group) => (
+          <section key={group.id} className="skill-section" aria-label={group.title}>
+            <div className="skill-section-head">
+              <h2 className="skill-section-title">{group.title}</h2>
+              <span className="skill-count">{group.items.length}</span>
+            </div>
+            <p className="skill-about">{group.about}</p>
+
+            <div className="skill-card">
+              <div className="skill-row">
+                <div className="skill-row-text">
+                  <strong>{t.skillAllTitle(group.title)}</strong>
+                  <small>{t.skillAllHint(group.items.length)}</small>
+                </div>
+                <button
+                  type="button"
+                  className="pool-probe-all"
+                  aria-label={t.skillAllTitle(group.title)}
+                  onClick={() => {
+                    const links = [...new Set(group.items.flatMap((item) => linksFor(group, item.id)))]
+                    copy(t.skillPrompt(links), t.skillCopiedAll(group.title))
+                  }}
+                >
+                  {t.skillCopyAll}
+                </button>
+              </div>
+
+              {group.items.map((item) => (
+                <div key={item.id} className="skill-row">
+                  <div className="skill-row-text">
+                    <strong>{item.name}</strong>
+                    <small>{item.desc}</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="pool-import-toggle"
+                    aria-label={`${t.skillCopy} ${item.name}`}
+                    onClick={() => copy(t.skillPrompt(linksFor(group, item.id)), t.skillCopied(item.name))}
+                  >
+                    {t.skillCopy}
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="skill-by">{group.by}</div>
+          </section>
+        ))}
+
+        <section className="skill-section" aria-label={t.skillToolsTitle}>
+          <div className="skill-section-head">
+            <h2 className="skill-section-title">{t.skillToolsTitle}</h2>
+          </div>
+          <p className="skill-about">{t.skillToolsAbout}</p>
+          <div className="skill-card">
+            {t.skillTools.map((tool) => (
+              <div key={tool.name} className="skill-row">
+                <div className="skill-row-text">
+                  <strong>{tool.name}</strong>
+                  <small>{tool.desc}</small>
+                </div>
+                <button
+                  type="button"
+                  className="pool-import-toggle"
+                  aria-label={`${t.skillCopyLink} ${tool.name}`}
+                  onClick={() => copy(tool.url, t.skillLinkCopied(tool.name))}
+                >
+                  {t.skillCopyLink}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    </section>
+  )
+}
