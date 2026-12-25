@@ -20,6 +20,7 @@ import { ProxySetupModal } from './components/ProxySetupModal'
 import { ChangeProxyModal } from './components/ChangeProxyModal'
 import { ProxyPoolPanel } from './components/ProxyPoolPanel'
 import { SettingsModal } from './components/SettingsModal'
+import { BackupModal } from './components/BackupModal'
 import { VpsGateBanner } from './components/VpsGateBanner'
 import { VpsPanel } from './components/VpsPanel'
 import { HostkeyModal } from './components/HostkeyModal'
@@ -49,6 +50,8 @@ export function App(): JSX.Element {
   const [del, setDel] = useState<DeleteState>(null)
   const [adding] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  /** Popup Backup & restore (hamburger menu). */
+  const [backupOpen, setBackupOpen] = useState(false)
   /** Connection popup + the account it is being set up for (created on open). */
   const [proxy, setProxy] = useState<{ accountId: string } | null>(null)
   const [poolOpen, setPoolOpen] = useState(false)
@@ -219,11 +222,18 @@ export function App(): JSX.Element {
     // confirm dialogs, SSH fingerprint). Otherwise the native WebView2 child
     // window paints over the modal and it is only seen when a docked panel
     // happens to be open.
-    const modalOverContent = !!proxy || !!changeIp || !!del || !!vpsHostkey || !!routeCheck
+    const modalOverContent =
+      !!proxy ||
+      !!changeIp ||
+      !!del ||
+      !!vpsHostkey ||
+      !!routeCheck ||
+      settingsOpen ||
+      backupOpen
     window.muse
       .hideViews(poolOpen || vpsOpen || slotOpen || modalOverContent)
       .catch(() => undefined)
-  }, [poolOpen, vpsOpen, slotOpen, proxy, changeIp, del, vpsHostkey, routeCheck])
+  }, [poolOpen, vpsOpen, slotOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen])
 
   // Refresh which accounts have an open standalone Muse window whenever the
   // panel is open or tabs change (the slot detail blocks deleting those).
@@ -588,6 +598,7 @@ export function App(): JSX.Element {
           activeId={activeId}
           onShow={(id) => void handleShow(id)}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenBackup={() => setBackupOpen(true)}
           onOpenProxyPool={togglePool}
           onOpenVps={toggleVps}
           onOpenSlot={toggleSlot}
@@ -754,6 +765,18 @@ export function App(): JSX.Element {
             accounts={accounts}
             onVps={setVps}
             onStatuses={refreshVpsStatuses}
+          />
+        )}
+
+        {backupOpen && (
+          <BackupModal
+            onClose={() => setBackupOpen(false)}
+            onRestored={() => {
+              window.muse.getSettings().then(setAppSettings).catch(() => undefined)
+              window.muse.getVps().then(setVps).catch(() => undefined)
+              refreshVpsStatuses()
+              refreshTimezones()
+            }}
           />
         )}
 

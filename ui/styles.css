@@ -2360,15 +2360,73 @@ html.views-hidden .proxy-pool-panel {
   cursor: default;
 }
 
-.backup-section .vps-confirm-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  width: auto;
-  border-radius: 0;
-  z-index: 1100;
+.backup-form {
+  margin-bottom: 8px;
+  padding: 10px;
+  border: 1px solid var(--sidebar-border);
+  border-radius: 10px;
+  background: var(--hover);
+}
+
+.backup-form-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+
+.backup-form-message {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}
+
+.backup-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.backup-picked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--sidebar-border);
+}
+
+.backup-picked-name {
+  font-size: 12px;
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backup-pick-another {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.backup-pick-another:hover {
+  text-decoration: underline;
+}
+
+.backup-pick-another:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* Toolbar VPS chip + sidebar nav dot */
@@ -3626,4 +3684,51 @@ html.views-hidden .slot-panel {
 }
 .route-check-actions {
   margin-top: 14px;
+}
+
+/* Settings / Backup popup: fixed header + scrollable body + footer, centered
+   over the content area (the native Muse views are parked while it is open). */
+.modal-overlay.content-overlay .modal.settings-modal {
+  max-width: 480px;
+  max-height: calc(100vh - 32px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin-bottom: 10px;
+}
+
+.settings-head .modal-title {
+  margin-bottom: 0;
+}
+
+.settings-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  margin-right: -4px;
+}
+
+.settings-body::-webkit-scrollbar {
+  width: 8px;
+}
+
+.settings-body::-webkit-scrollbar-thumb {
+  background: var(--hover-strong);
+  border-radius: 4px;
+}
+
+.settings-modal .modal-actions {
+  flex: 0 0 auto;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sidebar-border);
 }

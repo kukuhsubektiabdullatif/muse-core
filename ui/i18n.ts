@@ -209,6 +209,11 @@ export type Dict = {
   backupUndo: string
   backupPassword: string
   backupPasswordConfirm: string
+  backupPasswordRestore: string
+  backupPickedFile: (name: string) => string
+  backupPickAnother: string
+  backupCreateTitle: string
+  backupRestoreTitle: string
   backupPasswordPlaceholder: string
   backupPasswordHint: string
   backupPasswordShort: string
@@ -635,6 +640,11 @@ const id: Dict = {
   backupUndo: 'Batalkan restore terakhir',
   backupPassword: 'Password backup',
   backupPasswordConfirm: 'Ulangi password backup',
+  backupPasswordRestore: 'Password file backup',
+  backupPickedFile: (name) => `File dipilih: ${name}`,
+  backupPickAnother: 'Pilih file lain',
+  backupCreateTitle: 'Buat file backup baru',
+  backupRestoreTitle: 'Pulihkan dari file backup',
   backupPasswordPlaceholder: 'Minimal 8 karakter',
   backupPasswordHint: 'Password ini tidak disimpan di mana pun. Tanpa password yang sama, file backup tidak bisa dibuka.',
   backupPasswordShort: 'Password minimal 8 karakter.',
@@ -1083,6 +1093,11 @@ const en: Dict = {
   backupUndo: 'Undo last restore',
   backupPassword: 'Backup password',
   backupPasswordConfirm: 'Repeat backup password',
+  backupPasswordRestore: 'Backup file password',
+  backupPickedFile: (name) => `Selected file: ${name}`,
+  backupPickAnother: 'Pick another file',
+  backupCreateTitle: 'Create a new backup file',
+  backupRestoreTitle: 'Restore from a backup file',
   backupPasswordPlaceholder: 'At least 8 characters',
   backupPasswordHint: 'This password is not stored anywhere. Without the same password the backup file cannot be opened.',
   backupPasswordShort: 'Password must be at least 8 characters.',

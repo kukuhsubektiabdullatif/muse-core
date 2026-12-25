@@ -22,6 +22,7 @@ import type {
   ProxyJsonImportResult,
   ProxyPatch,
   ProxyProbeStatus,
+  BackupPickResult,
   BackupResult,
   NavAction,
   ProxyRemoveResult,
@@ -172,9 +173,12 @@ const api = {
   /** Buat file `.musecorebackup` terenkripsi (dialog simpan native). */
   backupCreate: (password: string): Promise<BackupResult> =>
     invoke<BackupResult>('backup_create', { password }),
-  /** Pulihkan dari file `.musecorebackup` (dialog buka native). */
-  backupRestore: (password: string): Promise<BackupResult> =>
-    invoke<BackupResult>('backup_restore', { password }),
+  /** Pilih file `.musecorebackup` (dialog buka native) + cek header tanpa password. */
+  backupPickRestoreFile: (): Promise<BackupPickResult> =>
+    invoke<BackupPickResult>('backup_pick_restore_file'),
+  /** Pulihkan dari file `.musecorebackup` yang sudah dipilih. */
+  backupRestore: (path: string, password: string): Promise<BackupResult> =>
+    invoke<BackupResult>('backup_restore', { path, password }),
   /** Batalkan restore terakhir (kembalikan salinan undo). */
   backupUndo: (): Promise<BackupResult> => invoke<BackupResult>('backup_undo'),
   /** Apakah ada salinan undo dari restore terakhir. */

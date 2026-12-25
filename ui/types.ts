@@ -277,6 +277,11 @@ export type BackupResult =
   | { ok: true; path?: string; summary?: BackupSummary }
   | { ok: false; reason: string }
 
+/** Hasil `backup_pick_restore_file`: file terpilih + info header (tanpa password). */
+export type BackupPickResult =
+  | { ok: true; path: string; fileName: string; createdAt: string; version: number }
+  | { ok: false; reason: string }
+
 /** `proxies_remove` result: refused while an account holds or locks the entry. */
 export type ProxyRemoveResult = {
   ok: boolean

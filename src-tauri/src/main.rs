@@ -1591,17 +1591,50 @@ async fn backup_create(app: AppHandle, password: String) -> serde_json::Value {
     serde_json::json!({ "ok": true, "path": path, "summary": summary })
 }
 
-/// Reads + decrypts a backup file the user picks, then writes it into the data
-/// dir (saving an undo snapshot first) and reloads every store in place.
+/// Opens the native picker for a backup file and validates its header before
+/// the UI asks for the password. `ok: true` carries the chosen path + info;
+/// `ok: false, reason: "canceled"` when the dialog was closed.
 #[tauri::command]
-async fn backup_restore(app: AppHandle, password: String) -> serde_json::Value {
-    let data_dir = match app_data_dir(&app) {
-        Ok(dir) => dir,
-        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
-    };
+async fn backup_pick_restore_file(app: AppHandle) -> serde_json::Value {
     let filter = "Backup Musecore\0*.musecorebackup\0Semua file\0*\0\0";
     let Some(path) = pick_file(&app, "Pulihkan dari backup Musecore", filter, "", false) else {
         return serde_json::json!({ "ok": false, "reason": "canceled" });
+    };
+    let meta = match std::fs::metadata(&path) {
+        Ok(m) => m,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("gagal membaca file: {err}") }),
+    };
+    if meta.len() > backup::MAX_BACKUP_FILE_BYTES {
+        return serde_json::json!({ "ok": false, "reason": "File backup terlalu besar." });
+    }
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("gagal membaca file: {err}") }),
+    };
+    let info = match backup::inspect_file(&bytes) {
+        Ok(i) => i,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    };
+    let file_name = std::path::Path::new(&path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    serde_json::json!({
+        "ok": true,
+        "path": path,
+        "fileName": file_name,
+        "createdAt": info.created_at,
+        "version": info.version,
+    })
+}
+
+/// Reads + decrypts the backup file picked earlier, then writes it into the
+/// data dir (saving an undo snapshot first) and reloads every store in place.
+#[tauri::command]
+async fn backup_restore(app: AppHandle, path: String, password: String) -> serde_json::Value {
+    let data_dir = match app_data_dir(&app) {
+        Ok(dir) => dir,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
     };
     let meta = match std::fs::metadata(&path) {
         Ok(m) => m,
@@ -2475,6 +2508,7 @@ fn main() {
             proxies_export_json,
             proxies_import_json,
             backup_create,
+            backup_pick_restore_file,
             backup_restore,
             backup_undo,
             backup_undo_status,

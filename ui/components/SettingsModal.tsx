@@ -3,7 +3,6 @@ import type { Account, AppSettings, ThemeMode, VpsState, VpsTunnelStatus } from 
 import { applyTheme } from '../theme'
 import { useI18n } from '../I18nContext'
 import { VpsSettingsSection } from './VpsSettingsSection'
-import { BackupSection } from './BackupSection'
 
 type Props = {
   onClose: () => void
@@ -74,117 +73,122 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
 
   return (
     <div
-      className="modal-overlay"
+      className="modal-overlay content-overlay"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="modal settings-modal">
-        <div className="modal-title">{t.settingsTitle}</div>
-
-        <div className="settings-section">
-          <div className="settings-section-title">{t.theme}</div>
-          <div className="segmented" role="radiogroup" aria-label={t.theme}>
-            {THEMES.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                role="radio"
-                aria-checked={settings.theme === item.value}
-                className={settings.theme === item.value ? 'active' : ''}
-                onClick={() => void pickTheme(item.value)}
-                disabled={!loaded}
-              >
-                {t[item.key]}
-              </button>
-            ))}
-          </div>
+      <div className="modal settings-modal" role="dialog" aria-modal="true">
+        <div className="settings-head">
+          <div className="modal-title">{t.settingsTitle}</div>
+          <button
+            type="button"
+            className="modal-close"
+            title={t.close}
+            aria-label={t.close}
+            onClick={onClose}
+          >
+            ✕
+          </button>
         </div>
 
-        <div className="settings-section">
-          <div className="settings-section-title">{t.language}</div>
-          <div className="segmented" role="radiogroup" aria-label={t.language}>
-            {LANGS.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                role="radio"
-                aria-checked={settings.language === item.value}
-                className={settings.language === item.value ? 'active' : ''}
-                onClick={() => void pickLanguage(item.value)}
-                disabled={!loaded}
-              >
-                {t[item.key]}
-              </button>
-            ))}
+        <div className="settings-body">
+          <div className="settings-section">
+            <div className="settings-section-title">{t.theme}</div>
+            <div className="segmented" role="radiogroup" aria-label={t.theme}>
+              {THEMES.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={settings.theme === item.value}
+                  className={settings.theme === item.value ? 'active' : ''}
+                  onClick={() => void pickTheme(item.value)}
+                  disabled={!loaded}
+                >
+                  {t[item.key]}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
 
-        <label className="settings-row">
-          <span className="settings-label">
-            {t.notifications}
-            <span className="settings-hint">{t.notificationsHint}</span>
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings.notificationsEnabled}
-            aria-label={t.notifications}
-            className={`toggle ${settings.notificationsEnabled ? 'on' : ''}`}
-            onClick={() => void toggleNotifications()}
-            disabled={!loaded}
-          >
-            <span className="toggle-knob" />
-          </button>
-        </label>
-
-        <label className="settings-row">
-          <span className="settings-label">
-            {t.vpsAutoConnect}
-            <span className="settings-hint">{t.vpsAutoConnectHint}</span>
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={vps.autoConnect}
-            aria-label={t.vpsAutoConnect}
-            className={`toggle ${vps.autoConnect ? 'on' : ''}`}
-            onClick={() => void toggleVpsAutoConnect()}
-            disabled={!loaded}
-          >
-            <span className="toggle-knob" />
-          </button>
-        </label>
-
-        <VpsSettingsSection
-          vps={vps}
-          statuses={vpsStatuses}
-          accounts={accounts}
-          onVps={onVps}
-          onStatuses={onStatuses}
-        />
-
-        <BackupSection
-          onRestored={() => {
-            window.muse.getSettings().then(setSettings).catch(() => undefined)
-            window.muse.getVps().then(onVps).catch(() => undefined)
-            onStatuses()
-          }}
-        />
-
-        <div className="settings-section about-section">
-          <div className="settings-section-title">{t.about}</div>
-          <div className="about-name">
-            Musecore <span className="about-version">v{version || '-'}</span>
+          <div className="settings-section">
+            <div className="settings-section-title">{t.language}</div>
+            <div className="segmented" role="radiogroup" aria-label={t.language}>
+              {LANGS.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={settings.language === item.value}
+                  className={settings.language === item.value ? 'active' : ''}
+                  onClick={() => void pickLanguage(item.value)}
+                  disabled={!loaded}
+                >
+                  {t[item.key]}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="about-desc">{t.aboutDesc}</div>
-          <button
-            type="button"
-            className="about-link"
-            onClick={() => void window.muse.openExternal('https://github.com/noobicore/muse-core')}
-          >
-            {t.aboutRepo} ↗
-          </button>
+
+          <label className="settings-row">
+            <span className="settings-label">
+              {t.notifications}
+              <span className="settings-hint">{t.notificationsHint}</span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.notificationsEnabled}
+              aria-label={t.notifications}
+              className={`toggle ${settings.notificationsEnabled ? 'on' : ''}`}
+              onClick={() => void toggleNotifications()}
+              disabled={!loaded}
+            >
+              <span className="toggle-knob" />
+            </button>
+          </label>
+
+          <label className="settings-row">
+            <span className="settings-label">
+              {t.vpsAutoConnect}
+              <span className="settings-hint">{t.vpsAutoConnectHint}</span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={vps.autoConnect}
+              aria-label={t.vpsAutoConnect}
+              className={`toggle ${vps.autoConnect ? 'on' : ''}`}
+              onClick={() => void toggleVpsAutoConnect()}
+              disabled={!loaded}
+            >
+              <span className="toggle-knob" />
+            </button>
+          </label>
+
+          <VpsSettingsSection
+            vps={vps}
+            statuses={vpsStatuses}
+            accounts={accounts}
+            onVps={onVps}
+            onStatuses={onStatuses}
+          />
+
+          <div className="settings-section about-section">
+            <div className="settings-section-title">{t.about}</div>
+            <div className="about-name">
+              Musecore <span className="about-version">v{version || '-'}</span>
+            </div>
+            <div className="about-desc">{t.aboutDesc}</div>
+            <button
+              type="button"
+              className="about-link"
+              onClick={() => void window.muse.openExternal('https://github.com/noobicore/muse-core')}
+            >
+              {t.aboutRepo} ↗
+            </button>
+          </div>
         </div>
 
         <div className="modal-actions">

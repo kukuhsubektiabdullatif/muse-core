@@ -438,6 +438,47 @@ pub fn encrypt_backup(password: &str, payload: &BackupPayload) -> Result<Vec<u8>
     Ok(out)
 }
 
+/// Info from the unencrypted header, read before asking for the password.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupFileInfo {
+    pub version: u32,
+    pub created_at: String,
+}
+
+/// Validates the header of a backup file without decrypting the payload, so
+/// the UI can reject a wrong file before asking for a password.
+pub fn inspect_file(bytes: &[u8]) -> Result<BackupFileInfo, String> {
+    let bad = || "File backup rusak atau tidak lengkap.".to_string();
+    if bytes.len() < MAGIC.len() + 4 || !bytes.starts_with(MAGIC) {
+        return Err("File ini bukan backup Musecore.".into());
+    }
+    let mut pos = MAGIC.len();
+    let len = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+    pos += 4;
+    if len == 0 || pos + len > bytes.len() {
+        return Err(bad());
+    }
+    let header_bytes = &bytes[pos..pos + len];
+    let header: Header = serde_json::from_slice(header_bytes).map_err(|_| bad())?;
+    if header.format != "musecore-backup" || header.version != 1 || header.kdf != "PBKDF2-SHA256" {
+        return Err("Versi backup tidak didukung.".into());
+    }
+    if header.iterations == 0 || header.iterations > 10_000_000 {
+        return Err(bad());
+    }
+    let salt = b64_decode(&header.salt).ok_or_else(bad)?;
+    let nonce = b64_decode(&header.nonce).ok_or_else(bad)?;
+    if salt.len() != SALT_LEN || nonce.len() != NONCE_LEN {
+        return Err(bad());
+    }
+    // Ciphertext must at least hold the 16-byte GCM tag.
+    if bytes.len() - (pos + len) < 16 {
+        return Err(bad());
+    }
+    Ok(BackupFileInfo { version: header.version, created_at: header.created_at })
+}
+
 /// Decrypts `.musecorebackup` bytes. A wrong password or a tampered file is
 /// reported as one clear error.
 pub fn decrypt_backup(password: &str, bytes: &[u8]) -> Result<BackupPayload, String> {
@@ -752,6 +793,13 @@ mod tests {
 
         // Too-short passwords are refused.
         assert!(encrypt_backup("pendek", &payload).is_err());
+
+        // Header inspection works without the password and rejects non-backups.
+        let info = inspect_file(&bytes).unwrap();
+        assert_eq!(info.version, 1);
+        assert!(inspect_file(b"bukan backup").is_err());
+        assert!(inspect_file(&bytes[..bytes.len() - 1]).is_ok());
+        assert!(inspect_file(&bytes[..MAGIC.len() + 4]).is_err());
     }
 
     #[test]

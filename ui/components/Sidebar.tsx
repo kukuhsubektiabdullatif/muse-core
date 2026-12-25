@@ -9,6 +9,8 @@ type Props = {
   /** Open (or focus) an account's Muse tab from the sidebar account list. */
   onShow: (id: string) => void
   onOpenSettings: () => void
+  /** Popup Backup & restore (same hamburger menu, below Settings). */
+  onOpenBackup: () => void
   /** Dashboard screen (slot akun, fitur #3), docked like the proxy pool/VPS. */
   onOpenSlot: () => void
   onOpenProxyPool: () => void
@@ -22,6 +24,7 @@ export function Sidebar({
   activeId,
   onShow,
   onOpenSettings,
+  onOpenBackup,
   onOpenProxyPool,
   onOpenVps,
   onOpenSlot,
@@ -47,7 +50,7 @@ export function Sidebar({
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
-        <SidebarMenu onOpenSettings={onOpenSettings} />
+        <SidebarMenu onOpenSettings={onOpenSettings} onOpenBackup={onOpenBackup} />
       </div>
 
       <nav className="sidebar-nav">
@@ -227,9 +230,16 @@ function SidebarVersion(): JSX.Element {
 
 /**
  * Hamburger menu at the top-left of the sidebar. Holds app-level actions
- * (currently Settings). Closes on outside click, Escape, or item selection.
+ * (Settings and Backup & restore). Closes on outside click, Escape, or item
+ * selection.
  */
-function SidebarMenu({ onOpenSettings }: { onOpenSettings: () => void }): JSX.Element {
+function SidebarMenu({
+  onOpenSettings,
+  onOpenBackup
+}: {
+  onOpenSettings: () => void
+  onOpenBackup: () => void
+}): JSX.Element {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -283,6 +293,17 @@ function SidebarMenu({ onOpenSettings }: { onOpenSettings: () => void }): JSX.El
             }}
           >
             {t.settings}
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false)
+              onOpenBackup()
+            }}
+          >
+            {t.backupTitle}
           </button>
         </div>
       )}
