@@ -665,14 +665,6 @@ export function SlotPanel({
             >
               {usageBusy ? t.usageRefreshing : t.usageRefresh}
             </button>
-            <button
-              type="button"
-              className="pool-import-toggle"
-              title={t.slotRegisterHint}
-              onClick={() => void window.muse.openExternal('https://muse.ai/join')}
-            >
-              {t.slotRegister}
-            </button>
           </div>
 
           {filtered.length === 0 ? (
