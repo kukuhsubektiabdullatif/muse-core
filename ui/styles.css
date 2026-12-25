@@ -104,8 +104,8 @@ body {
   -webkit-app-region: drag;
 }
 
-/* Collapsed sidebar = icon rail: labels, counts and account list are hidden;
-   icons stay visible and the buttons stay clickable. */
+/* Collapsed sidebar = icon rail: labels and counts are hidden; icons stay
+   visible and the buttons stay clickable. */
 .app.sidebar-collapsed .sidebar-header {
   padding: 12px 0 8px;
   justify-content: center;
@@ -122,16 +122,10 @@ body {
   position: relative;
   overflow: visible;
 }
-.app.sidebar-collapsed .sidebar-acc-btn .sidebar-acc-name {
-  display: none;
-}
 .app.sidebar-collapsed .sidebar-nav .proxy-pool-btn svg {
   width: 17px;
   height: 17px;
 }
-.app.sidebar-collapsed .sidebar-acc-btn .sidebar-acc-chevron,
-.app.sidebar-collapsed .sidebar-acc-count,
-.app.sidebar-collapsed .sidebar-acc-list,
 .app.sidebar-collapsed .sidebar-version,
 .app.sidebar-collapsed .update-badge {
   display: none;
@@ -3176,147 +3170,6 @@ html.views-hidden .slot-panel {
   text-align: right;
 }
 
-
-/* ---------- Sidebar account list (expands in-flow under the Account button) ---------- */
-.sidebar-acc-btn {
-  justify-content: flex-start;
-  gap: 9px;
-  position: relative;
-}
-.sidebar-acc-btn .sidebar-acc-chevron {
-  margin-left: auto;
-  transition: transform 0.15s ease;
-  color: var(--text-dim);
-}
-.sidebar-acc-btn.open .sidebar-acc-chevron {
-  transform: rotate(180deg);
-}
-.sidebar-acc-count {
-  font-size: 10.5px;
-  font-weight: 600;
-  min-width: 18px;
-  padding: 1px 5px;
-  border-radius: 9px;
-  background: var(--hover-strong);
-  color: var(--text-dim);
-  text-align: center;
-}
-.sidebar-acc-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin: 0 10px 4px;
-  padding: 4px 4px 4px 22px;
-  border-left: 1px solid var(--sidebar-border);
-  max-height: 46vh;
-  overflow-y: auto;
-}
-.sidebar-acc-empty {
-  padding: 6px 6px;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--text-dim);
-}
-.sidebar-acc-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 4px 6px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text);
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.1s ease;
-}
-.sidebar-acc-item:hover {
-  background: var(--hover-strong);
-}
-.sidebar-acc-item.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.sidebar-acc-item.asleep {
-  opacity: 0.6;
-}
-.sidebar-acc-avatar {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  color: #fff;
-  font-size: 10.5px;
-  font-weight: 700;
-  overflow: visible;
-}
-.sidebar-acc-avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 50%;
-}
-.sidebar-acc-unread {
-  position: absolute;
-  top: -4px;
-  right: -5px;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
-  box-sizing: border-box;
-  border-radius: 7px;
-  background: #e5484d;
-  color: #fff;
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 14px;
-  text-align: center;
-  border: 1.5px solid var(--sidebar-bg);
-  pointer-events: none;
-}
-.sidebar-acc-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.sidebar-acc-dot {
-  flex: 0 0 7px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-.sidebar-acc-dot.on { background: var(--status-on); }
-.sidebar-acc-dot.off { background: var(--status-off); }
-.sidebar-acc-dot.sleep { background: var(--text-dim); opacity: 0.7; }
-
-/* Account search box inside the sidebar account list */
-.sidebar-acc-search {
-  padding: 0 2px 4px;
-}
-.sidebar-acc-search-input {
-  width: 100%;
-  box-sizing: border-box;
-  background: var(--input-bg);
-  border: 1px solid var(--sidebar-border);
-  border-radius: 7px;
-  color: var(--text);
-  font-family: inherit;
-  font-size: 12px;
-  padding: 5px 8px;
-  outline: none;
-}
-.sidebar-acc-search-input:focus {
-  border-color: var(--accent);
-}
 
 /* ---------- Usage status on account cards (fitur usage) ---------- */
 .slot-usage {

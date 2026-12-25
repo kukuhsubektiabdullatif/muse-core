@@ -369,9 +369,6 @@ export type Dict = {
   // Slot akun (fitur #3)
   slotTitle: string
   navDashboard: string
-  accountList: string
-  accountSearchPlaceholder: string
-  accountSearchNoMatch: string
   slotSearchPlaceholder: string
   slotFilterStatus: string
   slotViewMode: string
@@ -379,7 +376,6 @@ export type Dict = {
   slotViewList: string
   slotRegister: string
   slotRegisterHint: string
-  accountDropdown: string
   slotNoMatch: string
   slotStatusAktif: string
   slotStatusWaitlist: string
@@ -533,7 +529,7 @@ const id: Dict = {
   noAccounts: 'Belum ada akun. Tambahkan akun pertama Anda.',
   addAccount: 'Tambah akun',
   adding: 'Menambah…',
-  proxyPool: 'Proxy pool',
+  proxyPool: 'Pool proxy',
   addProxy: 'Tambah proxy',
   testProxy: 'Tes',
   probing: 'Menguji…',
@@ -583,12 +579,12 @@ const id: Dict = {
   probeFail: (n) => `${n} gagal`,
   failedCount: (n) => `gagal ${n}x`,
   connection: 'Koneksi',
-  viaProxy: 'lewat proxy pool',
+  viaProxy: 'lewat pool proxy',
   directConnection: 'langsung (tanpa proxy)',
   popupProxy: 'Proxy',
   popupDirect: 'Tanpa proxy (langsung)',
   popupPickHint: 'Pilih proxy dari pool, lalu kunci bila akun ini harus tetap di IP itu.',
-  popupPoolEmpty: 'Pool proxy masih kosong.\nTambahkan proxy di panel Proxy pool.',
+  popupPoolEmpty: 'Pool proxy masih kosong.\nTambahkan proxy di panel Pool proxy.',
   popupLock: 'Kunci IP',
   popupLockHint: 'Proxy terkunci untuk akun ini; tidak ditawarkan ke akun lain.',
   popupCountry: 'Negara',
@@ -614,8 +610,8 @@ const id: Dict = {
   chipDirect: 'Langsung',
   popupDirectBtn: 'Koneksi langsung',
   changeVpsSelect: 'VPS untuk akun ini',
-  changeVpsNone: 'Tanpa VPS (proxy pool / langsung)',
-  changeVpsWins: 'Akun ini keluar lewat VPS saat tunnel profilnya tersambung; kalau belum, akun memakai proxy pool / koneksi langsung.',
+  changeVpsNone: 'Tanpa VPS (pool proxy / langsung)',
+  changeVpsWins: 'Akun ini keluar lewat VPS saat tunnel profilnya tersambung; kalau belum, akun memakai pool proxy / koneksi langsung.',
   changeVpsConnect: 'Sambungkan VPS',
   vpsRouteLabel: 'Rute VPS',
   nextWithoutProxyVps: 'Lanjut tanpa proxy/VPS',
@@ -624,7 +620,7 @@ const id: Dict = {
   changeIpConnectingVps: (name) => `Menyambungkan VPS ${name}...`,
   changeIpApplying: 'Mengganti IP dan mengecek koneksi...',
   popupProxyOff: 'Koneksi langsung (tanpa proxy)',
-  popupProxyOffHint: 'Toggle proxy mati: akun ini tidak memakai proxy pool.',
+  popupProxyOffHint: 'Toggle proxy mati: akun ini tidak memakai pool proxy.',
   routeCheckTitle: 'Cek koneksi sebelum buka Muse',
   routeCheckSub: 'Konfirmasi IP keluar, lokasi, dan zona waktu akun ini:',
   routeCheckChecking: 'Mengecek IP keluar, lokasi, dan zona waktu lewat rute akun...',
@@ -633,7 +629,7 @@ const id: Dict = {
   routeCheckTimezone: 'Zona waktu',
   routeCheckRoute: 'Rute',
   routeCheckRouteVps: 'VPS',
-  routeCheckRouteProxy: 'Proxy pool',
+  routeCheckRouteProxy: 'Pool proxy',
   routeCheckRouteDirect: 'Langsung (direct)',
   routeCheckPcClock: 'Jam PC ini (belum ada negara rute)',
   routeCheckRetry: 'Cek ulang',
@@ -643,7 +639,7 @@ const id: Dict = {
   routeCheckError: 'Gagal mengecek IP keluar lewat rute ini. Coba cek ulang atau ganti rute.',
   routeCheckFailed: 'Gagal mengecek rute',
   routeCheckTimezoneHint: 'Zona waktu yang dipakai halaman Muse akun ini.',
-  changeVpsOff: 'Belum tersambung - akun ini memakai proxy pool / koneksi langsung.',
+  changeVpsOff: 'Belum tersambung - akun ini memakai pool proxy / koneksi langsung.',
   changeVpsEmpty: 'Belum ada profil VPS. Tambahkan di panel VPS.',
   changeVpsPick: 'Pilih profil VPS dulu untuk menyambungkan.',
   changeVpsAssign: 'Terapkan VPS',
@@ -832,11 +828,11 @@ const id: Dict = {
   vpsReconnect: 'Sambung ulang',
   vpsDisconnectFirst: 'Putuskan koneksi terlebih dahulu untuk mengubah profil atau mode wajib VPS.',
   vpsError: 'Gagal',
-  vpsCleared: 'Tunnel diputus; akun kembali ke proxy pool / langsung.',
+  vpsCleared: 'Tunnel diputus; akun kembali ke pool proxy / langsung.',
   vpsClear: 'Putuskan tunnel & bersihkan proxy',
-  vpsClearHint: 'Memutus semua tunnel VPS dan mengembalikan akun ke rute proxy pool / langsung.',
+  vpsClearHint: 'Memutus semua tunnel VPS dan mengembalikan akun ke rute pool proxy / langsung.',
   vpsClearConfirmTitle: 'Putuskan tunnel & bersihkan rute proxy?',
-  vpsClearConfirmMessage: 'Semua tunnel VPS dihentikan dan tiap akun kembali ke proxy pool masing-masing atau koneksi langsung.',
+  vpsClearConfirmMessage: 'Semua tunnel VPS dihentikan dan tiap akun kembali ke pool proxy masing-masing atau koneksi langsung.',
   vpsClearSecretHint: 'Menghapus password VPS terenkripsi milik profil terpilih.',
   vpsDelete: 'Hapus profil',
   vpsDeleteProfile: 'Hapus profil',
@@ -879,11 +875,7 @@ const id: Dict = {
   tzSourceNoCountry: 'negara VPS belum terdeteksi',
   vpsCountryAutoHint: 'Terdeteksi otomatis dari IP keluar VPS. Isi manual untuk mengunci negaranya.',
   slotTitle: 'Akun',
-  navDashboard: 'Dashboard',
-  accountList: 'Account',
-  accountSearchPlaceholder: 'Cari akun…',
-  accountSearchNoMatch: 'Akun tidak ditemukan.',
-  accountDropdown: 'Tampilkan / sembunyikan daftar akun',
+  navDashboard: 'Akun',
   slotSearchPlaceholder: 'Cari akun… (Ctrl+F)',
   slotFilterStatus: 'Filter status',
   slotViewMode: 'Tampilan',
@@ -904,13 +896,13 @@ const id: Dict = {
   slotFocalOff: 'Pemantauan akun dilepas.',
   slotFocalOnLabel: 'Sedang dipantau',
   slotFocalOffLabel: 'Pantau akun',
-  slotViaProxy: 'lewat proxy pool',
+  slotViaProxy: 'lewat pool proxy',
   slotViaDirect: 'langsung',
   slotPhoto: 'Foto kustom',
   slotPhotoPick: 'Pilih foto',
   slotPhotoReplace: 'Ganti foto',
   slotPhotoRemove: 'Hapus foto',
-  slotPhotoHint: 'JPEG maksimal 256 KB. Foto ini menggantikan avatar akun di sidebar.',
+  slotPhotoHint: 'JPEG maksimal 256 KB. Foto ini menggantikan avatar akun di tab dan daftar akun.',
   slotPhotoSaved: 'Foto kustom disimpan.',
   slotPhotoRemoved: 'Foto kustom dihapus.',
   slotPhotoInvalid: 'Foto tidak bisa dipakai. Unggah JPEG maksimal 256 KB.',
@@ -1421,12 +1413,8 @@ const en: Dict = {
   tzSourceCurrent: 'Automatic from the account\'s current route',
   tzSourceNoCountry: 'VPS country not detected yet',
   vpsCountryAutoHint: 'Detected automatically from the VPS exit IP. Type a value to pin the country.',
-  slotTitle: 'Akun',
-  navDashboard: 'Dashboard',
-  accountList: 'Account',
-  accountSearchPlaceholder: 'Search accounts…',
-  accountSearchNoMatch: 'No accounts found.',
-  accountDropdown: 'Show / hide the account list',
+  slotTitle: 'Accounts',
+  navDashboard: 'Accounts',
   slotSearchPlaceholder: 'Search accounts… (Ctrl+F)',
   slotFilterStatus: 'Status filter',
   slotViewMode: 'View',
@@ -1453,7 +1441,7 @@ const en: Dict = {
   slotPhotoPick: 'Pick photo',
   slotPhotoReplace: 'Replace photo',
   slotPhotoRemove: 'Remove photo',
-  slotPhotoHint: 'JPEG up to 256 KB. Replaces the account avatar in the sidebar.',
+  slotPhotoHint: 'JPEG up to 256 KB. Replaces the account avatar in tabs and the account list.',
   slotPhotoSaved: 'Custom photo saved.',
   slotPhotoRemoved: 'Custom photo removed.',
   slotPhotoInvalid: 'That photo could not be used. Pick a JPEG up to 256 KB.',

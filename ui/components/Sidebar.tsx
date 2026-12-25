@@ -1,30 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Account, UpdateStatus } from '../types'
+import type { UpdateStatus } from '../types'
 import { useI18n } from '../I18nContext'
-import { avatarColorHex, avatarImage, initialOf } from '../avatar'
 
 type Props = {
-  accounts: Account[]
-  activeId: string | null
-  /** Open (or focus) an account's Muse tab from the sidebar account list. */
-  onShow: (id: string) => void
   onOpenSettings: () => void
   /** Popup Backup & restore (same hamburger menu, below Settings). */
   onOpenBackup: () => void
-  /** Dashboard screen (slot akun, fitur #3), docked like the proxy pool/VPS. */
+  /** Account screen (slot akun, fitur #3), docked like the proxy pool/VPS. */
   onOpenSlot: () => void
   onOpenProxyPool: () => void
   onOpenVps: () => void
-  /** Tab "Skill": katalog prompt siap tempel untuk chat Muse. */
+  /** Tab "Skill Library": katalog prompt siap tempel untuk chat Muse. */
   onOpenSkill: () => void
   /** Tunnel is online for the VPS screen's nav indicator. */
   vpsOnline: boolean
 }
 
 export function Sidebar({
-  accounts,
-  activeId,
-  onShow,
   onOpenSettings,
   onOpenBackup,
   onOpenProxyPool,
@@ -34,21 +26,6 @@ export function Sidebar({
   vpsOnline
 }: Props): JSX.Element {
   const { t } = useI18n()
-  /** In-flow account list under the "Account" button (expands the nav). */
-  const [accOpen, setAccOpen] = useState(false)
-  /** Search text in the account list (filters by account name / id). */
-  const [accSearch, setAccSearch] = useState('')
-  const accQuery = accSearch.trim().toLowerCase()
-  const accRows = accQuery
-    ? accounts.filter(
-        (a) => a.label.toLowerCase().includes(accQuery) || a.id.toLowerCase().includes(accQuery)
-      )
-    : accounts
-
-  const closeAcc = (): void => {
-    setAccOpen(false)
-    setAccSearch('')
-  }
 
   return (
     <aside className="sidebar">
@@ -62,10 +39,7 @@ export function Sidebar({
           className="proxy-pool-btn slot-nav-btn"
           title={t.navDashboard}
           aria-label={t.navDashboard}
-          onClick={() => {
-            closeAcc()
-            onOpenSlot()
-          }}
+          onClick={onOpenSlot}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
@@ -78,109 +52,20 @@ export function Sidebar({
 
         <button
           type="button"
-          className={`proxy-pool-btn sidebar-acc-btn ${accOpen ? 'open' : ''}`}
-          title={t.accountDropdown}
-          aria-expanded={accOpen}
-          aria-controls="sidebar-acc-list"
-          onClick={() => (accOpen ? closeAcc() : setAccOpen(true))}
+          className="proxy-pool-btn skill-nav-btn"
+          title={t.skillTitle}
+          aria-label={t.skillTitle}
+          onClick={onOpenSkill}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="8.2" r="3.4" stroke="currentColor" strokeWidth="1.6" />
             <path
-              d="M5 19.2c.7-3.2 3.5-5.2 7-5.2s6.3 2 7 5.2"
+              d="M12 6.5Q9.5 4.5 3 4.5v13q6.5 0 9 2 2.5-2 9-2v-13q-6.5 0-9 2zM12 6.5v13"
               stroke="currentColor"
               strokeWidth="1.6"
-              strokeLinecap="round"
+              strokeLinejoin="round"
             />
           </svg>
-          {t.accountList}
-          <span className="sidebar-acc-count">{accounts.length}</span>
-          <svg className="sidebar-acc-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-
-        {accOpen && (
-          <div className="sidebar-acc-list" id="sidebar-acc-list" role="menu">
-            <div className="sidebar-acc-search">
-              <input
-                type="search"
-                className="sidebar-acc-search-input"
-                placeholder={t.accountSearchPlaceholder}
-                aria-label={t.accountSearchPlaceholder}
-                value={accSearch}
-                autoFocus
-                onChange={(e) => setAccSearch(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.stopPropagation()
-                    closeAcc()
-                  }
-                }}
-              />
-            </div>
-            {accounts.length === 0 ? (
-              <div className="sidebar-acc-empty">{t.noAccounts}</div>
-            ) : accRows.length === 0 ? (
-              <div className="sidebar-acc-empty">{t.accountSearchNoMatch}</div>
-            ) : (
-              accRows.map((account) => {
-                const image = avatarImage(account)
-                const statusText = account.asleep
-                  ? t.asleepStatus
-                  : account.loggedIn
-                    ? t.statusLoggedIn
-                    : t.statusLoggedOut
-                return (
-                  <button
-                    key={account.id}
-                    type="button"
-                    role="menuitem"
-                    className={`sidebar-acc-item ${account.id === activeId ? 'active' : ''} ${account.asleep ? 'asleep' : ''}`}
-                    title={`${account.label} — ${statusText}`}
-                    onClick={() => {
-                      closeAcc()
-                      onShow(account.id)
-                    }}
-                  >
-                    <span
-                      className="sidebar-acc-avatar"
-                      style={{ background: avatarColorHex(account.avatarColor) }}
-                    >
-                      {image ? <img src={image} alt="" /> : <span>{initialOf(account.label)}</span>}
-                      {account.unread > 0 ? (
-                        <span className="sidebar-acc-unread">{account.unread > 99 ? '99+' : account.unread}</span>
-                      ) : null}
-                    </span>
-                    <span className="sidebar-acc-name">{account.label}</span>
-                    <span
-                      className={`sidebar-acc-dot ${account.asleep ? 'sleep' : account.loggedIn ? 'on' : 'off'}`}
-                      title={statusText}
-                    />
-                  </button>
-                )
-              })
-            )}
-          </div>
-        )}
-
-        <button
-          type="button"
-          className="proxy-pool-btn"
-          title={t.proxyPool}
-          aria-label={t.proxyPool}
-          onClick={() => {
-            closeAcc()
-            onOpenProxyPool()
-          }}
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <rect x="3.5" y="4.5" width="17" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
-            <rect x="3.5" y="13.5" width="17" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
-            <circle cx="7.2" cy="8" r="1" fill="currentColor" />
-            <circle cx="7.2" cy="17" r="1" fill="currentColor" />
-          </svg>
-          {t.proxyPool}
+          {t.skillTitle}
         </button>
 
         <button
@@ -188,10 +73,7 @@ export function Sidebar({
           className={`proxy-pool-btn vps-nav-btn ${vpsOnline ? 'online' : ''}`}
           title={t.vpsTitle}
           aria-label={t.vpsTitle}
-          onClick={() => {
-            closeAcc()
-            onOpenVps()
-          }}
+          onClick={onOpenVps}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path
@@ -208,23 +90,18 @@ export function Sidebar({
 
         <button
           type="button"
-          className="proxy-pool-btn skill-nav-btn"
-          title={t.skillTitle}
-          aria-label={t.skillTitle}
-          onClick={() => {
-            closeAcc()
-            onOpenSkill()
-          }}
+          className="proxy-pool-btn"
+          title={t.proxyPool}
+          aria-label={t.proxyPool}
+          onClick={onOpenProxyPool}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M12 6.5Q9.5 4.5 3 4.5v13q6.5 0 9 2 2.5-2 9-2v-13q-6.5 0-9 2zM12 6.5v13"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinejoin="round"
-            />
+            <rect x="3.5" y="4.5" width="17" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+            <rect x="3.5" y="13.5" width="17" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+            <circle cx="7.2" cy="8" r="1" fill="currentColor" />
+            <circle cx="7.2" cy="17" r="1" fill="currentColor" />
           </svg>
-          {t.skillTitle}
+          {t.proxyPool}
         </button>
       </nav>
 
