@@ -389,6 +389,7 @@ export type Dict = {
   slotFocalOffLabel: string
   slotViaProxy: string
   slotViaDirect: string
+  slotViaVps: string
   slotPhoto: string
   slotPhotoPick: string
   slotPhotoReplace: string
@@ -894,6 +895,7 @@ const id: Dict = {
   slotFocalOffLabel: 'Pantau akun',
   slotViaProxy: 'lewat pool proxy',
   slotViaDirect: 'langsung',
+  slotViaVps: 'lewat VPS',
   slotPhoto: 'Foto kustom',
   slotPhotoPick: 'Pilih foto',
   slotPhotoReplace: 'Ganti foto',
@@ -1431,6 +1433,7 @@ const en: Dict = {
   slotFocalOffLabel: 'Monitor account',
   slotViaProxy: 'via proxy pool',
   slotViaDirect: 'direct',
+  slotViaVps: 'via VPS',
   slotPhoto: 'Custom photo',
   slotPhotoPick: 'Pick photo',
   slotPhotoReplace: 'Replace photo',

@@ -152,6 +152,13 @@ export function SlotPanel({
     return vps.profiles.find((p) => p.id === id)?.name ?? id
   }
 
+  /** Effective route label, same priority as `route::choose_route`:
+   *  VPS tunnel online → VPS; otherwise pool proxy; otherwise direct. */
+  const connectionLabel = (account: Account): string => {
+    if (account.vpsId && vpsStatuses[account.vpsId]?.state === 'online') return t.slotViaVps
+    return account.proxyId ? t.slotViaProxy : t.slotViaDirect
+  }
+
   // Follow the selected account's VPS binding in the detail slash editor.
   useEffect(() => {
     if (!selected) return
@@ -732,7 +739,7 @@ export function SlotPanel({
                         <div className="slot-session-row">
                           <span className="slot-session-label">{t.slotPoolRoute}</span>
                           <span className="slot-session-value">
-                            {account.proxyId ? t.slotViaProxy : t.slotViaDirect}
+                            {connectionLabel(account)}
                           </span>
                         </div>
                         <div className="slot-session-row">
@@ -802,7 +809,7 @@ export function SlotPanel({
                         ? `${account.usage.usedLabel || `${Math.round(account.usage.percentUsed)}%`}${account.usage.quotaStatus === 'EXHAUSTED' ? ` ${t.usageExhausted}` : ''}`
                         : '—'}
                     </span>
-                    <span className="slot-row-route">{account.proxyId ? t.slotViaProxy : t.slotViaDirect}</span>
+                    <span className="slot-row-route">{connectionLabel(account)}</span>
                     <button
                       type="button"
                       className={`slot-star-btn ${account.focal ? 'on' : ''}`}
@@ -1170,7 +1177,7 @@ export function SlotPanel({
               </div>
               <div className="slot-info-row">
                 <span className="slot-info-label">{t.slotPoolRoute}</span>
-                <span>{selected.proxyId ? t.slotViaProxy : t.slotViaDirect}</span>
+                <span>{connectionLabel(selected)}</span>
               </div>
               <div className="slot-info-row">
                 <span className="slot-info-label">{t.usageTitle}</span>

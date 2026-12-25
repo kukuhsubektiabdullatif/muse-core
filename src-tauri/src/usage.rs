@@ -39,7 +39,7 @@ const FRESH_FOR_SECS: i64 = 600;
 const SCAN_SCRIPT: &str = r#"(async () => {
   try {
     if (location.hostname !== 'muse.ai') return JSON.stringify({ ok: false, error: 'not muse' });
-    let action = window.__museUsageAction || null;
+    let action = window.__museUsageActionV2 || null;
     if (!action) {
       const urls = Array.from(new Set(
         Array.from(document.scripts).map(s => s.src).filter(Boolean)
@@ -50,13 +50,17 @@ const SCAN_SCRIPT: &str = r#"(async () => {
           const text = await (await fetch(src)).text();
           const i = text.indexOf('fetchSubscriptionAction');
           if (i < 0) continue;
-          const around = text.slice(Math.max(0, i - 400), i + 100);
-          const m = around.match(/"([0-9a-f]{30,})"/);
-          if (m) { action = m[1]; break; }
+          // The chunk registers several server actions side by side
+          // (createServerReference("<id>", ..., "<name>")); take the id right
+          // before THIS name, not the first one in the slice (which can belong
+          // to the previous action, e.g. startSurveyAction).
+          const before = text.slice(Math.max(0, i - 200), i);
+          const ids = before.match(/"[0-9a-f]{30,}"/g);
+          if (ids && ids.length) { action = ids[ids.length - 1].slice(1, -1); break; }
         } catch {}
       }
       if (!action) return JSON.stringify({ ok: false, error: 'action id tidak ditemukan' });
-      window.__museUsageAction = action;
+      window.__museUsageActionV2 = action;
     }
     const tree = JSON.stringify(["", { children: ["(authenticated)", { children: ["(shell)", { children: [["path", "", "oc", null], { children: ["__PAGE__", {}, null, null, 0] }, null, null, 0] }, null, null, 0] }, null, null, 0] }, null, null, 0]);
     const res = await fetch('/', {
@@ -71,7 +75,7 @@ const SCAN_SCRIPT: &str = r#"(async () => {
     });
     const text = await res.text();
     if (!res.ok) {
-      window.__museUsageAction = null;
+      window.__museUsageActionV2 = null;
       return JSON.stringify({ ok: false, error: 'HTTP ' + res.status });
     }
     return JSON.stringify({ ok: true, body: text });
@@ -180,7 +184,12 @@ async fn scan_view(view: &tauri::Webview) -> Result<AccountUsage, String> {
         if sent.is_err() {
             return Err("with_webview gagal".into());
         }
-        let raw = rx.await.unwrap_or_default();
+        // A closed view may never answer the CDP call; don't let the scan
+        // (and the global `refreshing` flag) hang forever.
+        let raw = match tokio::time::timeout(Duration::from_secs(15), rx).await {
+            Ok(Ok(raw)) => raw,
+            _ => String::new(),
+        };
         decode_eval(&raw)
     }
     #[cfg(not(windows))]
@@ -251,7 +260,6 @@ async fn scan_and_store(app: &AppHandle, account_id: &str, view: &tauri::Webview
         return;
     }
     let resp = scan_view(view).await;
-    refreshing().store(false, Ordering::SeqCst);
     if let Ok(usage) = resp {
         store_usage(app, account_id, usage);
         crate::notify_list_changed(app);
@@ -324,6 +332,24 @@ pub async fn refresh_if_stale(app: &AppHandle, account_id: &str, view: &tauri::W
         scan_and_store(app, account_id, view).await;
     }
     refreshing().store(false, Ordering::SeqCst);
+}
+
+/// Retries the usage scan a few times after a hidden monitor view loads, so an
+/// account that is only monitored (not open in a tab) gets its snapshot
+/// without waiting for the 5-minute background scheduler.
+pub fn schedule_monitor_scan(app: &AppHandle, account_id: &str, view: &tauri::Webview) {
+    let app = app.clone();
+    let account_id = account_id.to_string();
+    let view = view.clone();
+    tauri::async_runtime::spawn(async move {
+        for delay in [2000u64, 5000, 9000] {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            if app.get_webview(&format!("monitor-{account_id}")).is_none() {
+                return;
+            }
+            refresh_if_stale(&app, &account_id, &view).await;
+        }
+    });
 }
 
 /// Age of an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) in seconds.

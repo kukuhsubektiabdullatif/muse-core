@@ -1227,9 +1227,16 @@ fn create_extra_view(app: &AppHandle, spec: &ExtraViewSpec) {
                 NewWindowResponse::Deny
             }
         })
-        .on_page_load(|view, payload| {
-            if matches!(payload.event(), PageLoadEvent::Started) {
-                crate::timezone::apply_for_view_label(&view);
+        .on_page_load({
+            // Hidden monitor views load Muse on their own: scan usage after the
+            // page is ready so accounts that are only monitored still show usage.
+            let scan_account = spec.account_id.clone();
+            move |view, payload| {
+                if matches!(payload.event(), PageLoadEvent::Started) {
+                    crate::timezone::apply_for_view_label(&view);
+                } else if let Some(account_id) = &scan_account {
+                    crate::usage::schedule_monitor_scan(view.app_handle(), account_id, &view);
+                }
             }
         });
     if let Some(args) = &spec.args {

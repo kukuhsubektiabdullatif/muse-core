@@ -2803,10 +2803,12 @@ html.views-hidden .slot-panel {
   margin: 6px 0 12px;
 }
 .slot-detail-id {
+  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  align-items: flex-start;
 }
 .slot-detail-name {
   font-size: 15px;
@@ -2902,6 +2904,26 @@ html.views-hidden .slot-panel {
 .slot-info-row:last-child {
   border-bottom: none;
 }
+.slot-info-row .slot-info-label {
+  flex: 0 0 auto;
+}
+.slot-info-row > span:last-child {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+/* The shared .modal-hint has a negative top margin tuned for full-width
+   forms; inside the compact slot detail it pulled hints over the field above. */
+.slot-detail .modal-hint {
+  margin: 5px 0 0;
+  opacity: 1;
+}
+.slot-detail .slot-vps-editor .modal-hint {
+  margin-top: 5px;
+}
+.slot-detail .slot-detail-actions + .modal-hint {
+  margin-top: 6px;
+}
 .slot-vps-editor {
   margin-top: 6px;
   padding-top: 6px;
@@ -2951,6 +2973,10 @@ html.views-hidden .slot-panel {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
+}
+.slot-detail-actions .modal-btn {
+  padding: 7px 12px;
+  font-size: 12px;
 }
 .tab-avatar,
 .panel-avatar {
@@ -3403,7 +3429,8 @@ html.views-hidden .slot-panel {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
 }
 .tz-head .modal-field-label {
   margin-bottom: 0;
