@@ -619,6 +619,7 @@ export function App(): JSX.Element {
           onOpenSkill={toggleSkill}
           onOpenSlot={toggleSlot}
           vpsOnline={Object.values(vpsStatuses).some((st) => st.state === 'online')}
+          activePanel={slotOpen ? 'slot' : skillOpen ? 'skill' : vpsOpen ? 'vps' : poolOpen ? 'pool' : null}
         />
 
         {poolOpen && <ProxyPoolPanel onClose={() => setPoolOpen(false)} accounts={accounts} />}

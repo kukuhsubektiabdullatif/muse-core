@@ -14,6 +14,8 @@ type Props = {
   onOpenSkill: () => void
   /** Tunnel is online for the VPS screen's nav indicator. */
   vpsOnline: boolean
+  /** Docked panel currently open, highlighted in the nav. */
+  activePanel: 'slot' | 'skill' | 'vps' | 'pool' | null
 }
 
 export function Sidebar({
@@ -23,7 +25,8 @@ export function Sidebar({
   onOpenVps,
   onOpenSkill,
   onOpenSlot,
-  vpsOnline
+  vpsOnline,
+  activePanel
 }: Props): JSX.Element {
   const { t } = useI18n()
 
@@ -36,9 +39,10 @@ export function Sidebar({
       <nav className="sidebar-nav">
         <button
           type="button"
-          className="proxy-pool-btn slot-nav-btn"
+          className={`proxy-pool-btn slot-nav-btn ${activePanel === 'slot' ? 'active' : ''}`}
           title={t.navDashboard}
           aria-label={t.navDashboard}
+          aria-current={activePanel === 'slot' ? 'page' : undefined}
           onClick={onOpenSlot}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -52,9 +56,10 @@ export function Sidebar({
 
         <button
           type="button"
-          className="proxy-pool-btn skill-nav-btn"
+          className={`proxy-pool-btn skill-nav-btn ${activePanel === 'skill' ? 'active' : ''}`}
           title={t.skillTitle}
           aria-label={t.skillTitle}
+          aria-current={activePanel === 'skill' ? 'page' : undefined}
           onClick={onOpenSkill}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -70,9 +75,10 @@ export function Sidebar({
 
         <button
           type="button"
-          className={`proxy-pool-btn vps-nav-btn ${vpsOnline ? 'online' : ''}`}
+          className={`proxy-pool-btn vps-nav-btn ${vpsOnline ? 'online' : ''} ${activePanel === 'vps' ? 'active' : ''}`}
           title={t.vpsTitle}
           aria-label={t.vpsTitle}
+          aria-current={activePanel === 'vps' ? 'page' : undefined}
           onClick={onOpenVps}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -90,9 +96,10 @@ export function Sidebar({
 
         <button
           type="button"
-          className="proxy-pool-btn"
+          className={`proxy-pool-btn ${activePanel === 'pool' ? 'active' : ''}`}
           title={t.proxyPool}
           aria-label={t.proxyPool}
+          aria-current={activePanel === 'pool' ? 'page' : undefined}
           onClick={onOpenProxyPool}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">

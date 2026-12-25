@@ -237,6 +237,14 @@ body {
   border-color: var(--hover-strong);
 }
 
+/* Open panel in the sidebar nav (Akun / Skill Library / VPS / Pool proxy). */
+.proxy-pool-btn.active,
+.proxy-pool-btn.active:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 /* The docked panel shifts the native view: renderer chrome starts after it. */
 /* Panel is an overlay: it may cover the Muse view instead of shrinking it. */
 .proxy-pool-panel {
@@ -2455,6 +2463,13 @@ html.views-hidden .proxy-pool-panel {
   border-color: rgba(52, 211, 153, 0.45);
 }
 
+.proxy-pool-btn.vps-nav-btn.active,
+.proxy-pool-btn.vps-nav-btn.active:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 /* ---------- Slot akun (fitur #3) ---------- */
 .slot-panel {
   position: fixed;
@@ -2727,6 +2742,22 @@ html.views-hidden .slot-panel {
   color: var(--text-dim);
   white-space: nowrap;
 }
+.slot-card-email {
+  font-size: 11px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slot-row-email {
+  flex: 0 1 160px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .slot-row .slot-star-btn {
   position: static;
   flex: none;
@@ -2959,6 +2990,9 @@ html.views-hidden .slot-panel {
 }
 .sidebar-nav .proxy-pool-btn:hover svg {
   color: var(--text);
+}
+.sidebar-nav .proxy-pool-btn.active svg {
+  color: var(--accent);
 }
 .sidebar-fill {
   flex: 1 1 auto;

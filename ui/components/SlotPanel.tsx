@@ -691,6 +691,11 @@ export function SlotPanel({
                     {renderAvatar(account, 'lg')}
                     <div className="slot-card-main">
                       {renderName(account, 'slot-card-name')}
+                      {account.email ? (
+                        <div className="slot-card-email" title={account.email}>
+                          {account.email}
+                        </div>
+                      ) : null}
                       <div className="slot-card-badges">
                         <span className={`slot-status s-${status}`}>{statusLabel(status)}</span>
                         <span
@@ -777,6 +782,11 @@ export function SlotPanel({
                   >
                     {renderAvatar(account, 'sm')}
                     {renderName(account, 'slot-row-name')}
+                    {account.email ? (
+                      <span className="slot-row-email" title={account.email}>
+                        {account.email}
+                      </span>
+                    ) : null}
                     <span className={`slot-status s-${status}`}>{statusLabel(status)}</span>
                     <span className="slot-row-route" title={sessionLabel(account)}>
                       {sessionLabel(account)}
