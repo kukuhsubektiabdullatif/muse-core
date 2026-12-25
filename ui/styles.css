@@ -184,7 +184,9 @@ body {
   border: 1px solid var(--sidebar-border);
   border-radius: 10px;
   box-shadow: var(--shadow);
-  z-index: 50;
+  /* Above the toolbar/panels: when the sidebar is collapsed the dropdown
+     opens over the content area and must not be covered by them. */
+  z-index: 800;
 }
 
 .menu-item {
