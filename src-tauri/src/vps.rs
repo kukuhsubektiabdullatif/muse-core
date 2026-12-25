@@ -448,6 +448,11 @@ impl VpsStore {
         fs::rename(&tmp, &self.file)
     }
 
+    /// Raw stored state (backup export; secrets stay sealed here).
+    pub fn raw(&self) -> &VpsState {
+        &self.state
+    }
+
     pub fn view(&self) -> VpsStateView {
         VpsStateView {
             profiles: self.state.profiles.iter().map(view).collect(),

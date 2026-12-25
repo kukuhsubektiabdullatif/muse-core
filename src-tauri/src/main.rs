@@ -9,6 +9,7 @@
 //! monitor, the system tray and the React UI (`ui/`). Auto-update is off.
 
 mod accounts;
+mod backup;
 mod monitor;
 mod notifications;
 mod profile;
@@ -1425,7 +1426,13 @@ fn pick_file(app: &AppHandle, title: &str, filter: &str, default_name: &str, sav
     let title_w = wide(title);
     let filter_w = wide(filter);
     let default_w = wide(default_name);
-    let ext_w = wide("json");
+    // Default extension follows the suggested file name (fallback: json).
+    let ext = std::path::Path::new(default_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty())
+        .unwrap_or("json");
+    let ext_w = wide(ext);
     let mut file_buf: Vec<u16> = default_w.clone();
     file_buf.resize(1024, 0);
     let mut ofn = OPENFILENAMEW {
@@ -1513,6 +1520,212 @@ async fn proxies_import_json(app: AppHandle) -> serde_json::Value {
     };
     serde_json::json!({ "ok": true, "path": path, "result": result })
 }
+// ---------------------------------------------------------------------------
+// Backup & restore (encrypted .musecorebackup)
+// ---------------------------------------------------------------------------
+
+/// Data dir resolved from the app handle (`%APPDATA%\id.noobicore.musecore`).
+fn app_data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().app_data_dir().map_err(|e| e.to_string())
+}
+
+/// The shared file dialog defaults to `.json`; make sure a backup path always
+/// ends in `.musecorebackup`.
+fn ensure_extension(path: &str, ext: &str) -> String {
+    let suffix = format!(".{ext}");
+    if path.to_ascii_lowercase().ends_with(&suffix) {
+        path.to_string()
+    } else {
+        format!("{path}{suffix}")
+    }
+}
+
+/// Writes the encrypted backup to a file the user picks. `ok: false` with
+/// `reason: "canceled"` when the save dialog was closed.
+#[tauri::command]
+async fn backup_create(app: AppHandle, password: String) -> serde_json::Value {
+    if password.chars().count() < backup::MIN_PASSWORD_LEN {
+        return serde_json::json!({ "ok": false, "reason": format!("Password minimal {} karakter.", backup::MIN_PASSWORD_LEN) });
+    }
+    let data_dir = match app_data_dir(&app) {
+        Ok(dir) => dir,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    };
+    let default_name = backup::default_file_name();
+    let filter = "Backup Musecore\0*.musecorebackup\0Semua file\0*\0\0";
+    let Some(path) = pick_file(&app, "Buat backup Musecore", filter, &default_name, true) else {
+        return serde_json::json!({ "ok": false, "reason": "canceled" });
+    };
+    let path = ensure_extension(&path, backup::EXTENSION);
+    let payload = {
+        let accounts = app.state::<Accounts>();
+        let proxies = app.state::<Proxies>();
+        let vps = app.state::<Vps>();
+        let settings = app.state::<Settings>();
+        let accounts = accounts.0.lock().expect("account store poisoned");
+        let pool = proxies.0.lock().expect("proxy store poisoned");
+        let vps = vps.0.lock().expect("vps store poisoned");
+        let settings = settings.0.lock().expect("settings poisoned");
+        backup::build_payload(
+            &data_dir,
+            &accounts,
+            &pool,
+            &vps,
+            &settings,
+            env!("CARGO_PKG_VERSION"),
+        )
+    };
+    let payload = match payload {
+        Ok(p) => p,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    };
+    let bytes = match backup::encrypt_backup(&password, &payload) {
+        Ok(b) => b,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    };
+    if let Err(err) = std::fs::write(&path, bytes) {
+        eprintln!("[musecore] backup gagal ditulis: {err}");
+        return serde_json::json!({ "ok": false, "reason": format!("gagal menulis file: {err}") });
+    }
+    let summary = backup::summary_of(&payload);
+    serde_json::json!({ "ok": true, "path": path, "summary": summary })
+}
+
+/// Reads + decrypts a backup file the user picks, then writes it into the data
+/// dir (saving an undo snapshot first) and reloads every store in place.
+#[tauri::command]
+async fn backup_restore(app: AppHandle, password: String) -> serde_json::Value {
+    let data_dir = match app_data_dir(&app) {
+        Ok(dir) => dir,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    };
+    let filter = "Backup Musecore\0*.musecorebackup\0Semua file\0*\0\0";
+    let Some(path) = pick_file(&app, "Pulihkan dari backup Musecore", filter, "", false) else {
+        return serde_json::json!({ "ok": false, "reason": "canceled" });
+    };
+    let meta = match std::fs::metadata(&path) {
+        Ok(m) => m,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("gagal membaca file: {err}") }),
+    };
+    if meta.len() > backup::MAX_BACKUP_FILE_BYTES {
+        return serde_json::json!({ "ok": false, "reason": "File backup terlalu besar." });
+    }
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("gagal membaca file: {err}") }),
+    };
+    let payload = match backup::decrypt_backup(&password, &bytes) {
+        Ok(p) => p,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    };
+    // Stop running tunnels/views before touching the data files: an active
+    // monitor or tunnel would otherwise write its old state back over the
+    // restored files.
+    stop_for_restore(&app).await;
+    if let Err(err) = backup::snapshot_undo(&data_dir) {
+        return serde_json::json!({ "ok": false, "reason": err });
+    }
+    let summary = match backup::write_payload(&data_dir, &payload) {
+        Ok(s) => s,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    };
+    if let Err(err) = reload_after_restore(&app).await {
+        return serde_json::json!({ "ok": false, "reason": err });
+    }
+    serde_json::json!({ "ok": true, "summary": summary })
+}
+
+/// Reverts the last restore from `backup-undo/` and reloads every store.
+#[tauri::command]
+async fn backup_undo(app: AppHandle) -> serde_json::Value {
+    let data_dir = match app_data_dir(&app) {
+        Ok(dir) => dir,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    };
+    if !backup::undo_available(&data_dir) {
+        return serde_json::json!({ "ok": false, "reason": "Tidak ada restore terakhir yang bisa dibatalkan." });
+    }
+    stop_for_restore(&app).await;
+    if let Err(err) = backup::apply_undo(&data_dir) {
+        return serde_json::json!({ "ok": false, "reason": err });
+    }
+    if let Err(err) = reload_after_restore(&app).await {
+        return serde_json::json!({ "ok": false, "reason": err });
+    }
+    serde_json::json!({ "ok": true })
+}
+
+/// True when a restore left an undo snapshot behind.
+#[tauri::command]
+fn backup_undo_status(app: AppHandle) -> bool {
+    app_data_dir(&app)
+        .map(|dir| backup::undo_available(&dir))
+        .unwrap_or(false)
+}
+
+/// Stops every tunnel, monitor view, account window and tab before the data
+/// files are replaced.
+async fn stop_for_restore(app: &AppHandle) {
+    if let Some(tunnel) = app.try_state::<tunnel::Tunnel>() {
+        let ids: Vec<String> = tunnel.0.all().into_iter().map(|(id, _)| id).collect();
+        for id in ids {
+            tunnel::disconnect_profile(app, &id).await;
+        }
+    }
+    if let Some(monitor) = app.try_state::<monitor::Monitor>() {
+        monitor.destroy_all(app);
+    }
+    // Close open Muse windows/tabs so no view stays bound to an account that
+    // may no longer exist after the restore.
+    let ids: Vec<String> = app
+        .state::<Accounts>()
+        .0
+        .lock()
+        .expect("account store poisoned")
+        .list()
+        .into_iter()
+        .map(|a| a.id.clone())
+        .collect();
+    for id in ids {
+        close_account_windows(app, &id).await;
+        tabs::close_for_account_and_wait(app, &id).await;
+    }
+}
+
+/// Reloads the JSON stores from disk in place and tells the UI to refresh
+/// accounts, pool, VPS and settings.
+async fn reload_after_restore(app: &AppHandle) -> Result<(), String> {
+    let data_dir = app_data_dir(app)?;
+    {
+        let accounts = app.state::<Accounts>();
+        *accounts.0.lock().expect("account store poisoned") = AccountStore::load(&data_dir);
+    }
+    {
+        let proxies = app.state::<Proxies>();
+        *proxies.0.lock().expect("proxy store poisoned") = ProxyStore::load(&data_dir);
+    }
+    {
+        let vps = app.state::<Vps>();
+        *vps.0.lock().expect("vps store poisoned") = vps::VpsStore::load(&data_dir);
+    }
+    {
+        let settings = app.state::<Settings>();
+        *settings.0.lock().expect("settings poisoned") = SettingsStore::load(&data_dir);
+    }
+    let settings = app.state::<Settings>().0.lock().expect("settings poisoned").get();
+    if let Some(tabs) = app.try_state::<tabs::Tabs>() {
+        tabs.set_sidebar_width(app, !settings.sidebar_hidden);
+    }
+    tray::refresh(app);
+    let _ = app.emit("settings:changed", settings);
+    let vps_view = app.state::<Vps>().0.lock().expect("vps store poisoned").view();
+    let _ = app.emit("vps:state-changed", &vps_view);
+    let pool_views = app.state::<Proxies>().0.lock().expect("proxy store poisoned").list_view();
+    let _ = app.emit("pool:replaced", &pool_views);
+    notify_list_changed(app);
+    Ok(())
+}
+
 #[tauri::command]
 async fn proxies_probe_one(app: AppHandle, id: String) {
     probe_one(&app, id).await;
@@ -2261,6 +2474,10 @@ fn main() {
             proxies_probe_status,
             proxies_export_json,
             proxies_import_json,
+            backup_create,
+            backup_restore,
+            backup_undo,
+            backup_undo_status,
             vps_list,
             vps_save,
             vps_delete,

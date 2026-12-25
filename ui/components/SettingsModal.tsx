@@ -3,6 +3,7 @@ import type { Account, AppSettings, ThemeMode, VpsState, VpsTunnelStatus } from 
 import { applyTheme } from '../theme'
 import { useI18n } from '../I18nContext'
 import { VpsSettingsSection } from './VpsSettingsSection'
+import { BackupSection } from './BackupSection'
 
 type Props = {
   onClose: () => void
@@ -161,6 +162,14 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
           accounts={accounts}
           onVps={onVps}
           onStatuses={onStatuses}
+        />
+
+        <BackupSection
+          onRestored={() => {
+            window.muse.getSettings().then(setSettings).catch(() => undefined)
+            window.muse.getVps().then(onVps).catch(() => undefined)
+            onStatuses()
+          }}
         />
 
         <div className="settings-section about-section">

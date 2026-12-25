@@ -1,0 +1,791 @@
+//! Backup & restore terenkripsi (`.musecorebackup`).
+//!
+//! Satu file berisi semua data aplikasi (akun, pool proxy + password, profil
+//! VPS + secret/link, private key SSH, `known_hosts`, pengaturan) yang
+//! dienkripsi password memakai PBKDF2-SHA256 + AES-256-GCM lewat Windows CNG
+//! (tanpa crate tambahan). Sebelum restore, data yang ada disalin ke folder
+//! `backup-undo/` supaya bisa dibatalkan dengan satu klik.
+
+use crate::accounts::AccountStore;
+use crate::proxies::ProxyStore;
+use crate::secrets::{b64_decode, b64_encode, seal, unseal};
+use crate::settings::{AppSettings, SettingsStore};
+use crate::vps::VpsStore;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const EXTENSION: &str = "musecorebackup";
+pub const MIN_PASSWORD_LEN: usize = 8;
+const MAGIC: &[u8] = b"MUSECORE-BACKUP\n";
+const DEFAULT_ITERATIONS: u32 = 600_000;
+const SALT_LEN: usize = 16;
+const NONCE_LEN: usize = 12;
+const KEY_LEN: usize = 32;
+pub const MAX_BACKUP_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_KEY_BYTES: u64 = 1024 * 1024;
+const UNDO_DIR: &str = "backup-undo";
+const UNDO_MANIFEST: &str = "undo.json";
+/// Data files copied into the backup/undo snapshot.
+const DATA_FILES: [&str; 5] = [
+    "accounts.json",
+    "pool.json",
+    "vps.json",
+    "settings.json",
+    "known_hosts",
+];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Header {
+    format: String,
+    version: u32,
+    kdf: String,
+    iterations: u32,
+    salt: String,
+    cipher: String,
+    nonce: String,
+    created_at: String,
+}
+
+impl Default for Header {
+    fn default() -> Self {
+        Self {
+            format: "musecore-backup".into(),
+            version: 1,
+            kdf: "PBKDF2-SHA256".into(),
+            iterations: DEFAULT_ITERATIONS,
+            salt: String::new(),
+            cipher: "AES-256-GCM".into(),
+            nonce: String::new(),
+            created_at: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackupKey {
+    /// Original `key_path` of the VPS profile.
+    pub original_path: String,
+    pub file_name: String,
+    pub content_b64: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackupPayload {
+    pub app_version: String,
+    pub created_at: String,
+    /// Accounts as stored (no secrets inside).
+    pub accounts: Vec<serde_json::Value>,
+    /// Pool entries with `passEnc` replaced by plain `pass`.
+    pub proxies: Vec<serde_json::Value>,
+    /// VPS state with `secretEnc` replaced by plain `secret`.
+    pub vps: serde_json::Value,
+    pub settings: AppSettings,
+    pub known_hosts: Option<String>,
+    pub keys: Vec<BackupKey>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct UndoKey {
+    original_path: String,
+    /// File name inside `backup-undo/keys`; empty = the file did not exist.
+    saved_name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct UndoManifest {
+    created_at: String,
+    files: Vec<String>,
+    keys: Vec<UndoKey>,
+}
+
+/// Ringkasan isi backup/restore untuk ditampilkan di UI.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupSummary {
+    pub accounts: usize,
+    pub proxies: usize,
+    pub profiles: usize,
+    pub keys: usize,
+}
+
+fn now_iso() -> String {
+    crate::proxies::now_iso()
+}
+
+fn today() -> String {
+    now_iso().chars().take(10).collect()
+}
+
+/// Default file name shown in the save dialog.
+pub fn default_file_name() -> String {
+    format!("musecore-backup-{}.{EXTENSION}", today())
+}
+
+// ---------------------------------------------------------------------------
+// Payload build / apply
+// ---------------------------------------------------------------------------
+
+/// Builds the backup payload from the live stores. Secrets are unsealed so the
+/// backup can be restored on another machine/user; the whole payload is then
+/// encrypted with the backup password.
+pub fn build_payload(
+    data_dir: &Path,
+    accounts: &AccountStore,
+    pool: &ProxyStore,
+    vps: &VpsStore,
+    settings: &SettingsStore,
+    app_version: &str,
+) -> Result<BackupPayload, String> {
+    let account_list: Vec<_> = accounts.list().into_iter().cloned().collect();
+    let accounts_json = serde_json::to_value(&account_list).map_err(|e| e.to_string())?;
+
+    let mut proxies = serde_json::to_value(pool.all_entries()).map_err(|e| e.to_string())?;
+    if let Some(list) = proxies.as_array_mut() {
+        for item in list.iter_mut() {
+            let Some(obj) = item.as_object_mut() else { continue };
+            let plain = obj
+                .remove("passEnc")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .and_then(|stored| unseal(&stored))
+                .unwrap_or_default();
+            obj.insert("pass".into(), serde_json::Value::String(plain));
+        }
+    }
+
+    let mut vps_json = serde_json::to_value(vps.raw()).map_err(|e| e.to_string())?;
+    let mut keys: Vec<BackupKey> = Vec::new();
+    if let Some(profiles) = vps_json.get_mut("profiles").and_then(|v| v.as_array_mut()) {
+        for item in profiles.iter_mut() {
+            let Some(obj) = item.as_object_mut() else { continue };
+            let plain = obj
+                .remove("secretEnc")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .and_then(|stored| unseal(&stored))
+                .unwrap_or_default();
+            obj.insert("secret".into(), serde_json::Value::String(plain));
+            let key_path = obj
+                .get("keyPath")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if key_path.is_empty() {
+                continue;
+            }
+            let path = Path::new(&key_path);
+            let Ok(meta) = fs::metadata(path) else { continue };
+            if !meta.is_file() || meta.len() > MAX_KEY_BYTES {
+                continue;
+            }
+            let Ok(bytes) = fs::read(path) else { continue };
+            let file_name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "id_key".into());
+            keys.push(BackupKey {
+                original_path: key_path,
+                file_name,
+                content_b64: b64_encode(&bytes),
+            });
+        }
+    }
+
+    let known_hosts = fs::read_to_string(data_dir.join("known_hosts")).ok();
+
+    Ok(BackupPayload {
+        app_version: app_version.to_string(),
+        created_at: now_iso(),
+        accounts: accounts_json.as_array().cloned().unwrap_or_default(),
+        proxies: proxies.as_array().cloned().unwrap_or_default(),
+        vps: vps_json,
+        settings: settings.get(),
+        known_hosts,
+        keys,
+    })
+}
+
+pub fn summary_of(payload: &BackupPayload) -> BackupSummary {
+    BackupSummary {
+        accounts: payload.accounts.len(),
+        proxies: payload.proxies.len(),
+        profiles: payload
+            .vps
+            .get("profiles")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0),
+        keys: payload.keys.len(),
+    }
+}
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("gagal membuat folder: {e}"))?;
+    }
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, bytes).map_err(|e| format!("gagal menulis file: {e}"))?;
+    fs::rename(&tmp, path).map_err(|e| format!("gagal menulis file: {e}"))
+}
+
+/// Writes the payload back into the data dir (files re-sealed with DPAPI),
+/// restoring SSH private key files too. The caller reloads the stores after.
+pub fn write_payload(data_dir: &Path, payload: &BackupPayload) -> Result<BackupSummary, String> {
+    // Accounts: stored as the same JSON array shape as accounts.json.
+    let accounts_text =
+        serde_json::to_string_pretty(&payload.accounts).map_err(|e| e.to_string())?;
+    atomic_write(&data_dir.join("accounts.json"), accounts_text.as_bytes())?;
+
+    // Proxies: `pass` -> sealed `passEnc`.
+    let mut proxies = payload.proxies.clone();
+    for item in proxies.iter_mut() {
+        let Some(obj) = item.as_object_mut() else { continue };
+        let plain = obj
+            .remove("pass")
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        obj.remove("passEnc");
+        if let Some(sealed) = seal(&plain) {
+            obj.insert("passEnc".into(), serde_json::Value::String(sealed));
+        }
+    }
+    let pool_text = serde_json::to_string_pretty(&proxies).map_err(|e| e.to_string())?;
+    atomic_write(&data_dir.join("pool.json"), pool_text.as_bytes())?;
+
+    // VPS: `secret` -> sealed `secretEnc`; key files written to their original
+    // path when possible, else into `<data_dir>/keys/<name>`.
+    let mut vps = payload.vps.clone();
+    let mut restored_keys: Vec<(String, String)> = Vec::new();
+    for key in &payload.keys {
+        let Some(bytes) = b64_decode(&key.content_b64) else { continue };
+        let original = PathBuf::from(&key.original_path);
+        let destination = if atomic_write(&original, &bytes).is_ok() {
+            original
+        } else {
+            let fallback = data_dir.join("keys").join(&key.file_name);
+            if atomic_write(&fallback, &bytes).is_err() {
+                continue;
+            }
+            fallback
+        };
+        restored_keys.push((
+            key.original_path.clone(),
+            destination.to_string_lossy().to_string(),
+        ));
+    }
+    if let Some(profiles) = vps.get_mut("profiles").and_then(|v| v.as_array_mut()) {
+        for item in profiles.iter_mut() {
+            let Some(obj) = item.as_object_mut() else { continue };
+            let plain = obj
+                .remove("secret")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default();
+            obj.remove("secretEnc");
+            if let Some(sealed) = seal(&plain) {
+                obj.insert("secretEnc".into(), serde_json::Value::String(sealed));
+            }
+            if let Some(key_path) = obj.get("keyPath").and_then(|v| v.as_str()).map(str::to_string) {
+                if let Some((_, dest)) = restored_keys.iter().find(|(orig, _)| *orig == key_path) {
+                    obj.insert("keyPath".into(), serde_json::Value::String(dest.clone()));
+                }
+            }
+        }
+    }
+    let vps_text = serde_json::to_string_pretty(&vps).map_err(|e| e.to_string())?;
+    atomic_write(&data_dir.join("vps.json"), vps_text.as_bytes())?;
+
+    let settings_text =
+        serde_json::to_string_pretty(&payload.settings).map_err(|e| e.to_string())?;
+    atomic_write(&data_dir.join("settings.json"), settings_text.as_bytes())?;
+
+    let known_hosts = data_dir.join("known_hosts");
+    match &payload.known_hosts {
+        Some(text) => atomic_write(&known_hosts, text.as_bytes())?,
+        None => {
+            let _ = fs::remove_file(&known_hosts);
+        }
+    }
+
+    Ok(summary_of(payload))
+}
+
+// ---------------------------------------------------------------------------
+// Undo snapshot
+// ---------------------------------------------------------------------------
+
+fn undo_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join(UNDO_DIR)
+}
+
+/// True when a previous restore left an undo snapshot behind.
+pub fn undo_available(data_dir: &Path) -> bool {
+    undo_dir(data_dir).join(UNDO_MANIFEST).is_file()
+}
+
+/// Copies the current data files (+ referenced SSH key files) into
+/// `backup-undo/` before a restore overwrites them.
+pub fn snapshot_undo(data_dir: &Path) -> Result<(), String> {
+    let dir = undo_dir(data_dir);
+    if dir.exists() {
+        let _ = fs::remove_dir_all(&dir);
+    }
+    fs::create_dir_all(dir.join("keys")).map_err(|e| format!("gagal membuat folder undo: {e}"))?;
+    let mut manifest = UndoManifest { created_at: now_iso(), ..Default::default() };
+    for name in DATA_FILES {
+        let src = data_dir.join(name);
+        if src.is_file() {
+            fs::copy(&src, dir.join(name)).map_err(|e| format!("gagal menyalin {name}: {e}"))?;
+            manifest.files.push(name.to_string());
+        }
+    }
+    // Key files referenced by the current vps.json.
+    if let Ok(text) = fs::read_to_string(data_dir.join("vps.json")) {
+        if let Ok(state) = serde_json::from_str::<crate::vps::VpsState>(&text) {
+            let mut index = 0usize;
+            for profile in &state.profiles {
+                let key_path = profile.key_path.trim();
+                if key_path.is_empty() {
+                    continue;
+                }
+                let src = Path::new(key_path);
+                if !src.is_file() {
+                    continue;
+                }
+                index += 1;
+                let file_name = src
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "id_key".into());
+                let saved_name = format!("{index}-{file_name}");
+                if fs::copy(src, dir.join("keys").join(&saved_name)).is_ok() {
+                    manifest.keys.push(UndoKey {
+                        original_path: key_path.to_string(),
+                        saved_name,
+                    });
+                }
+            }
+        }
+    }
+    let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    atomic_write(&dir.join(UNDO_MANIFEST), text.as_bytes())?;
+    Ok(())
+}
+
+/// Restores the undo snapshot written by the last restore and drops it.
+pub fn apply_undo(data_dir: &Path) -> Result<(), String> {
+    let dir = undo_dir(data_dir);
+    let text = fs::read_to_string(dir.join(UNDO_MANIFEST))
+        .map_err(|_| "Tidak ada restore terakhir yang bisa dibatalkan.".to_string())?;
+    let manifest: UndoManifest =
+        serde_json::from_str(&text).map_err(|_| "Data undo rusak.".to_string())?;
+    for name in DATA_FILES {
+        let src = dir.join(name);
+        if manifest.files.iter().any(|f| f == name) && src.is_file() {
+            let bytes = fs::read(&src).map_err(|e| format!("gagal membaca undo {name}: {e}"))?;
+            atomic_write(&data_dir.join(name), &bytes)?;
+        } else if !manifest.files.iter().any(|f| f == name) {
+            // File did not exist before the restore; drop the restored copy.
+            let _ = fs::remove_file(data_dir.join(name));
+        }
+    }
+    for key in &manifest.keys {
+        if key.saved_name.is_empty() {
+            continue;
+        }
+        let src = dir.join("keys").join(&key.saved_name);
+        if src.is_file() {
+            let bytes = fs::read(&src).map_err(|e| format!("gagal membaca undo key: {e}"))?;
+            let _ = atomic_write(Path::new(&key.original_path), &bytes);
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Encryption (PBKDF2-SHA256 + AES-256-GCM via Windows CNG)
+// ---------------------------------------------------------------------------
+
+/// Encrypts the payload into the `.musecorebackup` file bytes.
+pub fn encrypt_backup(password: &str, payload: &BackupPayload) -> Result<Vec<u8>, String> {
+    if password.chars().count() < MIN_PASSWORD_LEN {
+        return Err(format!("Password minimal {MIN_PASSWORD_LEN} karakter."));
+    }
+    let plaintext = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+    let mut salt = [0u8; SALT_LEN];
+    let mut nonce = [0u8; NONCE_LEN];
+    random_bytes(&mut salt)?;
+    random_bytes(&mut nonce)?;
+    let mut header = Header {
+        salt: b64_encode(&salt),
+        nonce: b64_encode(&nonce),
+        created_at: now_iso(),
+        ..Default::default()
+    };
+    header.iterations = DEFAULT_ITERATIONS;
+    let header_bytes = serde_json::to_vec(&header).map_err(|e| e.to_string())?;
+    let ciphertext = aead_encrypt(password, &salt, &nonce, &header_bytes, &plaintext)?;
+    let mut out = Vec::with_capacity(MAGIC.len() + 4 + header_bytes.len() + ciphertext.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&(header_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(&header_bytes);
+    out.extend_from_slice(&ciphertext);
+    Ok(out)
+}
+
+/// Decrypts `.musecorebackup` bytes. A wrong password or a tampered file is
+/// reported as one clear error.
+pub fn decrypt_backup(password: &str, bytes: &[u8]) -> Result<BackupPayload, String> {
+    let bad = || "Password salah atau file backup rusak.".to_string();
+    if bytes.len() < MAGIC.len() + 4 || !bytes.starts_with(MAGIC) {
+        return Err("File ini bukan backup Musecore.".into());
+    }
+    let mut pos = MAGIC.len();
+    let len = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+    pos += 4;
+    if len == 0 || pos + len > bytes.len() {
+        return Err(bad());
+    }
+    let header_bytes = &bytes[pos..pos + len];
+    let header: Header = serde_json::from_slice(header_bytes).map_err(|_| bad())?;
+    if header.format != "musecore-backup" || header.version != 1 || header.kdf != "PBKDF2-SHA256" {
+        return Err("Versi backup tidak didukung.".into());
+    }
+    if header.iterations == 0 || header.iterations > 10_000_000 {
+        return Err(bad());
+    }
+    let salt = b64_decode(&header.salt).ok_or_else(bad)?;
+    let nonce = b64_decode(&header.nonce).ok_or_else(bad)?;
+    if salt.len() != SALT_LEN || nonce.len() != NONCE_LEN {
+        return Err(bad());
+    }
+    let ciphertext = &bytes[pos + len..];
+    let plaintext = aead_decrypt(
+        password,
+        &salt,
+        &nonce,
+        header_bytes,
+        ciphertext,
+        header.iterations,
+    )
+    .map_err(|_| bad())?;
+    serde_json::from_slice(&plaintext).map_err(|_| bad())
+}
+
+fn random_bytes(out: &mut [u8]) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
+        let status = unsafe { BCryptGenRandom(None, out, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+        if status.0 < 0 {
+            return Err("gagal membuat angka acak".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = out;
+        Err("backup hanya didukung di Windows".into())
+    }
+}
+
+#[cfg(windows)]
+mod cng {
+    use windows::Win32::Foundation::NTSTATUS;
+    use windows::Win32::Security::Cryptography::{
+        BCryptCloseAlgorithmProvider, BCryptDecrypt, BCryptDeriveKeyPBKDF2, BCryptDestroyKey,
+        BCryptEncrypt, BCryptGenerateSymmetricKey, BCryptOpenAlgorithmProvider, BCryptSetProperty,
+        BCRYPT_ALG_HANDLE, BCRYPT_ALG_HANDLE_HMAC_FLAG, BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO,
+        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION, BCRYPT_CHAINING_MODE,
+        BCRYPT_FLAGS, BCRYPT_KEY_HANDLE, BCRYPT_SHA256_ALGORITHM,
+    };
+
+    struct Alg(BCRYPT_ALG_HANDLE);
+    impl Drop for Alg {
+        fn drop(&mut self) {
+            if !self.0.is_invalid() {
+                unsafe {
+                    let _ = BCryptCloseAlgorithmProvider(self.0, 0);
+                }
+            }
+        }
+    }
+    struct Key(BCRYPT_KEY_HANDLE);
+    impl Drop for Key {
+        fn drop(&mut self) {
+            if !self.0.is_invalid() {
+                unsafe {
+                    let _ = BCryptDestroyKey(self.0);
+                }
+            }
+        }
+    }
+
+    fn ok(status: NTSTATUS) -> Result<(), String> {
+        if status.0 >= 0 {
+            Ok(())
+        } else {
+            Err(format!("crypto error 0x{:08x}", status.0 as u32))
+        }
+    }
+
+    pub fn pbkdf2_sha256(password: &str, salt: &[u8], iterations: u32, out: &mut [u8]) -> Result<(), String> {
+        let mut alg = BCRYPT_ALG_HANDLE::default();
+        unsafe {
+            ok(BCryptOpenAlgorithmProvider(
+                &mut alg,
+                BCRYPT_SHA256_ALGORITHM,
+                None,
+                BCRYPT_ALG_HANDLE_HMAC_FLAG,
+            ))?;
+        }
+        let alg = Alg(alg);
+        unsafe {
+            ok(BCryptDeriveKeyPBKDF2(
+                alg.0,
+                Some(password.as_bytes()),
+                Some(salt),
+                iterations as u64,
+                out,
+                0,
+            ))
+        }
+    }
+
+    fn aes_key(key: &[u8]) -> Result<(Alg, Key), String> {
+        let mut alg = BCRYPT_ALG_HANDLE::default();
+        unsafe {
+            ok(BCryptOpenAlgorithmProvider(
+                &mut alg,
+                windows::Win32::Security::Cryptography::BCRYPT_AES_ALGORITHM,
+                None,
+                windows::Win32::Security::Cryptography::BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0),
+            ))?;
+        }
+        let alg = Alg(alg);
+        let mode_bytes: Vec<u8> = "ChainingModeGCM\0"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        unsafe {
+            ok(BCryptSetProperty(alg.0.into(), BCRYPT_CHAINING_MODE, &mode_bytes, 0))?;
+        }
+        let mut hkey = BCRYPT_KEY_HANDLE::default();
+        unsafe {
+            ok(BCryptGenerateSymmetricKey(alg.0, &mut hkey, None, key, 0))?;
+        }
+        Ok((alg, Key(hkey)))
+    }
+
+    pub fn encrypt(key: &[u8], nonce: &[u8], aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, String> {
+        let (_alg, hkey) = aes_key(key)?;
+        let mut tag = [0u8; 16];
+        let mut out = vec![0u8; plain.len()];
+        let mut info = BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO {
+            cbSize: std::mem::size_of::<BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO>() as u32,
+            dwInfoVersion: BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION,
+            pbNonce: nonce.as_ptr() as *mut u8,
+            cbNonce: nonce.len() as u32,
+            pbAuthData: aad.as_ptr() as *mut u8,
+            cbAuthData: aad.len() as u32,
+            pbTag: tag.as_mut_ptr(),
+            cbTag: tag.len() as u32,
+            ..Default::default()
+        };
+        let mut written = 0u32;
+        let input = if plain.is_empty() { None } else { Some(plain) };
+        unsafe {
+            ok(BCryptEncrypt(
+                hkey.0,
+                input,
+                Some(&mut info as *mut _ as *const core::ffi::c_void),
+                None,
+                Some(&mut out),
+                &mut written,
+                BCRYPT_FLAGS(0),
+            ))?;
+        }
+        out.truncate(written as usize);
+        out.extend_from_slice(&tag);
+        Ok(out)
+    }
+
+    pub fn decrypt(key: &[u8], nonce: &[u8], aad: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
+        if data.len() < 16 {
+            return Err("data terlalu pendek".into());
+        }
+        let (ct, tag) = data.split_at(data.len() - 16);
+        let (_alg, hkey) = aes_key(key)?;
+        let mut tag_arr = [0u8; 16];
+        tag_arr.copy_from_slice(tag);
+        let mut info = BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO {
+            cbSize: std::mem::size_of::<BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO>() as u32,
+            dwInfoVersion: BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION,
+            pbNonce: nonce.as_ptr() as *mut u8,
+            cbNonce: nonce.len() as u32,
+            pbAuthData: aad.as_ptr() as *mut u8,
+            cbAuthData: aad.len() as u32,
+            pbTag: tag_arr.as_mut_ptr(),
+            cbTag: tag_arr.len() as u32,
+            ..Default::default()
+        };
+        let mut out = vec![0u8; ct.len()];
+        let mut written = 0u32;
+        let input = if ct.is_empty() { None } else { Some(ct) };
+        unsafe {
+            ok(BCryptDecrypt(
+                hkey.0,
+                input,
+                Some(&mut info as *mut _ as *const core::ffi::c_void),
+                None,
+                Some(&mut out),
+                &mut written,
+                BCRYPT_FLAGS(0),
+            ))?;
+        }
+        out.truncate(written as usize);
+        Ok(out)
+    }
+}
+
+#[cfg(windows)]
+fn derive_key(password: &str, salt: &[u8], iterations: u32) -> Result<[u8; KEY_LEN], String> {
+    let mut key = [0u8; KEY_LEN];
+    cng::pbkdf2_sha256(password, salt, iterations, &mut key)?;
+    Ok(key)
+}
+
+#[cfg(windows)]
+fn aead_encrypt(
+    password: &str,
+    salt: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    plain: &[u8],
+) -> Result<Vec<u8>, String> {
+    let key = derive_key(password, salt, DEFAULT_ITERATIONS)?;
+    cng::encrypt(&key, nonce, aad, plain)
+}
+
+#[cfg(windows)]
+fn aead_decrypt(
+    password: &str,
+    salt: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    data: &[u8],
+    iterations: u32,
+) -> Result<Vec<u8>, String> {
+    let key = derive_key(password, salt, iterations)?;
+    cng::decrypt(&key, nonce, aad, data)
+}
+
+#[cfg(not(windows))]
+fn aead_encrypt(_: &str, _: &[u8], _: &[u8], _: &[u8], _: &[u8]) -> Result<Vec<u8>, String> {
+    Err("backup hanya didukung di Windows".into())
+}
+
+#[cfg(not(windows))]
+fn aead_decrypt(
+    _: &str,
+    _: &[u8],
+    _: &[u8],
+    _: &[u8],
+    _: &[u8],
+    _: u32,
+) -> Result<Vec<u8>, String> {
+    Err("backup hanya didukung di Windows".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("musecore-backup-{name}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sample_payload() -> BackupPayload {
+        BackupPayload {
+            app_version: "0.3.1".into(),
+            created_at: "2026-12-25T00:00:00Z".into(),
+            accounts: vec![serde_json::json!({"id":"a1","label":"Bejo","email":"bejo@example.com","siap":true})],
+            proxies: vec![serde_json::json!({"id":"p1","host":"1.2.3.4","port":8080,"skema":"socks5","user":"u","pass":"rahasia"})],
+            vps: serde_json::json!({"profiles":[{"id":"v1","name":"sg","mode":"ssh","host":"1.2.3.4","port":22,"user":"root","secret":"pw"}],"selected":"v1","required":false,"autoConnect":false}),
+            settings: AppSettings::default(),
+            known_hosts: Some("host ssh-ed25519 AAAA\n".into()),
+            keys: vec![BackupKey {
+                original_path: "".into(),
+                file_name: "id_ed25519".into(),
+                content_b64: b64_encode(b"PRIVATE KEY"),
+            }],
+        }
+    }
+
+    #[test]
+    fn encrypt_decrypt_roundtrip_and_wrong_password() {
+        let payload = sample_payload();
+        let bytes = encrypt_backup("password-kuat", &payload).unwrap();
+        assert!(bytes.starts_with(MAGIC));
+        assert!(!bytes.windows(7).any(|w| w == b"rahasia"));
+        let back = decrypt_backup("password-kuat", &bytes).unwrap();
+        assert_eq!(back.accounts.len(), 1);
+        assert_eq!(back.proxies[0]["pass"], "rahasia");
+        assert_eq!(back.vps["profiles"][0]["secret"], "pw");
+
+        let wrong = decrypt_backup("password-salah", &bytes);
+        assert!(wrong.is_err());
+
+        // Tampered ciphertext must fail authentication.
+        let mut tampered = bytes.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x01;
+        assert!(decrypt_backup("password-kuat", &tampered).is_err());
+
+        // Too-short passwords are refused.
+        assert!(encrypt_backup("pendek", &payload).is_err());
+    }
+
+    #[test]
+    fn write_payload_then_reload_and_undo() {
+        let data = temp_dir("write");
+        let payload = sample_payload();
+        let summary = write_payload(&data, &payload).unwrap();
+        assert_eq!(summary.accounts, 1);
+        assert_eq!(summary.proxies, 1);
+        assert_eq!(summary.profiles, 1);
+        assert_eq!(summary.keys, 1);
+
+        // Secrets are sealed on disk, never stored in clear text.
+        let pool = fs::read_to_string(data.join("pool.json")).unwrap();
+        assert!(pool.contains("passEnc"));
+        assert!(!pool.contains("rahasia"));
+        let vps = fs::read_to_string(data.join("vps.json")).unwrap();
+        assert!(vps.contains("secretEnc"));
+        let accounts = AccountStore::load(&data);
+        assert_eq!(accounts.get("a1").unwrap().email, "bejo@example.com");
+        let _ = ProxyStore::load(&data);
+        let _ = VpsStore::load(&data);
+        let _ = SettingsStore::load(&data);
+
+        // Undo snapshot of this state, then overwrite with an empty backup.
+        snapshot_undo(&data).unwrap();
+        assert!(undo_available(&data));
+        let empty = BackupPayload::default();
+        write_payload(&data, &empty).unwrap();
+        assert!(AccountStore::load(&data).list().is_empty());
+
+        apply_undo(&data).unwrap();
+        assert!(!undo_available(&data));
+        let restored = AccountStore::load(&data);
+        assert_eq!(restored.get("a1").unwrap().label, "Bejo");
+    }
+}

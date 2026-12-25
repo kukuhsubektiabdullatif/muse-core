@@ -22,6 +22,7 @@ import type {
   ProxyJsonImportResult,
   ProxyPatch,
   ProxyProbeStatus,
+  BackupResult,
   NavAction,
   ProxyRemoveResult,
   RouteCheck,
@@ -163,6 +164,21 @@ const api = {
     on<ProxyProbeStatus>('pool:probe-progress', cb),
   onProxyChanged: (cb: (entry: ProxyEntryView) => void): (() => void) =>
     on<ProxyEntryView>('pool:entry-changed', cb),
+  /** Seluruh daftar pool diganti (mis. setelah restore backup). */
+  onPoolReplaced: (cb: (entries: ProxyEntryView[]) => void): (() => void) =>
+    on<ProxyEntryView[]>('pool:replaced', cb),
+
+  // ---- Backup & restore ---------------------------------------------------
+  /** Buat file `.musecorebackup` terenkripsi (dialog simpan native). */
+  backupCreate: (password: string): Promise<BackupResult> =>
+    invoke<BackupResult>('backup_create', { password }),
+  /** Pulihkan dari file `.musecorebackup` (dialog buka native). */
+  backupRestore: (password: string): Promise<BackupResult> =>
+    invoke<BackupResult>('backup_restore', { password }),
+  /** Batalkan restore terakhir (kembalikan salinan undo). */
+  backupUndo: (): Promise<BackupResult> => invoke<BackupResult>('backup_undo'),
+  /** Apakah ada salinan undo dari restore terakhir. */
+  backupUndoStatus: (): Promise<boolean> => invoke<boolean>('backup_undo_status'),
 
   // ---- VPS / SSH tunnel ---------------------------------------------------
   /** Whole VPS state (profiles without secrets + settings). */

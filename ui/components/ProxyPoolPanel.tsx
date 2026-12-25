@@ -64,10 +64,16 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
       })
       setProbingIds((ids) => ids.filter((id) => id !== entry.id))
     })
+    // Restore backup mengganti seluruh pool sekaligus.
+    const offReplaced = window.muse.onPoolReplaced((list) => {
+      setEntries(list)
+      setProbingIds([])
+    })
     window.muse.getProxyProbeStatus().then(setProbe).catch(() => undefined)
     return () => {
       offProgress()
       offChanged()
+      offReplaced()
     }
   }, [])
 

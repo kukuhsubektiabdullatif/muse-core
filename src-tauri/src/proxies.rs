@@ -283,6 +283,11 @@ impl ProxyStore {
         self.entries.iter().map(view).collect()
     }
 
+    /// Raw stored entries (backup export; secrets stay sealed here).
+    pub fn all_entries(&self) -> &[ProxyEntry] {
+        &self.entries
+    }
+
     pub fn view(&self, id: &str) -> Option<ProxyView> {
         self.get(id).map(view)
     }

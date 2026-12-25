@@ -202,6 +202,27 @@ export type Dict = {
   about: string
   aboutDesc: string
   aboutRepo: string
+  backupTitle: string
+  backupDesc: string
+  backupCreate: string
+  backupRestore: string
+  backupUndo: string
+  backupPassword: string
+  backupPasswordConfirm: string
+  backupPasswordPlaceholder: string
+  backupPasswordHint: string
+  backupPasswordShort: string
+  backupPasswordMismatch: string
+  backupCreated: (accounts: number, proxies: number, profiles: number, path: string) => string
+  backupRestored: (accounts: number, proxies: number, profiles: number) => string
+  backupUndone: string
+  backupCanceled: string
+  backupConfirmTitle: string
+  backupConfirmRestore: string
+  backupConfirmUndo: string
+  backupConfirmCreate: string
+  backupNoteRestore: string
+  backupNoteUndo: string
   // Toolbar
   showSidebar: string
   hideSidebar: string
@@ -607,6 +628,30 @@ const id: Dict = {
   about: 'Tentang',
   aboutDesc: 'Aplikasi desktop multi-akun untuk Muse (Meta), dengan sesi terpisah per akun.',
   aboutRepo: 'Buka repositori',
+  backupTitle: 'Backup & restore',
+  backupDesc: 'Semua data (akun, pool proxy + password, profil VPS + secret/link, private key SSH, known_hosts, pengaturan) dikunci password di satu file .musecorebackup.',
+  backupCreate: 'Buat backup',
+  backupRestore: 'Pulihkan dari backup',
+  backupUndo: 'Batalkan restore terakhir',
+  backupPassword: 'Password backup',
+  backupPasswordConfirm: 'Ulangi password backup',
+  backupPasswordPlaceholder: 'Minimal 8 karakter',
+  backupPasswordHint: 'Password ini tidak disimpan di mana pun. Tanpa password yang sama, file backup tidak bisa dibuka.',
+  backupPasswordShort: 'Password minimal 8 karakter.',
+  backupPasswordMismatch: 'Konfirmasi password tidak sama.',
+  backupCreated: (accounts, proxies, profiles, path) =>
+    `Backup tersimpan (${accounts} akun, ${proxies} proxy, ${profiles} profil VPS): ${path}`,
+  backupRestored: (accounts, proxies, profiles) =>
+    `Backup dipulihkan: ${accounts} akun, ${proxies} proxy, ${profiles} profil VPS.`,
+  backupUndone: 'Restore terakhir dibatalkan.',
+  backupCanceled: 'Dibatalkan.',
+  backupConfirmTitle: 'Konfirmasi backup',
+  backupConfirmRestore:
+    'Data saat ini akan diganti isi backup. Salinan undo otomatis disimpan dan bisa dikembalikan lewat "Batalkan restore terakhir".',
+  backupConfirmUndo: 'Kembalikan data ke kondisi sebelum restore terakhir?',
+  backupConfirmCreate: 'Buat file backup terenkripsi dengan password ini?',
+  backupNoteRestore: 'Perhatian: data saat ini diganti, tunnel VPS diputus, dan akun dimuat ulang.',
+  backupNoteUndo: 'Hanya tersedia setelah restore; salinan undo disimpan sekali.',
   showSidebar: 'Tampilkan sidebar',
   hideSidebar: 'Sembunyikan sidebar',
   back: 'Kembali',
@@ -1031,6 +1076,30 @@ const en: Dict = {
   about: 'About',
   aboutDesc: 'A multi-account desktop app for Muse (Meta), with a separate session per account.',
   aboutRepo: 'Open repository',
+  backupTitle: 'Backup & restore',
+  backupDesc: 'All data (accounts, proxy pool + passwords, VPS profiles + secrets/links, SSH private keys, known_hosts, settings) is password-locked in one .musecorebackup file.',
+  backupCreate: 'Create backup',
+  backupRestore: 'Restore from backup',
+  backupUndo: 'Undo last restore',
+  backupPassword: 'Backup password',
+  backupPasswordConfirm: 'Repeat backup password',
+  backupPasswordPlaceholder: 'At least 8 characters',
+  backupPasswordHint: 'This password is not stored anywhere. Without the same password the backup file cannot be opened.',
+  backupPasswordShort: 'Password must be at least 8 characters.',
+  backupPasswordMismatch: 'Password confirmation does not match.',
+  backupCreated: (accounts, proxies, profiles, path) =>
+    `Backup saved (${accounts} accounts, ${proxies} proxies, ${profiles} VPS profiles): ${path}`,
+  backupRestored: (accounts, proxies, profiles) =>
+    `Backup restored: ${accounts} accounts, ${proxies} proxies, ${profiles} VPS profiles.`,
+  backupUndone: 'Last restore was undone.',
+  backupCanceled: 'Canceled.',
+  backupConfirmTitle: 'Backup confirmation',
+  backupConfirmRestore:
+    'Current data will be replaced by the backup. An undo copy is saved automatically and can be restored via "Undo last restore".',
+  backupConfirmUndo: 'Restore data to the state before the last restore?',
+  backupConfirmCreate: 'Create the encrypted backup file with this password?',
+  backupNoteRestore: 'Warning: current data is replaced, VPS tunnels are disconnected, and accounts are reloaded.',
+  backupNoteUndo: 'Only available after a restore; the undo copy is kept once.',
   showSidebar: 'Show sidebar',
   hideSidebar: 'Hide sidebar',
   back: 'Back',

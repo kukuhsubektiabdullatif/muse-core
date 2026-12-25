@@ -264,6 +264,19 @@ export type ProxyJsonImportResult =
   | { ok: true; path: string; result: ProxyImportResult }
   | { ok: false; reason: 'canceled' | 'invalid-json' }
 
+/** Ringkasan isi file `.musecorebackup` (dipakai di pesan sukses). */
+export type BackupSummary = {
+  accounts: number
+  proxies: number
+  profiles: number
+  keys: number
+}
+
+/** Hasil `backup_create` / `backup_restore` / `backup_undo`. */
+export type BackupResult =
+  | { ok: true; path?: string; summary?: BackupSummary }
+  | { ok: false; reason: string }
+
 /** `proxies_remove` result: refused while an account holds or locks the entry. */
 export type ProxyRemoveResult = {
   ok: boolean
