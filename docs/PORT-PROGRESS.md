@@ -1,6 +1,6 @@
-# Port dari Electron ke Rust — progres
+# Port dari Electron ke Rust - progres
 
-Versi Electron disimpan utuh di `../muse-core-bak` dan tidak diubah.
+Catatan perjalanan porting dari versi Electron ke Tauri 2 + Rust.
 
 ## Sudah dipindah
 

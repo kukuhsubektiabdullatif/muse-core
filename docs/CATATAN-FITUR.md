@@ -301,8 +301,8 @@ docking seperti Proxy pool/VPS/Akun).
   - Di bawahnya ada tombol **Account** (ikon orang + jumlah akun + panah): klik membuka daftar akun **di dalam alur sidebar** (bukan dropdown melayang) sehingga Proxy pool/VPS terdorong ke bawah; daftar menampilkan kotak **cari akun** (fokus otomatis saat dibuka, filter nama/id, `Esc` menutup), avatar kecil + nama + titik status + badge unread; klik akun membuka/memfokuskan tabnya dari view mana pun lalu daftar menutup (pencarian di-reset). Klik Dashboard/Proxy pool/VPS juga menutup daftar.
 
 - **Versi aplikasi**: versi Tauri sekarang **0.3.0** (lanjutan dari Electron
-  terakhir 0.2.0 di `muse-core-bak/package.json`): `package.json`,
-  `tauri.conf.json`, `src-tauri/Cargo.toml`, `package-lock.json`, `README.md`.
+  terakhir 0.2.0): `package.json`, `tauri.conf.json`,
+  `src-tauri/Cargo.toml`, `package-lock.json`, `README.md`.
   `SidebarVersion` di sidebar + About di Pengaturan + judul jendela menampilkan
   `v0.3.0`. Selesai.
 - **Periksa pembaruan in-app dari GitHub Releases** (banner Download / Nanti /
