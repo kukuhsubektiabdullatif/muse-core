@@ -35,11 +35,11 @@ kebutuhan dan arsitektur Musecore.
    update (Download / Nanti / Lewati versi) + Versi aplikasi; shortcut
    Ctrl/Cmd+1–4 untuk pindah tab dashboard, Ctrl/Cmd+F cari.
 
-Catatan pembanding: Musecore sudah punya tab bar + split view, panel Proxy
-pool penuh (probe/cancel, tag_salah/mati, lock/hold per akun, Export/Import
-JSON, relay SOCKS5 ber-kredensial per akun), Change IP per akun + rollback,
-deteksi profil/avatar/nama Muse otomatis, toast + unread, sleep/wake per akun,
-ganti bahasa ID/EN, sembunyikan sidebar.
+Fitur yang sudah ada di Musecore: tab bar + split view, panel Proxy pool penuh
+(probe/cancel, tag_salah/mati, lock/hold per akun, Export/Import JSON, relay
+SOCKS5 ber-kredensial per akun), Change IP per akun + rollback, deteksi
+profil/avatar/nama Muse otomatis, toast + unread, sleep/wake per akun, ganti
+bahasa ID/EN, sembunyikan sidebar.
 
 ---
 
@@ -466,7 +466,8 @@ Popup Tambah akun (juga Change IP + detail slot) punya dropdown **zona waktu
   `ProxyView.negara_lokasi` (negara keluar terverifikasi / tag);
   `VpsProfile.negara` (kode ISO 2 huruf, opsional, diisi di form VPS -
   diimpor Webshare otomatis dari `country_code`; juga kolom **Negara** di tabel
-  VPS). Modul baru `timezone.rs`: peta negara -> zona (plus kota-kota tambahan untuk negara multi-zona, mis. ID/US/AU/RU),
+  VPS). Modul baru `timezone.rs`: peta negara -> zona (plus kota-kota
+  tambahan untuk negara multi-zona, mis. ID/US/AU/RU),
   `for_country`, `normalize`, `resolve`, `options` (130 pilihan unik),
   `effective_for`/`auto_for` (override eksplisit -> negara profil VPS yang
   di-assign -> negara proxy pool akun -> ikut jam PC).

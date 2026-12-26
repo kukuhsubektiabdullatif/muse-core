@@ -148,7 +148,7 @@ npm run build
 
 ## 📚 Dokumentasi
 
-- [docs/CATATAN-FITUR.md](docs/CATATAN-FITUR.md) — rencana & catatan fitur
+- [docs/CATATAN-FITUR.md](docs/CATATAN-FITUR.md) — catatan fitur & rencana pengembangan
 - [docs/PORT-PROGRESS.md](docs/PORT-PROGRESS.md) — progres porting Electron → Tauri
 - [docs/UI.md](docs/UI.md) — catatan build UI
 
