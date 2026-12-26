@@ -1,5 +1,7 @@
 # 🎵 Musecore
 
+<img src="src-tauri/icons/icon.png" width="96" alt="Musecore icon" />
+
 **Kelola banyak akun Muse sekaligus — rapi, aman, dan jalan di Windows.**
 
 [![Version](https://img.shields.io/badge/version-0.3.1-4f8cff?style=flat-square)](https://github.com/noobicore/muse-core/releases/latest)
@@ -85,7 +87,22 @@ seperti browser.
 
 Ambil installer terbaru di halaman **[Releases](https://github.com/noobicore/muse-core/releases/latest)**:
 
-- `Musecore_0.3.1_x64-setup.exe` (Windows x64)
+- `Musecore_0.3.1_x64-setup.exe` (Windows x64) — 12.173.189 byte
+- SHA256: `E5C4434434199E9A797A41DA5C022240E81B631639B9B2F6784B2196B915A0B0`
+
+Cara pasang:
+1. Unduh installer, lalu jalankan.
+2. Jika muncul peringatan **Windows SmartScreen** ("Windows protected your PC"),
+   klik **More info** → **Run anyway** (installer belum ditandatangani secara
+   digital / code signing masih HOLD).
+3. Ikuti wizard sampai selesai — Musecore terpasang di
+   `%LOCALAPPDATA%\Musecore\musecore.exe`.
+
+Verifikasi file (opsional, di PowerShell):
+
+```powershell
+Get-FileHash .\Musecore_0.3.1_x64-setup.exe -Algorithm SHA256
+```
 
 > ℹ️ Installer belum ditandatangani secara digital, jadi Windows SmartScreen
 > mungkin menampilkan peringatan saat pertama dibuka.
