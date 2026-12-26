@@ -571,6 +571,14 @@ async fn accounts_open(app: AppHandle, id: String) -> Result<String, String> {
     let Some(account) = account else {
         return Err("akun tidak ditemukan".into());
     };
+    // Same guards as `accounts_show`: an unconfirmed or sleeping account has
+    // no connection to open, so a standalone window must not be created for it.
+    if !account.siap {
+        return Err("akun belum siap".into());
+    }
+    if account.asleep {
+        return Ok(String::new());
+    }
 
     // "Wajib lewat VPS": no standalone Muse window without its bound VPS tunnel.
     crate::route::gate_for(&app, &account.id)?;
@@ -776,8 +784,12 @@ async fn accounts_cancel(app: AppHandle, id: String) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     let windows = app.state::<AccountWindows>();
-    windows.wait_profile_released(&account.partition, 3000).await;
-    let _ = windows::wipe_profile(windows.sessions_dir(), &account.partition);
+    // An unconfirmed account never had a profile folder: waiting 3 seconds
+    // for a WebView2 that never started only made the popup feel stuck.
+    if windows.profile_dir(&account.partition).exists() {
+        windows.wait_profile_released(&account.partition, 3000).await;
+        let _ = windows::wipe_profile(windows.sessions_dir(), &account.partition);
+    }
     notify_list_changed(&app);
     Ok(())
 }
@@ -1054,6 +1066,12 @@ async fn reopen_account_views(app: &AppHandle, id: &str) -> Result<Option<String
     if let Some(partition) = partition {
         let windows = app.state::<AccountWindows>();
         if !windows.wait_profile_released(&partition, 5000).await {
+            // The reopen failed, but the monitor must still come back: it was
+            // stopped above and leaving it off would silently end monitoring
+            // for this account until the next route change.
+            if let Some(monitor) = &monitor {
+                monitor.start(app);
+            }
             return Err("profil akun masih terkunci, coba lagi sebentar".into());
         }
     }
@@ -1492,6 +1510,26 @@ fn pick_file(_app: &AppHandle, _title: &str, _filter: &str, _default_name: &str,
     None
 }
 
+/// Runs the native file dialog on a blocking worker thread: the dialog is
+/// modal and can stay open for minutes, which must not stall the async
+/// runtime (other commands, timers and events keep running meanwhile).
+async fn pick_file_async(
+    app: &AppHandle,
+    title: &str,
+    filter: &str,
+    default_name: &str,
+    save: bool,
+) -> Option<String> {
+    let app = app.clone();
+    let title = title.to_string();
+    let filter = filter.to_string();
+    let default_name = default_name.to_string();
+    tokio::task::spawn_blocking(move || pick_file(&app, &title, &filter, &default_name, save))
+        .await
+        .ok()
+        .flatten()
+}
+
 /// JSON export: writes the pool (passwords in plain text) to a file the user
 /// picks. Account references are not part of the file.
 #[tauri::command]
@@ -1499,7 +1537,7 @@ async fn proxies_export_json(app: AppHandle) -> serde_json::Value {
     let today = proxies::now_iso().chars().take(10).collect::<String>();
     let default_name = format!("musecore-pool-{today}.json");
     let filter = "JSON\0*.json\0\0";
-    let Some(path) = pick_file(&app, "Export proxy pool (JSON)", filter, &default_name, true) else {
+    let Some(path) = pick_file_async(&app, "Export proxy pool (JSON)", filter, &default_name, true).await else {
         return serde_json::json!({ "ok": false, "reason": "canceled" });
     };
     let data = {
@@ -1570,7 +1608,7 @@ async fn skills_export_json(app: AppHandle) -> serde_json::Value {
     let today = proxies::now_iso().chars().take(10).collect::<String>();
     let default_name = format!("musecore-skills-{today}.json");
     let filter = "JSON\0*.json\0\0";
-    let Some(path) = pick_file(&app, "Ekspor Skill Library (JSON)", filter, &default_name, true) else {
+    let Some(path) = pick_file_async(&app, "Ekspor Skill Library (JSON)", filter, &default_name, true).await else {
         return serde_json::json!({ "ok": false, "reason": "canceled" });
     };
     let skills = app
@@ -1591,18 +1629,31 @@ async fn skills_export_json(app: AppHandle) -> serde_json::Value {
     }
 }
 
+/// Largest JSON file accepted by the import dialogs: a user-picked file is
+/// untrusted, and the whole file is read into memory + parsed as one value.
+const MAX_IMPORT_JSON_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Reads an imported JSON file only when it is a small regular file.
+fn read_import_json(path: &str) -> Result<String, &'static str> {
+    let meta = std::fs::metadata(path).map_err(|_| "invalid-json")?;
+    if !meta.is_file() || meta.len() > MAX_IMPORT_JSON_BYTES {
+        return Err("too-large");
+    }
+    std::fs::read_to_string(path).map_err(|_| "invalid-json")
+}
+
 /// Imports skills from a JSON file and merges them into `customSkills`
 /// (same id replaces, same name is skipped so importing twice doesn't
 /// duplicate). Emits `settings:changed` like `settings_set`.
 #[tauri::command]
 async fn skills_import_json(app: AppHandle) -> serde_json::Value {
     let filter = "JSON\0*.json\0\0";
-    let Some(path) = pick_file(&app, "Impor Skill Library (JSON)", filter, "", false) else {
+    let Some(path) = pick_file_async(&app, "Impor Skill Library (JSON)", filter, "", false).await else {
         return serde_json::json!({ "ok": false, "reason": "canceled" });
     };
-    let text = match std::fs::read_to_string(&path) {
+    let text = match read_import_json(&path) {
         Ok(text) => text,
-        Err(_) => return serde_json::json!({ "ok": false, "reason": "invalid-json" }),
+        Err(reason) => return serde_json::json!({ "ok": false, "reason": reason }),
     };
     let parsed: serde_json::Value = match serde_json::from_str(&text) {
         Ok(value) => value,
@@ -1621,9 +1672,11 @@ async fn skills_import_json(app: AppHandle) -> serde_json::Value {
         .custom_skills;
     let mut added = 0usize;
     for skill in incoming {
+        // Replacing an entry that already had this id (or a duplicate id
+        // inside the same file) is an update, not a new skill: counting it
+        // made "N skill diimpor" overstate what was actually added.
         if let Some(slot) = merged.iter_mut().find(|s| s.id == skill.id) {
             *slot = skill;
-            added += 1;
             continue;
         }
         if merged.iter().any(|s| s.name.eq_ignore_ascii_case(&skill.name)) {
@@ -1650,12 +1703,12 @@ async fn skills_import_json(app: AppHandle) -> serde_json::Value {
 #[tauri::command]
 async fn proxies_import_json(app: AppHandle) -> serde_json::Value {
     let filter = "JSON\0*.json\0\0";
-    let Some(path) = pick_file(&app, "Import proxy pool (JSON)", filter, "", false) else {
+    let Some(path) = pick_file_async(&app, "Import proxy pool (JSON)", filter, "", false).await else {
         return serde_json::json!({ "ok": false, "reason": "canceled" });
     };
-    let text = match std::fs::read_to_string(&path) {
+    let text = match read_import_json(&path) {
         Ok(text) => text,
-        Err(_) => return serde_json::json!({ "ok": false, "reason": "invalid-json" }),
+        Err(reason) => return serde_json::json!({ "ok": false, "reason": reason }),
     };
     let parsed: serde_json::Value = match serde_json::from_str(&text) {
         Ok(value) => value,
@@ -1704,7 +1757,7 @@ async fn backup_create(app: AppHandle, password: String) -> serde_json::Value {
     };
     let default_name = backup::default_file_name();
     let filter = "Backup Musecore\0*.musecorebackup\0Semua file\0*\0\0";
-    let Some(path) = pick_file(&app, "Buat backup Musecore", filter, &default_name, true) else {
+    let Some(path) = pick_file_async(&app, "Buat backup Musecore", filter, &default_name, true).await else {
         return serde_json::json!({ "ok": false, "reason": "canceled" });
     };
     let path = ensure_extension(&path, backup::EXTENSION);
@@ -1730,15 +1783,23 @@ async fn backup_create(app: AppHandle, password: String) -> serde_json::Value {
         Ok(p) => p,
         Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
     };
-    let bytes = match backup::encrypt_backup(&password, &payload) {
-        Ok(b) => b,
-        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
-    };
-    if let Err(err) = std::fs::write(&path, bytes) {
-        eprintln!("[musecore] backup gagal ditulis: {err}");
-        return serde_json::json!({ "ok": false, "reason": format!("gagal menulis file: {err}") });
-    }
     let summary = backup::summary_of(&payload);
+    // PBKDF2 (600k iterations) + AES + writing the file are CPU/disk heavy:
+    // keep them off the async runtime so the app stays responsive meanwhile.
+    let write_path = path.clone();
+    let written = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let bytes = backup::encrypt_backup(&password, &payload)?;
+        std::fs::write(&write_path, bytes).map_err(|err| {
+            eprintln!("[musecore] backup gagal ditulis: {err}");
+            format!("gagal menulis file: {err}")
+        })
+    })
+    .await;
+    match written {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => return serde_json::json!({ "ok": false, "reason": err }),
+        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("backup gagal: {err}") }),
+    }
     serde_json::json!({ "ok": true, "path": path, "summary": summary })
 }
 
@@ -1748,23 +1809,25 @@ async fn backup_create(app: AppHandle, password: String) -> serde_json::Value {
 #[tauri::command]
 async fn backup_pick_restore_file(app: AppHandle) -> serde_json::Value {
     let filter = "Backup Musecore\0*.musecorebackup\0Semua file\0*\0\0";
-    let Some(path) = pick_file(&app, "Pulihkan dari backup Musecore", filter, "", false) else {
+    let Some(path) = pick_file_async(&app, "Pulihkan dari backup Musecore", filter, "", false).await else {
         return serde_json::json!({ "ok": false, "reason": "canceled" });
     };
-    let meta = match std::fs::metadata(&path) {
-        Ok(m) => m,
+    let read_path = path.clone();
+    let inspected = tokio::task::spawn_blocking(move || -> Result<backup::BackupFileInfo, String> {
+        let meta = std::fs::metadata(&read_path)
+            .map_err(|err| format!("gagal membaca file: {err}"))?;
+        if meta.len() > backup::MAX_BACKUP_FILE_BYTES {
+            return Err("File backup terlalu besar.".into());
+        }
+        let bytes = std::fs::read(&read_path)
+            .map_err(|err| format!("gagal membaca file: {err}"))?;
+        backup::inspect_file(&bytes)
+    })
+    .await;
+    let info = match inspected {
+        Ok(Ok(info)) => info,
+        Ok(Err(err)) => return serde_json::json!({ "ok": false, "reason": err }),
         Err(err) => return serde_json::json!({ "ok": false, "reason": format!("gagal membaca file: {err}") }),
-    };
-    if meta.len() > backup::MAX_BACKUP_FILE_BYTES {
-        return serde_json::json!({ "ok": false, "reason": "File backup terlalu besar." });
-    }
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("gagal membaca file: {err}") }),
-    };
-    let info = match backup::inspect_file(&bytes) {
-        Ok(i) => i,
-        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
     };
     let file_name = std::path::Path::new(&path)
         .file_name()
@@ -1787,31 +1850,37 @@ async fn backup_restore(app: AppHandle, path: String, password: String) -> serde
         Ok(dir) => dir,
         Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
     };
-    let meta = match std::fs::metadata(&path) {
-        Ok(m) => m,
+    let read_path = path.clone();
+    let decrypted = tokio::task::spawn_blocking(move || -> Result<backup::BackupPayload, String> {
+        let meta = std::fs::metadata(&read_path)
+            .map_err(|err| format!("gagal membaca file: {err}"))?;
+        if meta.len() > backup::MAX_BACKUP_FILE_BYTES {
+            return Err("File backup terlalu besar.".into());
+        }
+        let bytes = std::fs::read(&read_path)
+            .map_err(|err| format!("gagal membaca file: {err}"))?;
+        backup::decrypt_backup(&password, &bytes)
+    })
+    .await;
+    let payload = match decrypted {
+        Ok(Ok(payload)) => payload,
+        Ok(Err(err)) => return serde_json::json!({ "ok": false, "reason": err }),
         Err(err) => return serde_json::json!({ "ok": false, "reason": format!("gagal membaca file: {err}") }),
-    };
-    if meta.len() > backup::MAX_BACKUP_FILE_BYTES {
-        return serde_json::json!({ "ok": false, "reason": "File backup terlalu besar." });
-    }
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("gagal membaca file: {err}") }),
-    };
-    let payload = match backup::decrypt_backup(&password, &bytes) {
-        Ok(p) => p,
-        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
     };
     // Stop running tunnels/views before touching the data files: an active
     // monitor or tunnel would otherwise write its old state back over the
     // restored files.
     stop_for_restore(&app).await;
-    if let Err(err) = backup::snapshot_undo(&data_dir) {
-        return serde_json::json!({ "ok": false, "reason": err });
-    }
-    let summary = match backup::write_payload(&data_dir, &payload) {
-        Ok(s) => s,
-        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    let write_dir = data_dir.clone();
+    let written = tokio::task::spawn_blocking(move || -> Result<backup::BackupSummary, String> {
+        backup::snapshot_undo(&write_dir)?;
+        backup::write_payload(&write_dir, &payload)
+    })
+    .await;
+    let summary = match written {
+        Ok(Ok(summary)) => summary,
+        Ok(Err(err)) => return serde_json::json!({ "ok": false, "reason": err }),
+        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("restore gagal: {err}") }),
     };
     if let Err(err) = reload_after_restore(&app).await {
         return serde_json::json!({ "ok": false, "reason": err });
@@ -1830,8 +1899,12 @@ async fn backup_undo(app: AppHandle) -> serde_json::Value {
         return serde_json::json!({ "ok": false, "reason": "Tidak ada restore terakhir yang bisa dibatalkan." });
     }
     stop_for_restore(&app).await;
-    if let Err(err) = backup::apply_undo(&data_dir) {
-        return serde_json::json!({ "ok": false, "reason": err });
+    let undo_dir = data_dir.clone();
+    let undone = tokio::task::spawn_blocking(move || backup::apply_undo(&undo_dir)).await;
+    match undone {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => return serde_json::json!({ "ok": false, "reason": err }),
+        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("undo gagal: {err}") }),
     }
     if let Err(err) = reload_after_restore(&app).await {
         return serde_json::json!({ "ok": false, "reason": err });
@@ -2103,20 +2176,21 @@ fn vps_clear_secret(vps: State<'_, Vps>, id: String) -> Result<vps::VpsStateView
 
 /// Picks the SSH private key file for a profile (native open dialog).
 #[tauri::command]
-fn vps_pick_key_file(app: AppHandle) -> Option<String> {
-    pick_file(
+async fn vps_pick_key_file(app: AppHandle) -> Option<String> {
+    pick_file_async(
         &app,
         "Pilih private key SSH",
         "Private key\0id_*;*.pem;*.key;*\0Semua file\0*\0\0",
         "",
         false,
     )
+    .await
 }
 
 /// Picks a `.txt` / `.conf` VLESS or VMess link file and saves (or updates)
 /// the profile directly in Rust so the secret never crosses IPC to the UI.
 #[tauri::command]
-fn vps_import_link_file(
+async fn vps_import_link_file(
     app: AppHandle,
     vps: State<'_, Vps>,
     mode: vps::VpsMode,
@@ -2129,13 +2203,15 @@ fn vps_import_link_file(
         return Err("mode ini bukan VLESS/VMess".into());
     }
     let title = format!("Pilih file tautan {}", mode.label());
-    let Some(path) = pick_file(
+    let Some(path) = pick_file_async(
         &app,
         &title,
         "File teks (*.txt;*.conf)\0*.txt;*.conf\0Semua file\0*\0\0",
         "",
         false,
-    ) else {
+    )
+    .await
+    else {
         return Ok(None);
     };
     let meta = std::fs::metadata(&path).map_err(|e| format!("gagal membaca file: {e}"))?;
@@ -2606,12 +2682,30 @@ fn reg_run(args: &[&str]) -> Option<std::process::Output> {
 
 /// Source of truth is the Windows `Run` key, so the toggle survives restarts
 /// without changing `settings.json`.
+///
+/// The value must point at the exe that is running now: after an update/move
+/// the old path no longer exists, and showing the toggle as "on" would be a
+/// lie (and would launch nothing at login).
 #[tauri::command]
 fn autostart_get() -> bool {
     #[cfg(windows)]
     {
-        return reg_run(&["query", AUTOSTART_KEY, "/v", AUTOSTART_NAME])
-            .is_some_and(|out| out.status.success());
+        let Some(out) = reg_run(&["query", AUTOSTART_KEY, "/v", AUTOSTART_NAME]) else {
+            return false;
+        };
+        if !out.status.success() {
+            return false;
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let expected = autostart_command(&exe);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        return stdout.lines().any(|line| {
+            line.split_once("REG_SZ").is_some_and(|(_, value)| {
+                value.trim().eq_ignore_ascii_case(&expected)
+            })
+        });
     }
     #[cfg(not(windows))]
     {

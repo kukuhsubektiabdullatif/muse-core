@@ -273,7 +273,7 @@ export type ProxyExportResult =
 /** `proxies_import_json` result. */
 export type ProxyJsonImportResult =
   | { ok: true; path: string; result: ProxyImportResult }
-  | { ok: false; reason: 'canceled' | 'invalid-json' }
+  | { ok: false; reason: 'canceled' | 'invalid-json' | 'too-large' }
 
 /** `skills_export_json` result. */
 export type SkillExportResult =

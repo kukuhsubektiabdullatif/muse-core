@@ -1,8 +1,14 @@
 //! Upstream proxy description + the two connection paths (SOCKS5, HTTP CONNECT).
 
 use std::io;
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+
+/// Upper bound for one upstream connection (TCP connect + proxy handshake):
+/// a dead proxy or a silent SOCKS/HTTP server must not pin a relay task (or
+/// the pool probe) forever.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -22,10 +28,37 @@ pub struct Upstream {
 impl Upstream {
     /// Opens a tunnel to `target_host:target_port` through the upstream proxy.
     pub async fn connect(&self, target_host: &str, target_port: u16) -> io::Result<TcpStream> {
-        let mut stream = TcpStream::connect((self.host.as_str(), self.port)).await?;
+        // The SOCKS5 domain field is one length byte: a longer target cannot be
+        // encoded and would be truncated to a wrong length on the wire.
+        if self.kind == Kind::Socks5 && (target_host.is_empty() || target_host.len() > 255) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "socks5: target host must be 1-255 bytes",
+            ));
+        }
+        let mut stream = tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            TcpStream::connect((self.host.as_str(), self.port)),
+        )
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "upstream: connect timeout"))??;
         match self.kind {
-            Kind::Socks5 => self.socks5_handshake(&mut stream, target_host, target_port).await?,
-            Kind::Http => self.http_connect(&mut stream, target_host, target_port).await?,
+            Kind::Socks5 => {
+                tokio::time::timeout(
+                    CONNECT_TIMEOUT,
+                    self.socks5_handshake(&mut stream, target_host, target_port),
+                )
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "socks5: handshake timeout"))??;
+            }
+            Kind::Http => {
+                tokio::time::timeout(
+                    CONNECT_TIMEOUT,
+                    self.http_connect(&mut stream, target_host, target_port),
+                )
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "http: CONNECT timeout"))??;
+            }
         }
         Ok(stream)
     }
@@ -128,7 +161,11 @@ impl Upstream {
         }
         let text = String::from_utf8_lossy(&head);
         let status = text.lines().next().unwrap_or("");
-        if !status.contains(" 200") {
+        // Proper status-line check: `HTTP/1.x 200 ...`. A substring test
+        // would accept e.g. `HTTP/1.1 502 ... 200` or a non-HTTP reply.
+        let ok = status.starts_with("HTTP/")
+            && status.split_whitespace().nth(1) == Some("200");
+        if !ok {
             return Err(io::Error::other(format!("http: CONNECT rejected ({status})")));
         }
         Ok(())

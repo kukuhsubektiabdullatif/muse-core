@@ -302,7 +302,7 @@ async fn install_watcher(app: &AppHandle, label: &str, account_id: &str) {
         return;
     };
     let url = view.url().map(|u| u.to_string()).unwrap_or_default();
-    if !url.contains("muse.ai") {
+    if !crate::tabs::is_muse_host(&url) {
         return;
     }
     let script = install_script(account_id);
@@ -317,7 +317,7 @@ async fn drain_once(app: &AppHandle, label: &str, account_id: &str) {
         return;
     };
     let url = view.url().map(|u| u.to_string()).unwrap_or_default();
-    if !url.contains("muse.ai") {
+    if !crate::tabs::is_muse_host(&url) {
         return;
     }
     let app = app.clone();

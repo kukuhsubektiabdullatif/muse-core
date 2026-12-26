@@ -74,7 +74,10 @@ async fn eval_script(view: &tauri::Webview, script: &str) -> Result<Value, Strin
         })();
         if let Err(err) = result {
             if let Some(tx) = slot.lock().expect("skill slot poisoned").take() {
-                let _ = tx.send(format!("{{\"error\":\"{err}\"}}"));
+                // Serialize so quotes/backslashes in the OS error string cannot
+                // produce a malformed JSON reply.
+                let reply = serde_json::json!({ "error": err }).to_string();
+                let _ = tx.send(reply);
             }
         }
     });
@@ -116,7 +119,7 @@ pub async fn skill_prefill(app: AppHandle, id: String, text: String) -> Result<(
                 .and_then(|tab_id| app.get_webview(&tab_id));
             if let Some(view) = view {
                 let url = view.url().map(|u| u.to_string()).unwrap_or_default();
-                if url.contains("muse.ai") {
+                if crate::tabs::is_muse_host(&url) {
                     if let Ok(reply) = eval_script(&view, &script).await {
                         if reply.get("ok").and_then(|v| v.as_bool()) == Some(true) {
                             return Ok(());

@@ -71,7 +71,9 @@ export function BackupSection({ onRestored }: Props): JSX.Element {
   }
 
   const runCreate = async (): Promise<void> => {
-    if (password.length < MIN_PASSWORD) {
+    // Same rule as the Rust side (`chars().count()`): count code points, not
+    // UTF-16 units, so an emoji counts as one character in both places.
+    if ([...password].length < MIN_PASSWORD) {
       setNote({ kind: 'err', text: t.backupPasswordShort })
       return
     }
@@ -107,7 +109,7 @@ export function BackupSection({ onRestored }: Props): JSX.Element {
 
   const runRestore = async (): Promise<void> => {
     if (!picked) return
-    if (password.length === 0) {
+    if ([...password].length === 0) {
       setNote({ kind: 'err', text: t.backupPasswordShort })
       return
     }

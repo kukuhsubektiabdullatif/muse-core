@@ -463,10 +463,14 @@ export function App(): JSX.Element {
     })
     try {
       await window.muse.removeAccount(id)
+    } catch (err) {
+      // The optimistic removal above must not hide a failed delete.
+      console.warn('removeAccount failed:', err)
+      flashAppNote(getDict(appSettingsRef.current.language).removeFailed)
     } finally {
       await refresh()
     }
-  }, [del, refresh])
+  }, [del, refresh, flashAppNote])
 
   const handleOpenWindow = useCallback(async (id: string) => {
     const account = accounts.find((a) => a.id === id)

@@ -87,6 +87,7 @@ export type Dict = {
   jsonImport: string
   jsonImportHint: string
   jsonBadFile: string
+  importTooLarge: string
   // Header proxy chip / change IP
   changeIp: string
   changeIpNow: string
@@ -186,6 +187,7 @@ export type Dict = {
   removeTitle: (label: string) => string
   removeMessage: string
   removeConfirm: string
+  removeFailed: string
   cancel: string
   // Settings
   settingsTitle: string
@@ -466,6 +468,8 @@ export type Dict = {
   monitorNoMatch: string
   monitorTotal: (n: number) => string
   monitorPageOf: (page: number, total: number) => string
+  prevPage: string
+  nextPage: string
   // Tab Skill (katalog prompt)
   skillTitle: string
   skillHeading: string
@@ -633,6 +637,7 @@ const id: Dict = {
   jsonImport: 'Import JSON',
   jsonImportHint: 'Gabungkan isi file JSON ke pool. Proxy masuk sebagai bebas dan belum di-probe.',
   jsonBadFile: 'File bukan JSON pool yang valid.',
+  importTooLarge: 'File terlalu besar (maksimal 5 MB).',
   changeIp: 'Ganti IP',
   changeIpNow: 'Sekarang',
   reopenPopup: 'Buka popup koneksi lagi',
@@ -711,6 +716,7 @@ const id: Dict = {
   removeTitle: (label) => `Hapus akun "${label}"?`,
   removeMessage: 'Semua data login untuk akun ini akan dihapus permanen.',
   removeConfirm: 'Hapus',
+  removeFailed: 'Gagal menghapus akun.',
   cancel: 'Batal',
   settingsTitle: 'Pengaturan',
   theme: 'Tema',
@@ -1013,6 +1019,8 @@ const id: Dict = {
   monitorNoMatch: 'Tidak ada akun yang cocok dengan filter atau pencarian.',
   monitorTotal: (n) => `${n} akun`,
   monitorPageOf: (page, total) => `Halaman ${page} / ${total}`,
+  prevPage: 'Halaman sebelumnya',
+  nextPage: 'Halaman berikutnya',
   skillTitle: 'Skill Library',
   skillHeading: 'Skill untuk Muse',
   skillIntro:
@@ -1203,6 +1211,7 @@ const en: Dict = {
   jsonImport: 'Import JSON',
   jsonImportHint: 'Merge a JSON file into the pool. Proxies arrive free and unprobed.',
   jsonBadFile: 'That file is not a valid proxy pool JSON.',
+  importTooLarge: 'File is too large (max 5 MB).',
   changeIp: 'Change IP',
   changeIpNow: 'Now',
   reopenPopup: 'Open the connection popup again',
@@ -1281,6 +1290,7 @@ const en: Dict = {
   removeTitle: (label) => `Delete account "${label}"?`,
   removeMessage: 'All login data for this account will be permanently deleted.',
   removeConfirm: 'Delete',
+  removeFailed: 'Failed to delete the account.',
   cancel: 'Cancel',
   settingsTitle: 'Settings',
   theme: 'Theme',
@@ -1583,6 +1593,8 @@ const en: Dict = {
   monitorNoMatch: 'No accounts match the filter or search.',
   monitorTotal: (n) => `${n} accounts`,
   monitorPageOf: (page, total) => `Page ${page} / ${total}`,
+  prevPage: 'Previous page',
+  nextPage: 'Next page',
   skillTitle: 'Skill Library',
   skillHeading: 'Skills for Muse',
   skillIntro:

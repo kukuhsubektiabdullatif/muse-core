@@ -27,6 +27,24 @@ fn refreshing() -> &'static AtomicBool {
     &BUSY
 }
 
+/// RAII guard for the global `refreshing` flag: releasing it on drop means a
+/// panic or an early return in a scan can never leave the scanner stuck off.
+struct RefreshGuard;
+
+impl RefreshGuard {
+    fn acquire() -> Option<Self> {
+        (!refreshing().swap(true, Ordering::SeqCst)).then_some(RefreshGuard)
+    }
+}
+
+impl Drop for RefreshGuard {
+    fn drop(&mut self) {
+        refreshing().store(false, Ordering::SeqCst);
+    }
+}
+
+use crate::tabs::is_muse_host as is_muse_url;
+
 /// Interval of the background quota refresh (accounts that have a running
 /// monitor/tab view; sleeping accounts are skipped until woken).
 const REFRESH_EVERY: Duration = Duration::from_secs(300);
@@ -177,7 +195,10 @@ async fn scan_view(view: &tauri::Webview) -> Result<AccountUsage, String> {
             })();
             if let Err(err) = result {
                 if let Some(tx) = slot.lock().expect("usage slot poisoned").take() {
-                    let _ = tx.send(format!("{{\"error\":\"{err}\"}}"));
+                    // Serialize so quotes/backslashes in the OS error string
+                    // cannot produce a malformed JSON reply.
+                    let reply = serde_json::json!({ "error": err }).to_string();
+                    let _ = tx.send(reply);
                 }
             }
         });
@@ -255,8 +276,8 @@ fn store_usage(app: &AppHandle, account_id: &str, usage: AccountUsage) {
 
 /// Scans one account through a given view and saves the snapshot.
 async fn scan_and_store(app: &AppHandle, account_id: &str, view: &tauri::Webview) {
-    let on_muse = view.url().map(|u| u.to_string()).unwrap_or_default().contains("muse.ai");
-    if !on_muse {
+    let on_muse = view.url().map(|u| u.to_string()).unwrap_or_default();
+    if !is_muse_url(&on_muse) {
         return;
     }
     let resp = scan_view(view).await;
@@ -269,9 +290,9 @@ async fn scan_and_store(app: &AppHandle, account_id: &str, view: &tauri::Webview
 /// Refreshes every logged-in account that currently has a view (tab or hidden
 /// monitor). Returns how many snapshots were updated.
 pub async fn refresh_all(app: &AppHandle) -> usize {
-    if refreshing().swap(true, Ordering::SeqCst) {
+    let Some(_guard) = RefreshGuard::acquire() else {
         return 0;
-    }
+    };
     let ids: Vec<String> = app
         .try_state::<Accounts>()
         .map(|accounts| {
@@ -289,7 +310,7 @@ pub async fn refresh_all(app: &AppHandle) -> usize {
         let Some(view) = view_for(app, &id) else {
             continue;
         };
-        if !view.url().map(|u| u.to_string()).unwrap_or_default().contains("muse.ai") {
+        if !is_muse_url(&view.url().map(|u| u.to_string()).unwrap_or_default()) {
             continue;
         }
         let before = app
@@ -306,7 +327,6 @@ pub async fn refresh_all(app: &AppHandle) -> usize {
     if updated > 0 {
         crate::notify_list_changed(app);
     }
-    refreshing().store(false, Ordering::SeqCst);
     updated
 }
 
@@ -324,14 +344,16 @@ pub async fn refresh_if_stale(app: &AppHandle, account_id: &str, view: &tauri::W
             }
         })
         .unwrap_or(false);
-    if !needs || refreshing().swap(true, Ordering::SeqCst) {
+    if !needs {
         return;
     }
-    let on_muse = view.url().map(|u| u.to_string()).unwrap_or_default().contains("muse.ai");
-    if on_muse {
+    let Some(_guard) = RefreshGuard::acquire() else {
+        return;
+    };
+    let on_muse = view.url().map(|u| u.to_string()).unwrap_or_default();
+    if is_muse_url(&on_muse) {
         scan_and_store(app, account_id, view).await;
     }
-    refreshing().store(false, Ordering::SeqCst);
 }
 
 /// Retries the usage scan a few times after a hidden monitor view loads, so an

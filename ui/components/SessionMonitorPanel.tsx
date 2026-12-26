@@ -170,6 +170,7 @@ export function SessionMonitorPanel({ accounts, onAccounts, onOpen, onDetail, on
             type="search"
             className="pool-search slot-search"
             placeholder={t.monitorSearchPlaceholder}
+            aria-label={t.monitorSearchPlaceholder}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -306,6 +307,8 @@ export function SessionMonitorPanel({ accounts, onAccounts, onOpen, onDetail, on
           <button
             type="button"
             className="pool-import-toggle"
+            title={t.prevPage}
+            aria-label={t.prevPage}
             disabled={safePage <= 1}
             onClick={() => setPage(safePage - 1)}
           >
@@ -315,6 +318,8 @@ export function SessionMonitorPanel({ accounts, onAccounts, onOpen, onDetail, on
           <button
             type="button"
             className="pool-import-toggle"
+            title={t.nextPage}
+            aria-label={t.nextPage}
             disabled={safePage >= totalPages}
             onClick={() => setPage(safePage + 1)}
           >

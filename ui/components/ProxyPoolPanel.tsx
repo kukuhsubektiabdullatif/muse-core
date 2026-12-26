@@ -223,6 +223,7 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
       const res = await window.muse.importProxiesJson()
       if (!res.ok) {
         if (res.reason === 'invalid-json') setJsonNote({ kind: 'err', text: t.jsonBadFile })
+        else if (res.reason === 'too-large') setJsonNote({ kind: 'err', text: t.importTooLarge })
       } else {
         setImportOpen(true)
         setResult(res.result)

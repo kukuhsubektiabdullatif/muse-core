@@ -391,17 +391,6 @@ impl Monitor {
         });
     }
 
-    /// Reloads one account's hidden tab (its proxy was just changed).
-    pub fn reload_account(&self, app: &AppHandle, account_id: &str) {
-        let label = format!("monitor-{account_id}");
-        let Some(view) = app.get_webview(&label) else {
-            return;
-        };
-        if let Ok(url) = "https://muse.ai".parse() {
-            let _ = view.navigate(url);
-        }
-    }
-
     /// Ids of accounts that currently have a hidden background monitor tab
     /// running (for the session monitor screen).
     pub fn active_ids(&self) -> Vec<String> {

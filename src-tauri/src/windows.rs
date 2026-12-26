@@ -322,8 +322,27 @@ pub fn columns_for(count: usize, width: f64, min_panel: f64) -> usize {
 
 /// Deletes an account's profile folder. Caller must ensure its windows are
 /// closed first, otherwise WebView2 keeps files locked.
+///
+/// `partition` is a folder name inside `sessions/`; anything that could
+/// escape that folder (`..`, separators, a drive prefix) is refused so a
+/// hand-edited `accounts.json` cannot make this delete another directory.
 pub fn wipe_profile(sessions_dir: &Path, partition: &str) -> std::io::Result<()> {
-    let dir = sessions_dir.join(partition);
+    let name = partition.trim();
+    let safe = !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains(':')
+        && !name.contains("..")
+        && !name.chars().any(|c| c.is_control());
+    if !safe {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "nama profil tidak valid",
+        ));
+    }
+    let dir = sessions_dir.join(name);
     if dir.exists() {
         std::fs::remove_dir_all(dir)?;
     }
@@ -333,6 +352,27 @@ pub fn wipe_profile(sessions_dir: &Path, partition: &str) -> std::io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wipe_profile_refuses_escaping_partition_names() {
+        let root = std::env::temp_dir().join("musecore-wipe-profile-test");
+        let sessions = root.join("sessions");
+        let victim = root.join("victim");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::create_dir_all(&victim).unwrap();
+        std::fs::write(victim.join("keep.txt"), b"keep").unwrap();
+
+        for bad in ["", ".", "..", "../victim", "..\\victim", "C:\\victim", "a/b"] {
+            assert!(wipe_profile(&sessions, bad).is_err(), "must refuse {bad:?}");
+        }
+        assert!(victim.join("keep.txt").exists());
+
+        std::fs::create_dir_all(sessions.join("muse-1")).unwrap();
+        wipe_profile(&sessions, "muse-1").unwrap();
+        assert!(!sessions.join("muse-1").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn proxy_arg_routes_loopback_through_the_relay() {

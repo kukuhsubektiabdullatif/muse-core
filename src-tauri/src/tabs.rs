@@ -1339,6 +1339,15 @@ fn trusted(url: &url::Url) -> bool {
     matches!(url.scheme(), "https" | "http") && SITES.iter().any(|site| url.host_str() == Some(*site))
 }
 
+/// True only when the URL's host is exactly `muse.ai` (the in-page scripts
+/// refuse anything else). A substring check would accept `evil.com/?muse.ai`.
+pub fn is_muse_host(url: &str) -> bool {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_string))
+        .is_some_and(|host| host == "muse.ai")
+}
+
 /// `muse.ai/chat/1` → the same path on the other site (an empty path keeps
 /// the landing page). The account's login is shared by both: one profile.
 fn other_site(url: &str) -> String {
@@ -2202,6 +2211,16 @@ mod tests {
         let panel = geometry.get("tab-0").unwrap();
         // height includes header (row_h), view height = row_h - PANEL_HEADER (32)
         assert!(panel.3 > 0.0);
+    }
+
+    #[test]
+    fn is_muse_host_matches_exact_host_only() {
+        assert!(is_muse_host("https://muse.ai/"));
+        assert!(is_muse_host("https://muse.ai/chat/1?x=1"));
+        assert!(!is_muse_host("https://muse.ai.evil.com/"));
+        assert!(!is_muse_host("https://evil.com/?muse.ai"));
+        assert!(!is_muse_host("https://evil.com/muse.ai"));
+        assert!(!is_muse_host("not a url"));
     }
 
     // Helper to compute geometry with mocked window size

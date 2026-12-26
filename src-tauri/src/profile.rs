@@ -180,7 +180,7 @@ async fn check_profile(app: &AppHandle, tab_id: &str) {
     else {
         return;
     };
-    if !url.contains("muse.ai") {
+    if !crate::tabs::is_muse_host(&url) {
         return;
     }
     let Some(view) = app.get_webview(tab_id) else {
@@ -188,7 +188,7 @@ async fn check_profile(app: &AppHandle, tab_id: &str) {
     };
     // The tab's view may have navigated since the tab state was recorded.
     let live_url = view.url().map(|u| u.to_string()).unwrap_or_else(|_| url.clone());
-    if !live_url.contains("muse.ai") {
+    if !crate::tabs::is_muse_host(&live_url) {
         return;
     }
     let profile = read_profile(&view).await;
@@ -364,7 +364,12 @@ async fn read_login_state(view: &tauri::Webview) -> bool {
         if sent.is_err() {
             return false;
         }
-        rx.await.unwrap_or(false)
+        // A closed/unresponsive view may never invoke the cookie callback:
+        // never let the poller hang on it.
+        match tokio::time::timeout(Duration::from_secs(10), rx).await {
+            Ok(Ok(logged)) => logged,
+            _ => false,
+        }
     }
     #[cfg(not(windows))]
     {
@@ -394,7 +399,7 @@ unsafe fn cookies_have_login(list: &webview2_com::Microsoft::Web::WebView2::Win3
             continue;
         }
         let (name, value, domain) = (take_pwstr(name), take_pwstr(value), take_pwstr(domain));
-        if name == MUSE_COOKIE && domain.contains("muse.ai") && !value.is_empty() {
+        if name == MUSE_COOKIE && (domain == "muse.ai" || domain == ".muse.ai") && !value.is_empty() {
             return true;
         }
     }
@@ -450,7 +455,12 @@ async fn scan_profile(view: &tauri::Webview) -> (Option<String>, Option<String>,
         if sent.is_err() {
             return (None, None, None);
         }
-        let raw = rx.await.unwrap_or_default();
+        // The in-page script has its own 2.5 s + 1 s waits; a missing answer
+        // (closed view) must not stall the 6-second poller forever.
+        let raw = match tokio::time::timeout(Duration::from_secs(10), rx).await {
+            Ok(Ok(raw)) => raw,
+            _ => String::new(),
+        };
         parse_scan(&raw)
     }
     #[cfg(not(windows))]

@@ -45,6 +45,15 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
     window.muse.getAutostart().then(setAutostart).catch(() => undefined)
   }, [])
 
+  // Esc closes the dialog (keyboard users expect the same as the close button).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
   const toggleAutostart = async (): Promise<void> => {
     try {
       setAutostart(await window.muse.setAutostart(!autostart))
@@ -88,9 +97,9 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="modal settings-modal" role="dialog" aria-modal="true">
+      <div className="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
         <div className="settings-head">
-          <div className="modal-title">{t.settingsTitle}</div>
+          <div className="modal-title" id="settings-modal-title">{t.settingsTitle}</div>
           <button
             type="button"
             className="modal-close"

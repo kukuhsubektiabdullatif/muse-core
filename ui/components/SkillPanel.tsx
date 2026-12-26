@@ -138,7 +138,8 @@ export function SkillPanel({ onClose, accounts, onSendToAccount }: Props): JSX.E
     try {
       const res = await window.muse.importSkillsJson()
       if (!res.ok) {
-        if (res.reason !== 'canceled') flash('err', t.skillImportFail)
+        if (res.reason === 'too-large') flash('err', t.importTooLarge)
+        else if (res.reason !== 'canceled') flash('err', t.skillImportFail)
         return
       }
       const saved = await window.muse.getSettings()

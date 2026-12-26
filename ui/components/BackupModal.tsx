@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useI18n } from '../I18nContext'
 import { BackupSection } from './BackupSection'
 
@@ -11,6 +12,14 @@ type Props = {
 export function BackupModal({ onClose, onRestored }: Props): JSX.Element {
   const { t } = useI18n()
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
   return (
     <div
       className="modal-overlay content-overlay"
@@ -18,9 +27,9 @@ export function BackupModal({ onClose, onRestored }: Props): JSX.Element {
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="modal settings-modal backup-modal" role="dialog" aria-modal="true">
+      <div className="modal settings-modal backup-modal" role="dialog" aria-modal="true" aria-labelledby="backup-modal-title">
         <div className="settings-head">
-          <div className="modal-title">{t.backupTitle}</div>
+          <div className="modal-title" id="backup-modal-title">{t.backupTitle}</div>
           <button
             type="button"
             className="modal-close"
