@@ -27,6 +27,13 @@ type Props = {
   tzOptions: TimezoneOption[]
   /** Zone the account would use on auto right now (route country, if known). */
   tzAuto: string | null
+  /** Existing logged-out account: its current route is prefilled. */
+  reconnect?: boolean
+  currentProxyId?: string | null
+  currentVpsId?: string | null
+  currentTimezone?: string
+  /** Dialog title override (default: `t.connection`). */
+  title?: string
 }
 
 /**
@@ -53,22 +60,27 @@ export function ProxySetupModal({
   onStatuses,
   onAssigned,
   tzOptions,
-  tzAuto
+  tzAuto,
+  reconnect = false,
+  currentProxyId = null,
+  currentVpsId = null,
+  currentTimezone = '',
+  title
 }: Props): JSX.Element {
   const { t } = useI18n()
   const [entries, setEntries] = useState<ProxyEntryView[] | null>(null)
-  const [proxyOn, setProxyOn] = useState(true)
-  const [proxyId, setProxyId] = useState('')
+  const [proxyOn, setProxyOn] = useState(reconnect ? !!currentProxyId : true)
+  const [proxyId, setProxyId] = useState(currentProxyId ?? '')
   const [lock, setLock] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   /** Progress line while Connect runs (VPS tunnel connect). */
   const [status, setStatus] = useState<string | null>(null)
-  const [tz, setTz] = useState('')
+  const [tz, setTz] = useState(currentTimezone)
   const [email, setEmail] = useState(() => accounts.find((a) => a.id === accountId)?.email ?? '')
   const [emailError, setEmailError] = useState<string | null>(null)
-  const [vpsOn, setVpsOn] = useState(false)
-  const [vpsPick, setVpsPickState] = useState('')
+  const [vpsOn, setVpsOn] = useState(!!currentVpsId)
+  const [vpsPick, setVpsPickState] = useState(currentVpsId ?? '')
   const [vpsLock, setVpsLock] = useState(false)
   const onVpsPick = useCallback((id: string | null) => setVpsPickState(id ?? ''), [])
 
@@ -88,11 +100,19 @@ export function ProxySetupModal({
   }, [])
 
   /**
-   * Entries offered for the next account: free ones only. A locked entry is
-   * bound to the account it was locked for, so it never shows up here again
-   * (one lock per session).
+   * Entries offered: free ones, plus the account's own held/locked entry when
+   * reconnecting a logged-out account. A locked entry is bound to the account
+   * it was locked for, so it never shows up for another account.
    */
-  const options = useMemo(() => (entries ?? []).filter((e) => !e.lockAt), [entries])
+  const options = useMemo(
+    () =>
+      (entries ?? []).filter((e) => {
+        if (e.lockAt && e.lockAt !== accountId) return false
+        if (e.dipakai && e.dipakai !== accountId) return false
+        return true
+      }),
+    [entries, accountId]
+  )
 
   const chosen = proxyOn ? (options.find((e) => e.id === proxyId) ?? null) : null
 
@@ -159,11 +179,25 @@ export function ProxySetupModal({
 
   // Keep the selection valid when the list loads or changes.
   useEffect(() => {
+    if (!entries) return
     if (proxyId && !options.some((e) => e.id === proxyId)) {
       setProxyId('')
       setLock(false)
     }
-  }, [options, proxyId])
+  }, [entries, options, proxyId])
+
+  // Reconnecting a logged-out account: reflect the lock it already holds.
+  useEffect(() => {
+    if (!entries || !currentProxyId) return
+    const entry = entries.find((e) => e.id === currentProxyId)
+    if (entry) setLock(entry.lockAt === accountId)
+  }, [entries, currentProxyId, accountId])
+
+  useEffect(() => {
+    if (!currentVpsId) return
+    const prof = vps.profiles.find((p) => p.id === currentVpsId)
+    if (prof) setVpsLock(prof.lockAt === accountId)
+  }, [currentVpsId, vps.profiles, accountId])
 
   const onPick = (id: string): void => {
     setProxyId(id)
@@ -192,16 +226,21 @@ export function ProxySetupModal({
       if (!prof) return t.changeVpsPick
       if (prof.lockAt && prof.lockAt !== accountId) return t.changeVpsHeld
       if (vpsLock && prof.dipakaiOleh.some((a) => a !== accountId)) return t.changeVpsSharedLockBlocked
-      const res = await window.muse.assignAccountVps(accountId, prof.id, vpsLock)
-      if (!res.ok) {
-        return res.reason === 'held'
-          ? t.changeVpsHeld
-          : res.reason === 'missing-vps'
-            ? t.changeVpsEmpty
-            : t.changeVpsPick
+      // Same profile + lock as the account already has (logged-out reconnect):
+      // skip the re-assign so its views are not torn down for nothing.
+      const sameBinding = currentVpsId === prof.id && vpsLock === (prof.lockAt === accountId)
+      if (!sameBinding) {
+        const res = await window.muse.assignAccountVps(accountId, prof.id, vpsLock)
+        if (!res.ok) {
+          return res.reason === 'held'
+            ? t.changeVpsHeld
+            : res.reason === 'missing-vps'
+              ? t.changeVpsEmpty
+              : t.changeVpsPick
+        }
+        onVps(res.vps)
+        onAssigned()
       }
-      onVps(res.vps)
-      onAssigned()
       const st = statuses[prof.id]?.state ?? 'off'
       if (st !== 'online') {
         setStatus(t.changeIpConnectingVps(prof.name))
@@ -209,12 +248,19 @@ export function ProxySetupModal({
           await window.muse.connectVps(prof.id)
         } catch (err) {
           onStatuses()
-          onVps(await window.muse.getVps().catch(() => res.vps))
+          onVps(await window.muse.getVps().catch(() => vps))
           return String(err)
         }
         onStatuses()
       }
       return null
+    }
+    if (!vpsOn && currentVpsId) {
+      const res = await window.muse.assignAccountVps(accountId, null, false)
+      if (res.ok) {
+        onVps(res.vps)
+        onAssigned()
+      }
     }
     return null
   }
@@ -225,6 +271,21 @@ export function ProxySetupModal({
     if (!(await saveEmail())) {
       setBusy(false)
       return
+    }
+    // Logged-out reconnect: "Next without proxy/VPS" must also drop any old
+    // VPS binding, otherwise the account keeps routing through the old VPS.
+    if (currentVpsId) {
+      try {
+        const res = await window.muse.assignAccountVps(accountId, null, false)
+        if (res.ok) {
+          onVps(res.vps)
+          onAssigned()
+        }
+      } catch (err) {
+        setError(String(err))
+        setBusy(false)
+        return
+      }
     }
     onDirect()
   }
@@ -266,7 +327,7 @@ export function ProxySetupModal({
     <div className="modal-overlay content-overlay">
       <div className="modal">
         <div className="modal-head">
-          <div className="modal-title">{t.connection}</div>
+          <div className="modal-title">{title ?? t.connection}</div>
           <button
             type="button"
             className="modal-close"
@@ -387,7 +448,7 @@ export function ProxySetupModal({
 
         <VpsQuickSection
           accountId={accountId}
-          currentVpsId={null}
+          currentVpsId={currentVpsId}
           vps={vps}
           statuses={statuses}
           enabled={vpsOn}

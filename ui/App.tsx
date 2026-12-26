@@ -55,7 +55,7 @@ export function App(): JSX.Element {
   /** Popup Backup & restore (hamburger menu). */
   const [backupOpen, setBackupOpen] = useState(false)
   /** Connection popup + the account it is being set up for (created on open). */
-  const [proxy, setProxy] = useState<{ accountId: string } | null>(null)
+  const [proxy, setProxy] = useState<{ accountId: string; reconnect?: boolean } | null>(null)
   const [poolOpen, setPoolOpen] = useState(false)
   /** VPS screen panel (docked like the proxy pool). */
   const [vpsOpen, setVpsOpen] = useState(false)
@@ -325,6 +325,18 @@ export function App(): JSX.Element {
       // wakes it: clicking the card does nothing.
       const account = accounts.find((a) => a.id === id)
       if (account?.asleep) return
+      // Logged out from Muse: offer the connection popup (proxy pool / VPS)
+      // again like a new account, so the login page never opens on the old
+      // route; after connecting it opens on the newly picked route.
+      if (account && account.siap && !account.loggedIn) {
+        setPoolOpen(false)
+        setSlotOpen(false)
+        setMonitorOpen(false)
+        setVpsOpen(false)
+        setSkillOpen(false)
+        setProxy({ accountId: id, reconnect: true })
+        return
+      }
       // Per-account gate "Wajib lewat VPS": blocked accounts get the banner, not
       // a route check for a tunnel that is down.
       if (account && vps.required && account.vpsId && vpsStatuses[account.vpsId]?.state !== 'online') {
@@ -397,7 +409,12 @@ export function App(): JSX.Element {
     const current = proxy
     if (!current) return
     setProxy(null)
-    const res = await window.muse.connectAccount(current.accountId, null, false)
+    // Reconnect: keep the account confirmed and only switch its route to
+    // direct (accounts_connect would also work, but the reconnect path uses
+    // the same probe/rollback as Change IP).
+    const res = current.reconnect
+      ? await window.muse.changeAccountProxy(current.accountId, null, false)
+      : await window.muse.connectAccount(current.accountId, null, false)
     if (!res.ok) return
     await refresh()
     setSlotOpen(false)
@@ -414,8 +431,26 @@ export function App(): JSX.Element {
       const current = proxy
       if (!current) return
       setProxy(null)
-      const res = await window.muse.connectAccount(current.accountId, proxyId, lock)
-      if (!res.ok) return
+      // Reconnect: the account is already confirmed; only its route changes
+      // (accounts_change_proxy also probes the new entry and rolls back when
+      // it does not answer).
+      const res = current.reconnect
+        ? await window.muse.changeAccountProxy(current.accountId, proxyId, lock)
+        : await window.muse.connectAccount(current.accountId, proxyId, lock)
+      if (!res.ok) {
+        if (current.reconnect) {
+          const tt = getDict(appSettingsRef.current.language)
+          const reason = 'reason' in res ? res.reason : ''
+          flashAppNote(
+            reason === 'held'
+              ? tt.popupHeld
+              : reason === 'unreachable'
+                ? tt.changeIpFailed
+                : tt.changeIpMissing
+          )
+        }
+        return
+      }
       await refresh()
       setSlotOpen(false)
       setMonitorOpen(false)
@@ -424,18 +459,19 @@ export function App(): JSX.Element {
       await window.muse.showAccount(current.accountId)
       setActiveId(current.accountId)
     },
-    [proxy, refresh]
+    [proxy, refresh, flashAppNote]
   )
 
   /**
-   * Popup closed without a choice: the account was never listed and never
-   * connected, so it is dropped here (no data to wipe, no trace left).
+   * Popup closed without a choice: an unconfirmed account was never listed and
+   * never connected, so it is dropped here (no data to wipe, no trace left).
+   * A logged-out reconnect only closes the popup; the account stays.
    */
   const cancelConnect = useCallback(async () => {
     const current = proxy
     if (!current) return
     setProxy(null)
-    await window.muse.cancelAccount(current.accountId)
+    if (!current.reconnect) await window.muse.cancelAccount(current.accountId)
   }, [proxy])
 
   const requestDelete = useCallback(
@@ -877,22 +913,30 @@ export function App(): JSX.Element {
           )
         })()}
 
-        {proxy && (
-          <ProxySetupModal
-            accountId={proxy.accountId}
-            accounts={accounts}
-            onClose={() => void cancelConnect()}
-            onDirect={() => void connectDirect()}
-            onConfirm={(id, lock) => void connectProxy(id, lock)}
-            vps={vps}
-            statuses={vpsStatuses}
-            onVps={setVps}
-            onStatuses={refreshVpsStatuses}
-            onAssigned={() => void refresh()}
-            tzOptions={tzOptions}
-            tzAuto={tzInfo.auto[proxy.accountId] ?? null}
-          />
-        )}
+        {proxy && (() => {
+          const proxyAccount = accounts.find((a) => a.id === proxy.accountId) ?? null
+          return (
+            <ProxySetupModal
+              accountId={proxy.accountId}
+              accounts={accounts}
+              onClose={() => void cancelConnect()}
+              onDirect={() => void connectDirect()}
+              onConfirm={(id, lock) => void connectProxy(id, lock)}
+              vps={vps}
+              statuses={vpsStatuses}
+              onVps={setVps}
+              onStatuses={refreshVpsStatuses}
+              onAssigned={() => void refresh()}
+              tzOptions={tzOptions}
+              tzAuto={tzInfo.auto[proxy.accountId] ?? null}
+              reconnect={!!proxy.reconnect}
+              currentProxyId={proxyAccount?.proxyId ?? null}
+              currentVpsId={proxyAccount?.vpsId ?? null}
+              currentTimezone={proxyAccount?.timezone ?? ''}
+              title={proxy.reconnect ? t.reconnectTitle : t.connection}
+            />
+          )
+        })()}
 
         {changeAccount && (
           <ChangeProxyModal

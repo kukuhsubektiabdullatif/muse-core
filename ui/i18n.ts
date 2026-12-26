@@ -56,6 +56,7 @@ export type Dict = {
   failedCount: (n: number) => string
   // Add-account connection popup (proxy pool dropdown)
   connection: string
+  reconnectTitle: string
   viaProxy: string
   directConnection: string
   popupProxy: string
@@ -614,6 +615,7 @@ const id: Dict = {
   probeFail: (n) => `${n} gagal`,
   failedCount: (n) => `gagal ${n}x`,
   connection: 'Koneksi',
+  reconnectTitle: 'Sambungkan ulang akun',
   viaProxy: 'lewat pool proxy',
   directConnection: 'langsung (tanpa proxy)',
   popupProxy: 'Proxy',
@@ -1188,6 +1190,7 @@ const en: Dict = {
   probeFail: (n) => `${n} failed`,
   failedCount: (n) => `failed ${n}x`,
   connection: 'Connection',
+  reconnectTitle: 'Reconnect account',
   viaProxy: 'through a pool proxy',
   directConnection: 'direct (no proxy)',
   popupProxy: 'Proxy',
