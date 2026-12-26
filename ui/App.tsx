@@ -67,6 +67,11 @@ export function App(): JSX.Element {
   const [slotFocusId, setSlotFocusId] = useState<string | null>(null)
   /** Tab "Skill": katalog prompt, docked like the proxy pool. */
   const [skillOpen, setSkillOpen] = useState(false)
+  /** Skill "Kirim" yang menunggu akunnya terbuka (diisi setelah route check). */
+  const pendingSkillRef = useRef<{ accountId: string; text: string } | null>(null)
+  /** Pesan singkat di atas konten (gagal tempel skill ke chat Muse). */
+  const [appNote, setAppNote] = useState<string | null>(null)
+  const appNoteTimer = useRef<number | null>(null)
   /** Account ids with a standalone Muse window open (block slot delete). */
   const [openWindowIds, setOpenWindowIds] = useState<string[]>([])
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
@@ -89,6 +94,9 @@ export function App(): JSX.Element {
   const [tzOptions, setTzOptions] = useState<TimezoneOption[]>([])
   const [tzInfo, setTzInfo] = useState<TimezonesResult>({ options: [], effective: {}, explicit: {}, auto: {} })
   const t = getDict(appSettings.language)
+  /** Bahasa terbaru untuk callback async (pesan error tetap ikut bahasa aktif). */
+  const appSettingsRef = useRef(appSettings)
+  appSettingsRef.current = appSettings
   const { tabs, panels, split } = snap
 
   // Show the version in the window's title bar (Windows uses the HTML title).
@@ -271,23 +279,40 @@ export function App(): JSX.Element {
     } catch {}
   }, [proxy])
 
-  /** Opens the account's Muse tab (already route-checked or confirmed). */
-  const openAccountNow = useCallback(async (id: string) => {
-    setPoolOpen(false)
-    setSlotOpen(false)
-    setMonitorOpen(false)
-    setVpsOpen(false)
-    setSkillOpen(false)
-    try {
-      await window.muse.showAccount(id)
-    } catch (err) {
-      // "Wajib lewat VPS": the core refused (tunnel offline); the banner
-      // already tells the user why and offers Connect VPS.
-      console.warn('accounts_show refused:', err)
-      return
-    }
-    setActiveId(id)
+  const flashAppNote = useCallback((text: string) => {
+    setAppNote(text)
+    if (appNoteTimer.current) window.clearTimeout(appNoteTimer.current)
+    appNoteTimer.current = window.setTimeout(() => setAppNote(null), 4200)
   }, [])
+
+  /** Opens the account's Muse tab (already route-checked or confirmed). */
+  const openAccountNow = useCallback(
+    async (id: string) => {
+      setPoolOpen(false)
+      setSlotOpen(false)
+      setMonitorOpen(false)
+      setVpsOpen(false)
+      setSkillOpen(false)
+      try {
+        await window.muse.showAccount(id)
+      } catch (err) {
+        // "Wajib lewat VPS": the core refused (tunnel offline); the banner
+        // already tells the user why and offers Connect VPS.
+        console.warn('accounts_show refused:', err)
+        pendingSkillRef.current = null
+        return
+      }
+      setActiveId(id)
+      // Skill "Kirim": tempel ke kotak chat Muse akun ini (Enter tetap manual).
+      const pending = pendingSkillRef.current
+      if (pending && pending.accountId === id) {
+        pendingSkillRef.current = null
+        const tNow = getDict(appSettingsRef.current.language)
+        window.muse.prefillSkill(id, pending.text).catch(() => flashAppNote(tNow.skillSendFail))
+      }
+    },
+    [flashAppNote]
+  )
 
   const handleShow = useCallback(
     async (id: string) => {
@@ -320,6 +345,7 @@ export function App(): JSX.Element {
         setRouteCheck(id)
         return
       }
+      // Reaches here only when the route was already confirmed above.
       if (autoVps) {
         setRouteConfirmed((prev) => {
           if (prev.has(id)) return prev
@@ -344,6 +370,21 @@ export function App(): JSX.Element {
       void openAccountNow(id)
     },
     [openAccountNow]
+  )
+
+  /**
+   * Skill "Kirim": pilih akun -> tutup panel Skill, buka tab Muse akun itu
+   * (alur normal: gate VPS / route check), lalu tempel teks ke kotak chat.
+   * Teks disimpan dulu supaya tetap jalan setelah route check dikonfirmasi.
+   */
+  const sendSkillToAccount = useCallback(
+    (accountId: string, text: string) => {
+      const account = accounts.find((a) => a.id === accountId)
+      if (!account || account.asleep || !account.loggedIn) return
+      pendingSkillRef.current = { accountId, text }
+      void handleShow(accountId)
+    },
+    [accounts, handleShow]
   )
 
   /** Next without proxy: the account becomes visible, then its tab opens. */
@@ -701,7 +742,21 @@ export function App(): JSX.Element {
             onClose={() => setVpsOpen(false)}
           />
         )}
-        {skillOpen && <SkillPanel onClose={() => setSkillOpen(false)} />}
+        {skillOpen && (
+          <SkillPanel
+            onClose={() => setSkillOpen(false)}
+            accounts={accounts}
+            onSendToAccount={sendSkillToAccount}
+          />
+        )}
+        {appNote ? (
+          <div className="vps-panel-note err app-note" role="status">
+            <span>{appNote}</span>
+            <button type="button" className="pool-json-note-close" aria-label={t.close} onClick={() => setAppNote(null)}>
+              ✕
+            </button>
+          </div>
+        ) : null}
         {accounts.length > 0 ? (
           <Toolbar
             settings={appSettings}
@@ -776,7 +831,11 @@ export function App(): JSX.Element {
                   return code
                 }
               }}
-              onClose={() => setRouteCheck(null)}
+              onClose={() => {
+                // Route check dibatalkan: batalkan juga skill "Kirim" yang menunggu.
+                pendingSkillRef.current = null
+                setRouteCheck(null)
+              }}
               onOpen={() => confirmRoute(routeCheck)}
               onChangeRoute={() => changeRouteFromCheck(routeCheck)}
             />

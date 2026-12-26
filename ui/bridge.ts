@@ -117,6 +117,8 @@ const api = {
     invoke<Account | null>('accounts_update', { id, patch }).then((a) => a ?? undefined),
   /** Shows the account in the main window: opens or focuses its tab. */
   showAccount: (id: string): Promise<void> => invoke('accounts_show', { id }),
+  /** Tempel teks skill ke kotak chat Muse akun ini (tidak mengirim; user tekan Enter). */
+  prefillSkill: (id: string, text: string): Promise<void> => invoke('skill_prefill', { id, text }),
   /** Standalone Muse window (header "open window", sidebar ⧉). */
   openInWindow: (id: string): Promise<void> => invoke('accounts_open_window', { id }),
   /** Account ids with at least one standalone Muse window open. */

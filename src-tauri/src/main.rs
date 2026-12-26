@@ -19,6 +19,7 @@ mod route;
 mod secrets;
 mod relay;
 mod settings;
+mod skill_send;
 mod tabs;
 mod timezone;
 mod tray;
@@ -2691,6 +2692,7 @@ fn main() {
             accounts_open_windows,
             accounts_open_ids,
             accounts_monitored,
+            skill_send::skill_prefill,
             usage_refresh,
             accounts_close,
             accounts_connect,

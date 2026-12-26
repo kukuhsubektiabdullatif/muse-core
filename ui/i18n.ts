@@ -514,6 +514,15 @@ export type Dict = {
   skillImported: (n: number) => string
   skillExported: (n: number, path: string) => string
   skillImportFail: string
+  skillSend: string
+  skillSendAll: string
+  skillSendPickTitle: string
+  skillSendSearch: string
+  skillSendNoMatch: string
+  skillSendEmpty: string
+  skillSendDisabledAsleep: string
+  skillSendDisabledNotLoggedIn: string
+  skillSendFail: string
 }
 
 /** One skill inside a catalog group; `id` is the folder name in the repo. */
@@ -1103,6 +1112,15 @@ const id: Dict = {
   skillImported: (n) => `${n} skill diimpor.`,
   skillExported: (n, path) => `${n} skill diekspor ke ${path}`,
   skillImportFail: 'Gagal mengimpor skill. Pastikan file JSON valid.',
+  skillSend: 'Kirim',
+  skillSendAll: 'Kirim semua',
+  skillSendPickTitle: 'Kirim ke akun Muse',
+  skillSendSearch: 'Cari akun...',
+  skillSendNoMatch: 'Akun tidak ditemukan.',
+  skillSendEmpty: 'Belum ada akun.',
+  skillSendDisabledAsleep: 'Akun sedang tidur',
+  skillSendDisabledNotLoggedIn: 'Belum login',
+  skillSendFail: 'Gagal menempel ke kotak chat Muse. Pastikan tab akun sudah terbuka di muse.ai.',
 }
 
 const en: Dict = {
@@ -1664,6 +1682,15 @@ const en: Dict = {
   skillImported: (n) => `${n} skills imported.`,
   skillExported: (n, path) => `${n} skills exported to ${path}`,
   skillImportFail: 'Failed to import skills. Make sure the JSON file is valid.',
+  skillSend: 'Send',
+  skillSendAll: 'Send all',
+  skillSendPickTitle: 'Send to Muse account',
+  skillSendSearch: 'Search accounts...',
+  skillSendNoMatch: 'No accounts found.',
+  skillSendEmpty: 'No accounts yet.',
+  skillSendDisabledAsleep: 'Account is asleep',
+  skillSendDisabledNotLoggedIn: 'Not logged in',
+  skillSendFail: 'Failed to paste into the Muse chat box. Make sure the account tab is open on muse.ai.',
 }
 
 

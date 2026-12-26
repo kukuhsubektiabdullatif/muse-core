@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../I18nContext'
 import type { SkillGroup } from '../i18n'
-import type { CustomSkill } from '../types'
+import type { Account, CustomSkill } from '../types'
+import { avatarColorHex, avatarImage, initialOf } from '../avatar'
 
 type Props = {
   onClose: () => void
+  accounts: Account[]
+  /** Kirim: buka akun (tab Muse) lalu tempel teks ke kotak chat-nya. */
+  onSendToAccount: (accountId: string, text: string) => void
 }
 
 /** Form state for adding/editing a custom skill (`id` empty = new). */
@@ -48,7 +52,7 @@ function linksFor(group: SkillGroup, itemId: string): string[] {
  * bawaan ada di i18n; skill buatan pengguna disimpan di `settings.json`
  * (`customSkills`) lewat settings_get/settings_set.
  */
-export function SkillPanel({ onClose }: Props): JSX.Element {
+export function SkillPanel({ onClose, accounts, onSendToAccount }: Props): JSX.Element {
   const { t } = useI18n()
   const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const timer = useRef<number | null>(null)
@@ -56,6 +60,25 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
   const [draft, setDraft] = useState<SkillDraft | null>(null)
   const [saving, setSaving] = useState(false)
   const [search, setSearch] = useState('')
+  /** Popup pilih akun: teks skill yang akan ditempel ke chat akun terpilih. */
+  const [sendText, setSendText] = useState<string | null>(null)
+  const [accountSearch, setAccountSearch] = useState('')
+  const accountSearchRef = useRef<HTMLInputElement>(null)
+
+  // Popup kirim: fokus ke kotak cari akun, Esc menutup.
+  useEffect(() => {
+    if (sendText == null) return
+    setAccountSearch('')
+    const focusTimer = window.setTimeout(() => accountSearchRef.current?.focus(), 30)
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setSendText(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.clearTimeout(focusTimer)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [sendText])
 
   useEffect(() => {
     window.muse
@@ -170,6 +193,24 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
     .filter((group) => group.items.length > 0)
   const toolsFiltered = q ? t.skillTools.filter((tool) => hit(tool.name, tool.desc)) : t.skillTools
   const nothingFound = !!q && mineFiltered.length === 0 && groupsFiltered.length === 0 && toolsFiltered.length === 0
+
+  const aq = accountSearch.trim().toLowerCase()
+  const accountsFiltered = accounts.filter(
+    (a) =>
+      !aq ||
+      a.label.toLowerCase().includes(aq) ||
+      a.id.toLowerCase().includes(aq) ||
+      (a.email ?? '').toLowerCase().includes(aq)
+  )
+  /** Alasan akun belum bisa dikirimi skill (null = siap). */
+  const accountBlocked = (a: Account): string | null =>
+    a.asleep ? t.skillSendDisabledAsleep : !a.loggedIn ? t.skillSendDisabledNotLoggedIn : null
+  const pickAccount = (a: Account): void => {
+    if (!sendText || accountBlocked(a)) return
+    const text = sendText
+    setSendText(null)
+    onSendToAccount(a.id, text)
+  }
 
   return (
     <section className="proxy-pool-panel skill-panel" aria-label={t.skillTitle}>
@@ -340,6 +381,14 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
                     <button
                       type="button"
                       className="pool-import-toggle"
+                      aria-label={`${t.skillSend} ${skill.name}`}
+                      onClick={() => setSendText(skill.content)}
+                    >
+                      {t.skillSend}
+                    </button>
+                    <button
+                      type="button"
+                      className="pool-import-toggle"
                       aria-label={`${t.skillEdit} ${skill.name}`}
                       disabled={saving}
                       onClick={() =>
@@ -383,17 +432,30 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
                   <strong>{t.skillAllTitle(group.title)}</strong>
                   <small>{t.skillAllHint(group.items.length)}</small>
                 </div>
-                <button
-                  type="button"
-                  className="pool-probe-all"
-                  aria-label={t.skillAllTitle(group.title)}
-                  onClick={() => {
-                    const links = [...new Set(group.items.flatMap((item) => linksFor(group, item.id)))]
-                    copy(t.skillPrompt(links), t.skillCopiedAll(group.title))
-                  }}
-                >
-                  {t.skillCopyAll}
-                </button>
+                <div className="skill-row-actions">
+                  <button
+                    type="button"
+                    className="pool-probe-all"
+                    aria-label={t.skillAllTitle(group.title)}
+                    onClick={() => {
+                      const links = [...new Set(group.items.flatMap((item) => linksFor(group, item.id)))]
+                      copy(t.skillPrompt(links), t.skillCopiedAll(group.title))
+                    }}
+                  >
+                    {t.skillCopyAll}
+                  </button>
+                  <button
+                    type="button"
+                    className="pool-import-toggle"
+                    aria-label={t.skillSendAll}
+                    onClick={() => {
+                      const links = [...new Set(group.items.flatMap((item) => linksFor(group, item.id)))]
+                      setSendText(t.skillPrompt(links))
+                    }}
+                  >
+                    {t.skillSendAll}
+                  </button>
+                </div>
               </div>
 
               {group.items.map((item) => (
@@ -402,14 +464,24 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
                     <strong>{item.name}</strong>
                     <small>{item.desc}</small>
                   </div>
-                  <button
-                    type="button"
-                    className="pool-import-toggle"
-                    aria-label={`${t.skillCopy} ${item.name}`}
-                    onClick={() => copy(t.skillPrompt(linksFor(group, item.id)), t.skillCopied(item.name))}
-                  >
-                    {t.skillCopy}
-                  </button>
+                  <div className="skill-row-actions">
+                    <button
+                      type="button"
+                      className="pool-import-toggle"
+                      aria-label={`${t.skillCopy} ${item.name}`}
+                      onClick={() => copy(t.skillPrompt(linksFor(group, item.id)), t.skillCopied(item.name))}
+                    >
+                      {t.skillCopy}
+                    </button>
+                    <button
+                      type="button"
+                      className="pool-import-toggle"
+                      aria-label={`${t.skillSend} ${item.name}`}
+                      onClick={() => setSendText(t.skillPrompt(linksFor(group, item.id)))}
+                    >
+                      {t.skillSend}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -444,6 +516,83 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
         </section>
         ) : null}
       </div>
+
+      {sendText != null ? (
+        <div
+          className="modal-overlay content-overlay"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSendText(null)
+          }}
+        >
+          <div className="modal skill-send-modal" role="dialog" aria-modal="true" aria-label={t.skillSendPickTitle}>
+            <div className="modal-head">
+              <div className="modal-title">{t.skillSendPickTitle}</div>
+              <button
+                type="button"
+                className="modal-close"
+                title={t.close}
+                aria-label={t.close}
+                onClick={() => setSendText(null)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="skill-send-search-wrap">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="1.8" />
+                <path d="M16 16l4.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+              <input
+                ref={accountSearchRef}
+                type="search"
+                className="skill-send-search"
+                placeholder={t.skillSendSearch}
+                aria-label={t.skillSendSearch}
+                value={accountSearch}
+                onChange={(e) => setAccountSearch(e.target.value)}
+              />
+            </div>
+
+            <div className="skill-send-list" role="listbox" aria-label={t.skillSendPickTitle}>
+              {accounts.length === 0 ? (
+                <div className="skill-send-empty">{t.skillSendEmpty}</div>
+              ) : accountsFiltered.length === 0 ? (
+                <div className="skill-send-empty">{t.skillSendNoMatch}</div>
+              ) : (
+                accountsFiltered.map((account) => {
+                  const blocked = accountBlocked(account)
+                  const image = avatarImage(account)
+                  return (
+                    <button
+                      key={account.id}
+                      type="button"
+                      role="option"
+                      aria-selected={false}
+                      className={`skill-send-account ${blocked ? 'disabled' : ''}`}
+                      title={blocked ?? account.label}
+                      disabled={!!blocked}
+                      onClick={() => pickAccount(account)}
+                    >
+                      <span
+                        className="slot-avatar sm"
+                        style={{ background: avatarColorHex(account.avatarColor) }}
+                      >
+                        {image ? <img src={image} alt={account.label} /> : <span>{initialOf(account.label)}</span>}
+                      </span>
+                      <span className="skill-send-account-text">
+                        <strong>{account.label}</strong>
+                        {account.email ? <small>{account.email}</small> : null}
+                      </span>
+                      {blocked ? <span className="skill-send-reason">{blocked}</span> : null}
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
   )
 }
