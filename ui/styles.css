@@ -3783,6 +3783,28 @@ html.views-hidden .slot-panel {
   margin-left: auto;
 }
 
+.skill-head-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.skill-head-actions .skill-add-btn {
+  margin-left: 0;
+}
+
+.skill-search-row {
+  max-width: 760px;
+  margin-bottom: 14px;
+}
+
+.skill-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+}
+
 .skill-form {
   padding: 12px;
   margin-bottom: 10px;

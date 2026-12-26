@@ -55,6 +55,7 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
   const [mine, setMine] = useState<CustomSkill[]>([])
   const [draft, setDraft] = useState<SkillDraft | null>(null)
   const [saving, setSaving] = useState(false)
+  const [search, setSearch] = useState('')
 
   useEffect(() => {
     window.muse
@@ -109,6 +110,40 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
     }
   }
 
+  const importSkills = async (): Promise<void> => {
+    setSaving(true)
+    try {
+      const res = await window.muse.importSkillsJson()
+      if (!res.ok) {
+        if (res.reason !== 'canceled') flash('err', t.skillImportFail)
+        return
+      }
+      const saved = await window.muse.getSettings()
+      setMine(saved.customSkills ?? [])
+      flash('ok', t.skillImported(res.added))
+    } catch {
+      flash('err', t.skillImportFail)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const exportSkills = async (): Promise<void> => {
+    setSaving(true)
+    try {
+      const res = await window.muse.exportSkillsJson()
+      if (!res.ok) {
+        if (res.reason !== 'canceled') flash('err', t.skillSaveFail)
+        return
+      }
+      flash('ok', t.skillExported(res.count, res.path))
+    } catch {
+      flash('err', t.skillSaveFail)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const removeMine = async (skill: CustomSkill): Promise<void> => {
     const next = mine.filter((s) => s.id !== skill.id)
     setSaving(true)
@@ -123,6 +158,18 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
       setSaving(false)
     }
   }
+
+  const q = search.trim().toLowerCase()
+  const hit = (...texts: string[]): boolean => texts.some((text) => text.toLowerCase().includes(q))
+  const mineFiltered = q ? mine.filter((s) => hit(s.name, s.desc, s.content)) : mine
+  const groupsFiltered = t.skillGroups
+    .map((group) => ({
+      ...group,
+      items: q ? group.items.filter((item) => hit(item.name, item.desc, group.title)) : group.items
+    }))
+    .filter((group) => group.items.length > 0)
+  const toolsFiltered = q ? t.skillTools.filter((tool) => hit(tool.name, tool.desc)) : t.skillTools
+  const nothingFound = !!q && mineFiltered.length === 0 && groupsFiltered.length === 0 && toolsFiltered.length === 0
 
   return (
     <section className="proxy-pool-panel skill-panel" aria-label={t.skillTitle}>
@@ -158,19 +205,54 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
           <li className="skill-note">{t.skillNote}</li>
         </ol>
 
+        <div className="skill-search-row">
+          <input
+            type="search"
+            className="pool-search skill-search"
+            placeholder={t.skillSearchPlaceholder}
+            aria-label={t.skillSearchPlaceholder}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+
+        {nothingFound ? <p className="skill-about">{t.skillSearchEmpty}</p> : null}
+
         <section className="skill-section" aria-label={t.skillMineTitle}>
           <div className="skill-section-head">
             <h2 className="skill-section-title">{t.skillMineTitle}</h2>
             <span className="skill-count">{mine.length}</span>
-            <button
-              type="button"
-              className="pool-probe-all skill-add-btn"
-              aria-label={t.skillAdd}
-              disabled={saving}
-              onClick={() => setDraft(EMPTY_DRAFT)}
-            >
-              {t.skillAdd}
-            </button>
+            <div className="skill-head-actions">
+              <button
+                type="button"
+                className="pool-import-toggle"
+                title={t.skillImportHint}
+                aria-label={t.skillImport}
+                disabled={saving}
+                onClick={() => void importSkills()}
+              >
+                {t.skillImport}
+              </button>
+              <button
+                type="button"
+                className="pool-import-toggle"
+                title={t.skillExportHint}
+                aria-label={t.skillExport}
+                disabled={saving || mine.length === 0}
+                onClick={() => void exportSkills()}
+              >
+                {t.skillExport}
+              </button>
+              <button
+                type="button"
+                className="pool-probe-all skill-add-btn"
+                aria-label={t.skillAdd}
+                disabled={saving}
+                onClick={() => setDraft(EMPTY_DRAFT)}
+              >
+                {t.skillAdd}
+              </button>
+            </div>
           </div>
 
           {draft ? (
@@ -238,9 +320,9 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
             <p className="skill-about skill-mine-empty">{t.skillMineEmpty}</p>
           ) : null}
 
-          {mine.length > 0 ? (
+          {mineFiltered.length > 0 ? (
             <div className="skill-card">
-              {mine.map((skill) => (
+              {mineFiltered.map((skill) => (
                 <div key={skill.id} className="skill-row">
                   <div className="skill-row-text">
                     <strong>{skill.name}</strong>
@@ -287,7 +369,7 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
           ) : null}
         </section>
 
-        {t.skillGroups.map((group) => (
+        {groupsFiltered.map((group) => (
           <section key={group.id} className="skill-section" aria-label={group.title}>
             <div className="skill-section-head">
               <h2 className="skill-section-title">{group.title}</h2>
@@ -335,13 +417,14 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
           </section>
         ))}
 
+        {toolsFiltered.length > 0 ? (
         <section className="skill-section" aria-label={t.skillToolsTitle}>
           <div className="skill-section-head">
             <h2 className="skill-section-title">{t.skillToolsTitle}</h2>
           </div>
           <p className="skill-about">{t.skillToolsAbout}</p>
           <div className="skill-card">
-            {t.skillTools.map((tool) => (
+            {toolsFiltered.map((tool) => (
               <div key={tool.name} className="skill-row">
                 <div className="skill-row-text">
                   <strong>{tool.name}</strong>
@@ -359,6 +442,7 @@ export function SkillPanel({ onClose }: Props): JSX.Element {
             ))}
           </div>
         </section>
+        ) : null}
       </div>
     </section>
   )

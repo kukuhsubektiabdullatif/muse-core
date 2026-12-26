@@ -493,6 +493,15 @@ export type Dict = {
   skillDeleted: (name: string) => string
   skillSaveFail: string
   skillRequired: string
+  skillSearchPlaceholder: string
+  skillSearchEmpty: string
+  skillImport: string
+  skillImportHint: string
+  skillExport: string
+  skillExportHint: string
+  skillImported: (n: number) => string
+  skillExported: (n: number, path: string) => string
+  skillImportFail: string
 }
 
 /** One skill inside a catalog group; `id` is the folder name in the repo. */
@@ -1061,6 +1070,15 @@ const id: Dict = {
   skillDeleted: (name) => `Skill ${name} dihapus.`,
   skillSaveFail: 'Gagal menyimpan skill. Coba lagi.',
   skillRequired: 'Nama dan isi skill wajib diisi.',
+  skillSearchPlaceholder: 'Cari skill...',
+  skillSearchEmpty: 'Tidak ada skill yang cocok.',
+  skillImport: 'Impor',
+  skillImportHint: 'Gabungkan skill dari file JSON ke Skill saya.',
+  skillExport: 'Ekspor',
+  skillExportHint: 'Simpan skill buatanmu ke file JSON.',
+  skillImported: (n) => `${n} skill diimpor.`,
+  skillExported: (n, path) => `${n} skill diekspor ke ${path}`,
+  skillImportFail: 'Gagal mengimpor skill. Pastikan file JSON valid.',
 }
 
 const en: Dict = {
@@ -1601,6 +1619,15 @@ const en: Dict = {
   skillDeleted: (name) => `Skill ${name} deleted.`,
   skillSaveFail: 'Failed to save the skill. Try again.',
   skillRequired: 'Name and skill content are required.',
+  skillSearchPlaceholder: 'Search skills...',
+  skillSearchEmpty: 'No matching skills.',
+  skillImport: 'Import',
+  skillImportHint: 'Merge skills from a JSON file into My skills.',
+  skillExport: 'Export',
+  skillExportHint: 'Save your own skills to a JSON file.',
+  skillImported: (n) => `${n} skills imported.`,
+  skillExported: (n, path) => `${n} skills exported to ${path}`,
+  skillImportFail: 'Failed to import skills. Make sure the JSON file is valid.',
 }
 
 

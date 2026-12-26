@@ -1495,6 +1495,135 @@ async fn proxies_export_json(app: AppHandle) -> serde_json::Value {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Skill Library: import / export skill buatan pengguna (`customSkills`)
+// ---------------------------------------------------------------------------
+
+/// File format for skill export: `{ version, skills: [{ id, name, desc, content }] }`.
+/// Accepts a bare array too on import, and fills missing ids.
+fn normalize_imported_skills(value: &serde_json::Value) -> Result<Vec<settings::CustomSkill>, String> {
+    let raw = match value {
+        serde_json::Value::Array(items) => items.as_slice(),
+        serde_json::Value::Object(obj) => obj
+            .get("skills")
+            .and_then(|v| v.as_array())
+            .map(|v| v.as_slice())
+            .ok_or_else(|| "format skill tidak dikenali".to_string())?,
+        _ => return Err("format skill tidak dikenali".into()),
+    };
+    let mut out = Vec::new();
+    let base_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    for (idx, item) in raw.iter().enumerate() {
+        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let content = item.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if name.is_empty() || content.is_empty() {
+            continue;
+        }
+        let desc = item.get("desc").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let id = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("s-{base_ms}-{idx}"));
+        out.push(settings::CustomSkill {
+            id,
+            name: name.to_string(),
+            desc: desc.to_string(),
+            content: content.to_string(),
+        });
+    }
+    if out.is_empty() {
+        return Err("tidak ada skill yang valid di file".into());
+    }
+    Ok(out)
+}
+
+/// Exports the user's own skills to a JSON file the user picks.
+#[tauri::command]
+async fn skills_export_json(app: AppHandle) -> serde_json::Value {
+    let today = proxies::now_iso().chars().take(10).collect::<String>();
+    let default_name = format!("musecore-skills-{today}.json");
+    let filter = "JSON\0*.json\0\0";
+    let Some(path) = pick_file(&app, "Ekspor Skill Library (JSON)", filter, &default_name, true) else {
+        return serde_json::json!({ "ok": false, "reason": "canceled" });
+    };
+    let skills = app
+        .state::<Settings>()
+        .0
+        .lock()
+        .expect("settings poisoned")
+        .get()
+        .custom_skills;
+    let count = skills.len();
+    let payload = serde_json::json!({ "version": 1, "skills": skills });
+    match std::fs::write(&path, serde_json::to_string_pretty(&payload).unwrap_or_default()) {
+        Ok(()) => serde_json::json!({ "ok": true, "path": path, "count": count }),
+        Err(err) => {
+            eprintln!("[musecore] export skill gagal: {err}");
+            serde_json::json!({ "ok": false, "reason": "write-failed" })
+        }
+    }
+}
+
+/// Imports skills from a JSON file and merges them into `customSkills`
+/// (same id replaces, same name is skipped so importing twice doesn't
+/// duplicate). Emits `settings:changed` like `settings_set`.
+#[tauri::command]
+async fn skills_import_json(app: AppHandle) -> serde_json::Value {
+    let filter = "JSON\0*.json\0\0";
+    let Some(path) = pick_file(&app, "Impor Skill Library (JSON)", filter, "", false) else {
+        return serde_json::json!({ "ok": false, "reason": "canceled" });
+    };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(_) => return serde_json::json!({ "ok": false, "reason": "invalid-json" }),
+    };
+    let parsed: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(_) => return serde_json::json!({ "ok": false, "reason": "invalid-json" }),
+    };
+    let incoming = match normalize_imported_skills(&parsed) {
+        Ok(skills) => skills,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    };
+    let mut merged = app
+        .state::<Settings>()
+        .0
+        .lock()
+        .expect("settings poisoned")
+        .get()
+        .custom_skills;
+    let mut added = 0usize;
+    for skill in incoming {
+        if let Some(slot) = merged.iter_mut().find(|s| s.id == skill.id) {
+            *slot = skill;
+            added += 1;
+            continue;
+        }
+        if merged.iter().any(|s| s.name.eq_ignore_ascii_case(&skill.name)) {
+            continue;
+        }
+        merged.push(skill);
+        added += 1;
+    }
+    let next = match app
+        .state::<Settings>()
+        .0
+        .lock()
+        .expect("settings poisoned")
+        .update(SettingsPatch { custom_skills: Some(merged), ..Default::default() })
+    {
+        Ok(next) => next,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err.to_string() }),
+    };
+    let _ = app.emit("settings:changed", next);
+    serde_json::json!({ "ok": true, "path": path, "added": added })
+}
+
 /// JSON import: merged into the pool, entries arrive free and unprobed.
 #[tauri::command]
 async fn proxies_import_json(app: AppHandle) -> serde_json::Value {
@@ -2581,6 +2710,8 @@ fn main() {
             proxies_probe_status,
             proxies_export_json,
             proxies_import_json,
+            skills_export_json,
+            skills_import_json,
             backup_create,
             backup_pick_restore_file,
             backup_restore,

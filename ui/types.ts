@@ -275,6 +275,16 @@ export type ProxyJsonImportResult =
   | { ok: true; path: string; result: ProxyImportResult }
   | { ok: false; reason: 'canceled' | 'invalid-json' }
 
+/** `skills_export_json` result. */
+export type SkillExportResult =
+  | { ok: true; path: string; count: number }
+  | { ok: false; reason: 'canceled' | 'write-failed' }
+
+/** `skills_import_json` result; `reason` is an error message on bad files. */
+export type SkillImportResult =
+  | { ok: true; path: string; added: number }
+  | { ok: false; reason: string }
+
 /** Ringkasan isi file `.musecorebackup` (dipakai di pesan sukses). */
 export type BackupSummary = {
   accounts: number

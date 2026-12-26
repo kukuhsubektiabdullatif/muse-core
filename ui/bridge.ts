@@ -21,6 +21,8 @@ import type {
   ProxyImportResult,
   ProxyJsonImportResult,
   ProxyPatch,
+  SkillExportResult,
+  SkillImportResult,
   ProxyProbeStatus,
   BackupPickResult,
   BackupResult,
@@ -157,6 +159,10 @@ const api = {
   exportProxiesJson: (): Promise<ProxyExportResult> => invoke<ProxyExportResult>('proxies_export_json'),
   /** Load a JSON pool file and merge it (entries arrive free and unprobed). */
   importProxiesJson: (): Promise<ProxyJsonImportResult> => invoke<ProxyJsonImportResult>('proxies_import_json'),
+  /** Export skill buatan pengguna (`customSkills`) ke file JSON pilihan user. */
+  exportSkillsJson: (): Promise<SkillExportResult> => invoke<SkillExportResult>('skills_export_json'),
+  /** Impor skill dari file JSON lalu gabungkan ke `customSkills`. */
+  importSkillsJson: (): Promise<SkillImportResult> => invoke<SkillImportResult>('skills_import_json'),
   probeProxy: (id: string): Promise<void> => invoke('proxies_probe_one', { id }),
   probeAllProxies: (): Promise<void> => invoke('proxies_probe_all'),
   cancelProxyProbes: (): Promise<void> => invoke('proxies_probe_cancel'),
