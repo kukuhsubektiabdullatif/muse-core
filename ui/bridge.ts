@@ -337,7 +337,10 @@ const api = {
   getSettings: (): Promise<AppSettings> => invoke<AppSettings>('settings_get'),
   setSettings: (patch: Partial<AppSettings>): Promise<AppSettings> => invoke<AppSettings>('settings_set', { patch }),
   onSettingsChanged: (cb: (settings: AppSettings) => void): (() => void) =>
-    on<AppSettings>('settings:changed', cb)
+    on<AppSettings>('settings:changed', cb),
+  /** Whether Musecore is registered to start with Windows (Run key). */
+  getAutostart: (): Promise<boolean> => invoke<boolean>('autostart_get'),
+  setAutostart: (enabled: boolean): Promise<boolean> => invoke<boolean>('autostart_set', { enabled })
 }
 
 export type MuseApi = typeof api

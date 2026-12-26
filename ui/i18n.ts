@@ -198,6 +198,8 @@ export type Dict = {
   languageEn: string
   notifications: string
   notificationsHint: string
+  autostart: string
+  autostartHint: string
   close: string
   about: string
   aboutDesc: string
@@ -690,6 +692,8 @@ const id: Dict = {
   languageEn: 'English',
   notifications: 'Notifikasi',
   notificationsHint: 'Muncul saat app di-minimize / di tray',
+  autostart: 'Jalankan otomatis saat Windows menyala',
+  autostartHint: 'Musecore terbuka sendiri saat login ke Windows.',
   close: 'Tutup',
   about: 'Tentang',
   aboutDesc: 'Aplikasi desktop multi-akun untuk Muse (Meta), dengan sesi terpisah per akun.',
@@ -1228,6 +1232,8 @@ const en: Dict = {
   languageEn: 'English',
   notifications: 'Notifications',
   notificationsHint: 'Shown when the app is minimized / in the tray',
+  autostart: 'Start automatically with Windows',
+  autostartHint: 'Musecore opens on its own when you sign in to Windows.',
   close: 'Close',
   about: 'About',
   aboutDesc: 'A multi-account desktop app for Muse (Meta), with a separate session per account.',

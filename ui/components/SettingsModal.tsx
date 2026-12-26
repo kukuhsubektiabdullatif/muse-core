@@ -34,6 +34,7 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
   })
   const [loaded, setLoaded] = useState(false)
   const [version, setVersion] = useState('')
+  const [autostart, setAutostart] = useState(false)
 
   useEffect(() => {
     window.muse.getSettings().then((s) => {
@@ -41,7 +42,16 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
       setLoaded(true)
     })
     window.muse.getVersion().then(setVersion).catch(() => undefined)
+    window.muse.getAutostart().then(setAutostart).catch(() => undefined)
   }, [])
+
+  const toggleAutostart = async (): Promise<void> => {
+    try {
+      setAutostart(await window.muse.setAutostart(!autostart))
+    } catch (err) {
+      console.error('setAutostart failed:', err)
+    }
+  }
 
   const toggleNotifications = async (): Promise<void> => {
     const next = !settings.notificationsEnabled
@@ -143,6 +153,24 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
               aria-label={t.notifications}
               className={`toggle ${settings.notificationsEnabled ? 'on' : ''}`}
               onClick={() => void toggleNotifications()}
+              disabled={!loaded}
+            >
+              <span className="toggle-knob" />
+            </button>
+          </label>
+
+          <label className="settings-row">
+            <span className="settings-label">
+              {t.autostart}
+              <span className="settings-hint">{t.autostartHint}</span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autostart}
+              aria-label={t.autostart}
+              className={`toggle ${autostart ? 'on' : ''}`}
+              onClick={() => void toggleAutostart()}
               disabled={!loaded}
             >
               <span className="toggle-knob" />

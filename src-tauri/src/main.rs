@@ -2429,6 +2429,80 @@ fn settings_set(app: AppHandle, patch: SettingsPatch) -> Result<AppSettings, Str
     Ok(next)
 }
 
+#[cfg(windows)]
+const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+const AUTOSTART_NAME: &str = "Musecore";
+
+/// Quotes the exe path for the `Run` registry value.
+fn autostart_command(exe: &std::path::Path) -> String {
+    format!("\"{}\"", exe.display())
+}
+
+#[cfg(windows)]
+fn reg_run(args: &[&str]) -> Option<std::process::Output> {
+    use std::os::windows::process::CommandExt;
+    // No console flash when toggling from the settings dialog.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new("reg")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+}
+
+/// Source of truth is the Windows `Run` key, so the toggle survives restarts
+/// without changing `settings.json`.
+#[tauri::command]
+fn autostart_get() -> bool {
+    #[cfg(windows)]
+    {
+        return reg_run(&["query", AUTOSTART_KEY, "/v", AUTOSTART_NAME])
+            .is_some_and(|out| out.status.success());
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[tauri::command]
+fn autostart_set(enabled: bool) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let value = autostart_command(&exe);
+            let ok = reg_run(&[
+                "add",
+                AUTOSTART_KEY,
+                "/v",
+                AUTOSTART_NAME,
+                "/t",
+                "REG_SZ",
+                "/d",
+                &value,
+                "/f",
+            ])
+            .is_some_and(|out| out.status.success());
+            if !ok {
+                return Err("gagal mengaktifkan autostart".into());
+            }
+        } else {
+            // Missing value already means off.
+            let _ = reg_run(&["delete", AUTOSTART_KEY, "/v", AUTOSTART_NAME, "/f"]);
+        }
+        Ok(autostart_get())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        Err("autostart hanya didukung di Windows".into())
+    }
+}
+
 #[tauri::command]
 fn app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -2535,6 +2609,8 @@ fn main() {
             vps_pending_hostkeys,
             settings_get,
             settings_set,
+            autostart_get,
+            autostart_set,
             app_version,
             app_quit,
             app_open_external,
