@@ -6,6 +6,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](#-unduh)
 [![Stack](https://img.shields.io/badge/Tauri%202%20%2B%20Rust%20%2B%20React-2ea44f?style=flat-square&logo=rust&logoColor=white)](#-teknologi)
 [![Release](https://img.shields.io/github/v/release/noobicore/muse-core?style=flat-square&color=blue)](https://github.com/noobicore/muse-core/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
 Musecore adalah aplikasi desktop Windows untuk menjalankan **banyak akun
 Muse (`muse.ai`)** dalam satu aplikasi: tiap akun punya sesi/login sendiri,
@@ -161,3 +162,9 @@ inspirasi fitur-fitur inti Musecore — VPS/SSH Tunnel, Impor Webshare, Slot
 akun, Monitor sesi, world time per akun, dan banyak lagi. 🎉
 
 Dan terima kasih untuk semua pengguna yang sudah mencoba dan melaporkan bug. 🙏
+
+---
+
+## 📄 Lisensi
+
+Musecore dirilis di bawah lisensi **[MIT](LICENSE)**.
