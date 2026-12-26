@@ -8,6 +8,8 @@ type Props = {
   onOpenBackup: () => void
   /** Account screen (slot akun, fitur #3), docked like the proxy pool/VPS. */
   onOpenSlot: () => void
+  /** Monitor sesi screen (fitur #4), docked like the proxy pool/VPS. */
+  onOpenMonitor: () => void
   onOpenProxyPool: () => void
   onOpenVps: () => void
   /** Tab "Skill Library": katalog prompt siap tempel untuk chat Muse. */
@@ -15,7 +17,7 @@ type Props = {
   /** Tunnel is online for the VPS screen's nav indicator. */
   vpsOnline: boolean
   /** Docked panel currently open, highlighted in the nav. */
-  activePanel: 'slot' | 'skill' | 'vps' | 'pool' | null
+  activePanel: 'slot' | 'monitor' | 'skill' | 'vps' | 'pool' | null
 }
 
 export function Sidebar({
@@ -25,6 +27,7 @@ export function Sidebar({
   onOpenVps,
   onOpenSkill,
   onOpenSlot,
+  onOpenMonitor,
   vpsOnline,
   activePanel
 }: Props): JSX.Element {
@@ -52,6 +55,26 @@ export function Sidebar({
             <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
           </svg>
           {t.navDashboard}
+        </button>
+
+        <button
+          type="button"
+          className={`proxy-pool-btn monitor-nav-btn ${activePanel === 'monitor' ? 'active' : ''}`}
+          title={t.monitorTitle}
+          aria-label={t.monitorTitle}
+          aria-current={activePanel === 'monitor' ? 'page' : undefined}
+          onClick={onOpenMonitor}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M3.5 12h4l2.2-6 4.2 12 2.2-6h4.4"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          {t.monitorTitle}
         </button>
 
         <button

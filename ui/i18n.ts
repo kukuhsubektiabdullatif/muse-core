@@ -449,11 +449,23 @@ export type Dict = {
   slotTotal: (n: number) => string
   // Monitor sesi (fitur #4)
   monitorTitle: string
+  monitorSearchPlaceholder: string
   monitorFilterAll: string
   monitorFilterFocal: string
   monitorFilterLogin: string
   monitorOrderActivity: string
   monitorActivityHint: string
+  monitorColAccount: string
+  monitorColStatus: string
+  monitorColActivity: string
+  monitorColLastOpened: string
+  monitorColActions: string
+  monitorMonitor: string
+  monitorDetail: string
+  monitorEmpty: string
+  monitorNoMatch: string
+  monitorTotal: (n: number) => string
+  monitorPageOf: (page: number, total: number) => string
   // Tab Skill (katalog prompt)
   skillTitle: string
   skillHeading: string
@@ -975,11 +987,23 @@ const id: Dict = {
   slotPageOf: (page, total) => `Halaman ${page} / ${total}`,
   slotTotal: (n) => `${n} akun`,
   monitorTitle: 'Monitor sesi',
+  monitorSearchPlaceholder: 'Cari akun… (Ctrl+F)',
   monitorFilterAll: 'Semua',
   monitorFilterFocal: 'Dipantau',
   monitorFilterLogin: 'Login terdeteksi',
   monitorOrderActivity: 'Urutan aktivitas',
   monitorActivityHint: 'Diurutkan dari aktivitas terakhir (dibuka, balasan baru, login berubah).',
+  monitorColAccount: 'Akun',
+  monitorColStatus: 'Status sesi',
+  monitorColActivity: 'Aktivitas terakhir',
+  monitorColLastOpened: 'Terakhir dibuka',
+  monitorColActions: 'Aksi',
+  monitorMonitor: 'Pantau',
+  monitorDetail: 'Detail',
+  monitorEmpty: 'Belum ada akun untuk dipantau.',
+  monitorNoMatch: 'Tidak ada akun yang cocok dengan filter atau pencarian.',
+  monitorTotal: (n) => `${n} akun`,
+  monitorPageOf: (page, total) => `Halaman ${page} / ${total}`,
   skillTitle: 'Skill Library',
   skillHeading: 'Skill untuk Muse',
   skillIntro:
@@ -1524,11 +1548,23 @@ const en: Dict = {
   slotPageOf: (page, total) => `Page ${page} / ${total}`,
   slotTotal: (n) => `${n} accounts`,
   monitorTitle: 'Session monitor',
+  monitorSearchPlaceholder: 'Search accounts… (Ctrl+F)',
   monitorFilterAll: 'All',
   monitorFilterFocal: 'Monitored',
   monitorFilterLogin: 'Login detected',
   monitorOrderActivity: 'Activity order',
   monitorActivityHint: 'Sorted by the latest activity (opened, new reply, login change).',
+  monitorColAccount: 'Account',
+  monitorColStatus: 'Session status',
+  monitorColActivity: 'Last activity',
+  monitorColLastOpened: 'Last opened',
+  monitorColActions: 'Actions',
+  monitorMonitor: 'Monitor',
+  monitorDetail: 'Detail',
+  monitorEmpty: 'No accounts to monitor yet.',
+  monitorNoMatch: 'No accounts match the filter or search.',
+  monitorTotal: (n) => `${n} accounts`,
+  monitorPageOf: (page, total) => `Page ${page} / ${total}`,
   skillTitle: 'Skill Library',
   skillHeading: 'Skills for Muse',
   skillIntro:

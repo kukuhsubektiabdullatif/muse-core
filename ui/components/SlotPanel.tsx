@@ -13,6 +13,9 @@ type Props = {
   openIds: Set<string>
   /** Account shown/active in the main view (highlighted card). */
   activeId?: string | null
+  /** Account to open the detail for (jump from the session monitor). */
+  focusId?: string | null
+  onFocusConsumed?: () => void
   onAccounts: (accounts: Account[]) => void
   /** "+ Add account" now lives inside this panel (sidebar cards removed). */
   onAdd: () => void
@@ -79,6 +82,8 @@ export function SlotPanel({
   accounts,
   openIds,
   activeId,
+  focusId,
+  onFocusConsumed,
   onAccounts,
   onAdd,
   adding,
@@ -195,6 +200,14 @@ export function SlotPanel({
       setBusy(false)
     }
   }
+
+  // Jump from the session monitor: open that account's slot detail directly.
+  useEffect(() => {
+    if (!focusId) return
+    setSelectedId(focusId)
+    onFocusConsumed?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId])
 
   useEffect(() => {
     if (selected) setDraftName(selected.label)

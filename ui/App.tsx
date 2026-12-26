@@ -25,6 +25,7 @@ import { VpsGateBanner } from './components/VpsGateBanner'
 import { VpsPanel } from './components/VpsPanel'
 import { HostkeyModal } from './components/HostkeyModal'
 import { SlotPanel } from './components/SlotPanel'
+import { SessionMonitorPanel } from './components/SessionMonitorPanel'
 import { SkillPanel } from './components/SkillPanel'
 import { RouteCheckModal } from './components/RouteCheckModal'
 import { watchTheme } from './theme'
@@ -60,6 +61,10 @@ export function App(): JSX.Element {
   const [vpsOpen, setVpsOpen] = useState(false)
   /** Slot akun screen (fitur #3), docked like the proxy pool. */
   const [slotOpen, setSlotOpen] = useState(false)
+  /** Monitor sesi screen (fitur #4), docked like the proxy pool. */
+  const [monitorOpen, setMonitorOpen] = useState(false)
+  /** Account to open in the slot detail when jumping from the monitor. */
+  const [slotFocusId, setSlotFocusId] = useState<string | null>(null)
   /** Tab "Skill": katalog prompt, docked like the proxy pool. */
   const [skillOpen, setSkillOpen] = useState(false)
   /** Account ids with a standalone Muse window open (block slot delete). */
@@ -234,9 +239,9 @@ export function App(): JSX.Element {
       settingsOpen ||
       backupOpen
     window.muse
-      .hideViews(poolOpen || vpsOpen || slotOpen || skillOpen || modalOverContent)
+      .hideViews(poolOpen || vpsOpen || slotOpen || monitorOpen || skillOpen || modalOverContent)
       .catch(() => undefined)
-  }, [poolOpen, vpsOpen, slotOpen, skillOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen])
+  }, [poolOpen, vpsOpen, slotOpen, monitorOpen, skillOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen])
 
   // Refresh which accounts have an open standalone Muse window whenever the
   // panel is open or tabs change (the slot detail blocks deleting those).
@@ -270,6 +275,7 @@ export function App(): JSX.Element {
   const openAccountNow = useCallback(async (id: string) => {
     setPoolOpen(false)
     setSlotOpen(false)
+    setMonitorOpen(false)
     setVpsOpen(false)
     setSkillOpen(false)
     try {
@@ -308,6 +314,7 @@ export function App(): JSX.Element {
       if (account && !routeConfirmed.has(id) && !autoVps) {
         setPoolOpen(false)
         setSlotOpen(false)
+        setMonitorOpen(false)
         setVpsOpen(false)
         setSkillOpen(false)
         setRouteCheck(id)
@@ -348,6 +355,7 @@ export function App(): JSX.Element {
     if (!res.ok) return
     await refresh()
     setSlotOpen(false)
+    setMonitorOpen(false)
     setSkillOpen(false)
     setRouteConfirmed((prev) => new Set(prev).add(current.accountId))
     await window.muse.showAccount(current.accountId)
@@ -364,6 +372,7 @@ export function App(): JSX.Element {
       if (!res.ok) return
       await refresh()
       setSlotOpen(false)
+      setMonitorOpen(false)
       setSkillOpen(false)
       setRouteConfirmed((prev) => new Set(prev).add(current.accountId))
       await window.muse.showAccount(current.accountId)
@@ -580,6 +589,7 @@ export function App(): JSX.Element {
   const togglePool = useCallback(() => {
     setVpsOpen(false)
     setSlotOpen(false)
+    setMonitorOpen(false)
     setSkillOpen(false)
     setPoolOpen((v) => !v)
   }, [])
@@ -588,6 +598,7 @@ export function App(): JSX.Element {
   const toggleVps = useCallback(() => {
     setPoolOpen(false)
     setSlotOpen(false)
+    setMonitorOpen(false)
     setSkillOpen(false)
     setVpsOpen((v) => !v)
   }, [])
@@ -596,8 +607,19 @@ export function App(): JSX.Element {
   const toggleSlot = useCallback(() => {
     setPoolOpen(false)
     setVpsOpen(false)
+    setMonitorOpen(false)
     setSkillOpen(false)
+    setSlotFocusId(null)
     setSlotOpen((v) => !v)
+  }, [])
+
+  /** Monitor sesi screen (fitur #4), docked like the proxy pool/VPS. */
+  const toggleMonitor = useCallback(() => {
+    setPoolOpen(false)
+    setVpsOpen(false)
+    setSlotOpen(false)
+    setSkillOpen(false)
+    setMonitorOpen((v) => !v)
   }, [])
 
   /** Tab "Skill" (katalog prompt), docked like the other panels. */
@@ -605,6 +627,7 @@ export function App(): JSX.Element {
     setPoolOpen(false)
     setVpsOpen(false)
     setSlotOpen(false)
+    setMonitorOpen(false)
     setSkillOpen((v) => !v)
   }, [])
 
@@ -618,8 +641,11 @@ export function App(): JSX.Element {
           onOpenVps={toggleVps}
           onOpenSkill={toggleSkill}
           onOpenSlot={toggleSlot}
+          onOpenMonitor={toggleMonitor}
           vpsOnline={Object.values(vpsStatuses).some((st) => st.state === 'online')}
-          activePanel={slotOpen ? 'slot' : skillOpen ? 'skill' : vpsOpen ? 'vps' : poolOpen ? 'pool' : null}
+          activePanel={
+            slotOpen ? 'slot' : monitorOpen ? 'monitor' : skillOpen ? 'skill' : vpsOpen ? 'vps' : poolOpen ? 'pool' : null
+          }
         />
 
         {poolOpen && <ProxyPoolPanel onClose={() => setPoolOpen(false)} accounts={accounts} />}
@@ -627,6 +653,8 @@ export function App(): JSX.Element {
           <SlotPanel
             accounts={accounts}
             openIds={new Set([...openWindowIds, ...tabs.map((tab) => tab.accountId)])}
+            focusId={slotFocusId}
+            onFocusConsumed={() => setSlotFocusId(null)}
             onAccounts={setAccounts}
             onAdd={() => void requestAdd()}
             adding={adding}
@@ -645,6 +673,22 @@ export function App(): JSX.Element {
             tzOptions={tzOptions}
             tzAuto={tzInfo.auto}
             onClose={() => setSlotOpen(false)}
+          />
+        )}
+        {monitorOpen && (
+          <SessionMonitorPanel
+            accounts={accounts}
+            onAccounts={setAccounts}
+            onOpen={(id) => {
+              setMonitorOpen(false)
+              void handleShow(id)
+            }}
+            onDetail={(id) => {
+              setMonitorOpen(false)
+              setSlotFocusId(id)
+              setSlotOpen(true)
+            }}
+            onClose={() => setMonitorOpen(false)}
           />
         )}
         {vpsOpen && (
@@ -692,7 +736,7 @@ export function App(): JSX.Element {
           />
         ) : null}
 
-        {blockedAccounts.length > 0 && !poolOpen && !vpsOpen && !slotOpen && !skillOpen && (() => {
+        {blockedAccounts.length > 0 && !poolOpen && !vpsOpen && !slotOpen && !monitorOpen && !skillOpen && (() => {
           const first = blockedAccounts[0]
           const profile = vps.profiles.find((p) => p.id === first.vpsId) ?? null
           const st = first.vpsId ? vpsStatuses[first.vpsId] : undefined
