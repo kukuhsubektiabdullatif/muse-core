@@ -227,7 +227,7 @@ impl AccountWindows {
     /// Stops tracking a window that was closed (by the user or by us). The
     /// account's relay is shut down once its last window is gone: dropping the
     /// sender alone would not stop it, it must be told explicitly.
-    pub fn forget(&self, label: &str) {
+    pub fn forget(&self, app: &AppHandle, label: &str) {
         let mut labels = self.labels.lock().expect("label map poisoned");
         let Some(account_id) = labels
             .iter_mut()
@@ -241,9 +241,9 @@ impl AccountWindows {
         labels.remove(&account_id);
         drop(labels);
 
-        if let Some(relay) = self.relays.lock().expect("relay map poisoned").remove(&account_id) {
-            let _ = relay.shutdown.send(true);
-        }
+        // The relay is shared with the account's tab views and hidden monitor:
+        // only stop it when no other viewer is still alive.
+        self.stop_relay_if_idle(app, &account_id);
     }
 
     /// Stops the account's relay no matter how many windows are tracked. Used
@@ -257,9 +257,25 @@ impl AccountWindows {
     /// Drops a relay nobody uses any more (its last viewer closed).
     ///
     /// The relay is one per account, shared by every embedded view of that
-    /// account. Without this a closed view would keep its relay listening (and
-    /// its upstream connections) until the account's route changed.
-    pub fn stop_relay_if_idle(&self, account_id: &str) {
+    /// account (tabs, standalone windows, hidden monitor). A caller that just
+    /// closed one view must not kill the relay while another view still points
+    /// at its port; it is only stopped once no viewer is left.
+    pub fn stop_relay_if_idle(&self, app: &AppHandle, account_id: &str) {
+        let has_window = self
+            .labels
+            .lock()
+            .expect("label map poisoned")
+            .get(account_id)
+            .is_some_and(|list| !list.is_empty());
+        let has_tab = app
+            .try_state::<crate::tabs::Tabs>()
+            .is_some_and(|tabs| tabs.tab_for(account_id).is_some());
+        let has_monitor = app
+            .try_state::<crate::monitor::Monitor>()
+            .is_some_and(|monitor| monitor.active_ids().iter().any(|id| id == account_id));
+        if has_window || has_tab || has_monitor {
+            return;
+        }
         self.stop_relay(account_id);
     }
 

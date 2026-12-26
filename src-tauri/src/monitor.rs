@@ -177,7 +177,7 @@ impl Monitor {
             let _ = view.close();
         }
         if let Some(windows) = app.try_state::<AccountWindows>() {
-            windows.stop_relay_if_idle(account_id);
+            windows.stop_relay_if_idle(app, account_id);
         }
     }
 

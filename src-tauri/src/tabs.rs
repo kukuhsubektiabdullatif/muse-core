@@ -1689,7 +1689,7 @@ pub fn close_for_account(app: &AppHandle, account_id: &str) {
         tabs.set_tab_bar_visible(false);
     }
     if let Some(windows) = app.try_state::<AccountWindows>() {
-        windows.stop_relay_if_idle(account_id);
+        windows.stop_relay_if_idle(app, account_id);
     }
 }
 
@@ -1946,7 +1946,7 @@ pub fn tabs_close(app: AppHandle, id: String) {
     if let Some(account_id) = remove(&app, &id) {
         if app.try_state::<Tabs>().is_none_or(|tabs| tabs.tab_for(&account_id).is_none()) {
             if let Some(windows) = app.try_state::<AccountWindows>() {
-                windows.stop_relay_if_idle(&account_id);
+                windows.stop_relay_if_idle(&app, &account_id);
             }
         }
     }

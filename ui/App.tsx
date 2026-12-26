@@ -72,6 +72,8 @@ export function App(): JSX.Element {
   /** Pesan singkat di atas konten (gagal tempel skill ke chat Muse). */
   const [appNote, setAppNote] = useState<string | null>(null)
   const appNoteTimer = useRef<number | null>(null)
+  /** Akun yang barusan ditolak gate "Wajib lewat VPS" (banner tetap muncul untuknya). */
+  const [blockedAttemptId, setBlockedAttemptId] = useState<string | null>(null)
   /** Account ids with a standalone Muse window open (block slot delete). */
   const [openWindowIds, setOpenWindowIds] = useState<string[]>([])
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
@@ -296,13 +298,16 @@ export function App(): JSX.Element {
       try {
         await window.muse.showAccount(id)
       } catch (err) {
-        // "Wajib lewat VPS": the core refused (tunnel offline); the banner
-        // already tells the user why and offers Connect VPS.
+        // "Wajib lewat VPS": the core refused (tunnel offline); show the
+        // banner for this account so the user knows why and can connect VPS.
         console.warn('accounts_show refused:', err)
+        // Core gate message: "Mode wajib VPS aktif. Profil VPS: <name>."
+        if (String(err).includes('Mode wajib VPS')) setBlockedAttemptId(id)
         pendingSkillRef.current = null
         return
       }
       setActiveId(id)
+      setBlockedAttemptId(null)
       // Skill "Kirim": tempel ke kotak chat Muse akun ini (Enter tetap manual).
       const pending = pendingSkillRef.current
       if (pending && pending.accountId === id) {
@@ -570,13 +575,39 @@ export function App(): JSX.Element {
   /** Accounts blocked right now: bound to a VPS profile whose tunnel is offline. */
   const blockedAccounts = useMemo(() => {
     if (!vps.required) return []
-    return accounts.filter((a) => a.vpsId && a.siap && !isProfileOnline(a.vpsId))
-  }, [vps.required, accounts, isProfileOnline])
+    return accounts.filter(
+      (a) => a.vpsId && a.siap && vps.profiles.some((p) => p.id === a.vpsId) && !isProfileOnline(a.vpsId)
+    )
+  }, [vps.required, vps.profiles, accounts, isProfileOnline])
 
-  /** Banner button: connects the first blocked account's VPS profile. */
+  /**
+   * Banner "Wajib lewat VPS" only covers the content area for the account the
+   * user is actually looking at (active tab/account); an unrelated blocked
+   * account must not block another account that routes through the pool/direct.
+   */
+  const activeBlockedAccount = useMemo(() => {
+    if (blockedAccounts.length === 0) return null
+    const focusedId = activeId ?? tabs.find((tab) => tab.active)?.accountId ?? null
+    const candidate =
+      (blockedAttemptId && blockedAccounts.find((a) => a.id === blockedAttemptId)) ||
+      (focusedId && blockedAccounts.find((a) => a.id === focusedId)) ||
+      null
+    return candidate
+  }, [blockedAccounts, activeId, tabs, blockedAttemptId])
+
+  // Pindah ke akun/tab lain: banner percobaan akun terblokir sebelumnya tidak
+  // boleh menutupi konten akun yang sekarang aktif.
+  const prevActiveRef = useRef<string | null>(null)
+  useEffect(() => {
+    const prev = prevActiveRef.current
+    prevActiveRef.current = activeId
+    if (prev !== activeId) setBlockedAttemptId((cur) => (cur && cur !== activeId ? null : cur))
+  }, [activeId])
+
+  /** Banner button: connects the active blocked account's VPS profile. */
   const connectBlockedNow = useCallback(async () => {
     if (vpsBusy) return
-    const target = blockedAccounts.find((a) => a.vpsId)
+    const target = activeBlockedAccount
     if (!target?.vpsId) return
     setVpsBusy(true)
     setVpsError(null)
@@ -590,7 +621,7 @@ export function App(): JSX.Element {
     } finally {
       setVpsBusy(false)
     }
-  }, [vpsBusy, blockedAccounts, refreshVpsStatuses])
+  }, [vpsBusy, activeBlockedAccount, refreshVpsStatuses])
 
   /** Host-key dialog: trust (`yes`) or refuse (`no`, the core disconnects). */
   const answerHostkey = useCallback(
@@ -791,8 +822,8 @@ export function App(): JSX.Element {
           />
         ) : null}
 
-        {blockedAccounts.length > 0 && !poolOpen && !vpsOpen && !slotOpen && !monitorOpen && !skillOpen && (() => {
-          const first = blockedAccounts[0]
+        {activeBlockedAccount && !poolOpen && !vpsOpen && !slotOpen && !monitorOpen && !skillOpen && (() => {
+          const first = activeBlockedAccount
           const profile = vps.profiles.find((p) => p.id === first.vpsId) ?? null
           const st = first.vpsId ? vpsStatuses[first.vpsId] : undefined
           return (

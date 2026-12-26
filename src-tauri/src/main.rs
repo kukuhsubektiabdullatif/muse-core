@@ -377,20 +377,41 @@ fn accounts_wake(app: AppHandle, id: String) -> Result<(), String> {
     Ok(())
 }
 /// Opens an http(s) link in the system browser (Electron `app:openExternal`).
+///
+/// Never goes through `cmd /C start`: cmd.exe evaluates `&`, `|`, `^`, `%`
+/// and quotes inside the URL as shell syntax. `ShellExecuteW` hands the
+/// validated URL straight to the default browser (no shell involved).
 #[tauri::command]
 fn app_open_external(url: String) -> Result<(), String> {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
+    let parsed = url::Url::parse(&url).map_err(|_| "URL tidak valid".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
         return Ok(());
     }
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &url])
-            .spawn();
+        use ::windows::core::{HSTRING, PCWSTR};
+        use ::windows::Win32::UI::Shell::ShellExecuteW;
+        use ::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let verb = HSTRING::from("open");
+        let target = HSTRING::from(parsed.as_str());
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                &verb,
+                &target,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        // ShellExecuteW returns a value > 32 on success.
+        if result.0 as isize <= 32 {
+            return Err("gagal membuka browser".into());
+        }
     }
     #[cfg(not(windows))]
     {
-        let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+        let _ = std::process::Command::new("xdg-open").arg(parsed.as_str()).spawn();
     }
     Ok(())
 }
@@ -488,7 +509,7 @@ async fn close_account_windows(app: &AppHandle, id: &str) -> usize {
             let _ = window.close();
             closed += 1;
         }
-        windows.forget(&label);
+        windows.forget(app, &label);
     }
     closed
 }
@@ -970,7 +991,7 @@ async fn close_one_window(app: &AppHandle, label: &str) {
         let _ = window.close();
     }
     if let Some(windows) = app.try_state::<AccountWindows>() {
-        windows.forget(label);
+        windows.forget(app, label);
     }
     // Let WebView2 actually drop the window's handles before the profile is
     // waited on.
@@ -2857,7 +2878,7 @@ fn main() {
             // account's last one.
             if let tauri::WindowEvent::Destroyed = event {
                 if let Some(windows) = window.try_state::<AccountWindows>() {
-                    windows.forget(window.label());
+                    windows.forget(&window.app_handle(), window.label());
                 }
                 if window.label() == "main" {
                     // The app itself is shutting down (not a hide-to-tray close):

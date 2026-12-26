@@ -233,13 +233,60 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::rename(&tmp, path).map_err(|e| format!("gagal menulis file: {e}"))
 }
 
+/// A backup file is untrusted input: `file_name` must be one plain file name
+/// (no separators, no `..`, no drive/colon) before it is joined to `keys/`.
+fn safe_key_file_name(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+        || trimmed.contains("..")
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// The undo manifest is written by the app itself (never by a backup file);
+/// its key paths may point outside the data dir (a user-picked `~/.ssh` key),
+/// but they must still be clean absolute paths without `..` segments.
+fn is_clean_absolute_path(path: &Path) -> bool {
+    path.is_absolute()
+        && !path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
 /// Writes the payload back into the data dir (files re-sealed with DPAPI),
 /// restoring SSH private key files too. The caller reloads the stores after.
+///
+/// The whole payload is validated before anything is written, and SSH key
+/// files are only ever written inside `<data_dir>/keys/` (never to a path
+/// supplied by the backup file).
 pub fn write_payload(data_dir: &Path, payload: &BackupPayload) -> Result<BackupSummary, String> {
+    // Validate the stores first so a corrupt/tampered backup cannot leave
+    // half-overwritten live files behind.
+    serde_json::from_value::<Vec<crate::accounts::Account>>(serde_json::Value::Array(
+        payload.accounts.clone(),
+    ))
+    .map_err(|e| format!("Data akun di backup tidak valid: {e}"))?;
+    serde_json::from_value::<Vec<crate::proxies::ProxyEntry>>(serde_json::Value::Array(
+        payload.proxies.clone(),
+    ))
+    .map_err(|e| format!("Data proxy di backup tidak valid: {e}"))?;
+    // `vps: null` is the default for an old/empty backup: treat it as empty.
+    if !payload.vps.is_null() {
+        serde_json::from_value::<crate::vps::VpsState>(payload.vps.clone())
+            .map_err(|e| format!("Data VPS di backup tidak valid: {e}"))?;
+    }
+
     // Accounts: stored as the same JSON array shape as accounts.json.
     let accounts_text =
         serde_json::to_string_pretty(&payload.accounts).map_err(|e| e.to_string())?;
-    atomic_write(&data_dir.join("accounts.json"), accounts_text.as_bytes())?;
 
     // Proxies: `pass` -> sealed `passEnc`.
     let mut proxies = payload.proxies.clone();
@@ -255,24 +302,20 @@ pub fn write_payload(data_dir: &Path, payload: &BackupPayload) -> Result<BackupS
         }
     }
     let pool_text = serde_json::to_string_pretty(&proxies).map_err(|e| e.to_string())?;
-    atomic_write(&data_dir.join("pool.json"), pool_text.as_bytes())?;
 
-    // VPS: `secret` -> sealed `secretEnc`; key files written to their original
-    // path when possible, else into `<data_dir>/keys/<name>`.
+    // VPS: `secret` -> sealed `secretEnc`; key files always go into
+    // `<data_dir>/keys/<safe name>` (a backup file cannot pick the target).
     let mut vps = payload.vps.clone();
+    let keys_dir = data_dir.join("keys");
     let mut restored_keys: Vec<(String, String)> = Vec::new();
-    for key in &payload.keys {
+    for (index, key) in payload.keys.iter().enumerate() {
         let Some(bytes) = b64_decode(&key.content_b64) else { continue };
-        let original = PathBuf::from(&key.original_path);
-        let destination = if atomic_write(&original, &bytes).is_ok() {
-            original
-        } else {
-            let fallback = data_dir.join("keys").join(&key.file_name);
-            if atomic_write(&fallback, &bytes).is_err() {
-                continue;
-            }
-            fallback
-        };
+        let safe_name = safe_key_file_name(&key.file_name)
+            .unwrap_or_else(|| format!("id_key_{}", index + 1));
+        let destination = keys_dir.join(&safe_name);
+        if atomic_write(&destination, &bytes).is_err() {
+            continue;
+        }
         restored_keys.push((
             key.original_path.clone(),
             destination.to_string_lossy().to_string(),
@@ -297,10 +340,13 @@ pub fn write_payload(data_dir: &Path, payload: &BackupPayload) -> Result<BackupS
         }
     }
     let vps_text = serde_json::to_string_pretty(&vps).map_err(|e| e.to_string())?;
-    atomic_write(&data_dir.join("vps.json"), vps_text.as_bytes())?;
 
     let settings_text =
         serde_json::to_string_pretty(&payload.settings).map_err(|e| e.to_string())?;
+
+    atomic_write(&data_dir.join("accounts.json"), accounts_text.as_bytes())?;
+    atomic_write(&data_dir.join("pool.json"), pool_text.as_bytes())?;
+    atomic_write(&data_dir.join("vps.json"), vps_text.as_bytes())?;
     atomic_write(&data_dir.join("settings.json"), settings_text.as_bytes())?;
 
     let known_hosts = data_dir.join("known_hosts");
@@ -394,13 +440,16 @@ pub fn apply_undo(data_dir: &Path) -> Result<(), String> {
         }
     }
     for key in &manifest.keys {
-        if key.saved_name.is_empty() {
+        // Both names come from the undo manifest: keep the source inside the
+        // undo folder and never write outside the app data dir.
+        let Some(saved_name) = safe_key_file_name(&key.saved_name) else {
             continue;
-        }
-        let src = dir.join("keys").join(&key.saved_name);
-        if src.is_file() {
+        };
+        let src = dir.join("keys").join(&saved_name);
+        let original = Path::new(&key.original_path);
+        if src.is_file() && is_clean_absolute_path(original) {
             let bytes = fs::read(&src).map_err(|e| format!("gagal membaca undo key: {e}"))?;
-            let _ = atomic_write(Path::new(&key.original_path), &bytes);
+            let _ = atomic_write(original, &bytes);
         }
     }
     let _ = fs::remove_dir_all(&dir);
@@ -835,5 +884,36 @@ mod tests {
         assert!(!undo_available(&data));
         let restored = AccountStore::load(&data);
         assert_eq!(restored.get("a1").unwrap().label, "Bejo");
+    }
+
+    #[test]
+    fn restore_writes_keys_only_inside_keys_dir() {
+        let data = temp_dir("traversal");
+        let outside = data.parent().unwrap().join("musecore-backup-escape.bat");
+        let _ = fs::remove_file(&outside);
+        let mut payload = sample_payload();
+        payload.keys = vec![
+            BackupKey {
+                original_path: outside.to_string_lossy().to_string(),
+                file_name: "..\\..\\escape.bat".into(),
+                content_b64: b64_encode(b"EVIL"),
+            },
+            BackupKey {
+                original_path: "".into(),
+                file_name: "id_ed25519".into(),
+                content_b64: b64_encode(b"PRIVATE KEY"),
+            },
+        ];
+        write_payload(&data, &payload).unwrap();
+        // The traversal target outside the data dir must never be created.
+        assert!(!outside.exists());
+        assert!(data.join("keys").join("id_ed25519").is_file());
+        // Unsafe names are dropped; the key falls back to a safe generated name.
+        assert!(data.join("keys").join("id_key_1").is_file());
+        // A payload with a broken store is refused before touching live files.
+        let mut broken = sample_payload();
+        broken.vps = serde_json::json!({ "profiles": "not-an-array" });
+        assert!(write_payload(&data, &broken).is_err());
+        assert_eq!(AccountStore::load(&data).list().len(), 1);
     }
 }
