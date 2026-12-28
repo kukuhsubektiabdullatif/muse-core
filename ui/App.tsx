@@ -51,6 +51,7 @@ export function App(): JSX.Element {
   const [del, setDel] = useState<DeleteState>(null)
   const [adding] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [focusOverlay, setFocusOverlay] = useState(false)
   /** Popup Backup & restore (hamburger menu). */
   const [backupOpen, setBackupOpen] = useState(false)
   /** Connection popup + the account it is being set up for (created on open). */
@@ -248,9 +249,9 @@ export function App(): JSX.Element {
       settingsOpen ||
       backupOpen
     window.muse
-      .hideViews(poolOpen || vpsOpen || slotOpen || monitorOpen || skillOpen || modalOverContent)
+      .hideViews(poolOpen || vpsOpen || slotOpen || monitorOpen || skillOpen || modalOverContent || focusOverlay)
       .catch(() => undefined)
-  }, [poolOpen, vpsOpen, slotOpen, monitorOpen, skillOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen])
+  }, [poolOpen, vpsOpen, slotOpen, monitorOpen, skillOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen, focusOverlay])
 
   // Refresh which accounts have an open standalone Muse window whenever the
   // panel is open or tabs change (the slot detail blocks deleting those).
@@ -852,6 +853,7 @@ export function App(): JSX.Element {
           }}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenBackup={() => setBackupOpen(true)}
+          onOverlay={setFocusOverlay}
         />
         {split && panels.length > 0 ? (
           <PanelHeaders

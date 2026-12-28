@@ -92,6 +92,8 @@ type TopBarProps = {
   onOpenPanel: (panel: Exclude<FocusPanel, null>) => void
   onOpenSettings: () => void
   onOpenBackup: () => void
+  /** Drawer/popover terbuka: native webview harus diparkir agar tidak menutupi. */
+  onOverlay: (open: boolean) => void
 }
 
 export function FocusTopBar(p: TopBarProps): JSX.Element {
@@ -112,6 +114,8 @@ export function FocusTopBar(p: TopBarProps): JSX.Element {
     const timer = window.setInterval(load, 60000)
     return () => window.clearInterval(timer)
   }, [])
+
+  useEffect(() => { p.onOverlay(menuOpen || quotaOpen) }, [menuOpen, quotaOpen])
 
   useEffect(() => {
     if (!menuOpen && !quotaOpen) return
