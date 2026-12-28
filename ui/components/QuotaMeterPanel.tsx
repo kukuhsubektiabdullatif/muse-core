@@ -30,6 +30,7 @@ interface QuotaGroup {
   updatedAtUnix: number
   stale: boolean
   lastError: string
+  officialOk: boolean
 }
 
 type Props = {
@@ -155,81 +156,104 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
 
   const accountRows = (members: Props['accounts']) =>
     (members ?? []).map((a) => (
-      <div key={a.id} className="quota-meter-row">
-        <strong>{a.label}</strong> — lokal hari ini {fmt(localTodayOf(a.id))}, siklus ini{' '}
-        {fmt(localOf(a.id))}
+      <div key={a.id} className="quota-account-row">
+        <span className="quota-account-name">{a.label}</span>
+        <span className="quota-account-local">
+          hari ini {fmt(localTodayOf(a.id))} · siklus {fmt(localOf(a.id))}
+        </span>
       </div>
     ))
 
   return (
-    <div className="quota-meter">
-      <h3>Kelompok kuota Webshare</h3>
-      <p className="quota-meter-summary">
-        Meter lokal semua akun: hari ini {fmt(localToday)}, siklus ini {fmt(localTotal)} (hitungan
-        laptop ini saja; angka resmi per kelompok dari Webshare di bawah).
-      </p>
-      {error && <p className="quota-meter-error">{error}</p>}
+    <section className="quota-meter">
+      <div className="quota-meter-head">
+        <h3>Kelompok kuota Webshare</h3>
+        <span className="quota-meter-local-total">
+          lokal hari ini {fmt(localToday)} · siklus {fmt(localTotal)}
+        </span>
+      </div>
+      {error && <p className="quota-note quota-note-error">{error}</p>}
       {groups.length === 0 && (
-        <p>
-          Belum ada kelompok. Tambahkan satu kelompok per akun Webshare (nama + API key) supaya sisa
-          kuota resmi tiap kelompok terbaca.
+        <p className="quota-meter-empty">
+          Belum ada kelompok. Satu kelompok per akun Webshare (nama + API key) supaya sisa kuota
+          resmi tiap kelompok terbaca.
         </p>
       )}
       {groups.map((g, i) => {
-        const pct = g.quotaBytes > 0 ? Math.min(100, (g.usedBytes / g.quotaBytes) * 100) : null
+        const readable = g.officialOk && g.quotaBytes > 0
+        const pct = readable ? Math.min(100, (g.usedBytes / g.quotaBytes) * 100) : null
         const localGroup = groupAccounts[i].reduce((sum, a) => sum + localOf(a.id), 0)
+        const warn = pct !== null && pct >= 80
         return (
-          <div key={g.id} className="quota-group-card">
-            <div>
-              <strong>{g.name}</strong> — resmi terpakai {fmt(g.usedBytes)}
-              {g.quotaBytes > 0 && (
-                <>
-                  {' '}
-                  dari {fmt(g.quotaBytes)} ({pct?.toFixed(0)}%), sisa{' '}
-                  {fmt(Math.max(0, g.quotaBytes - g.usedBytes))}
-                </>
+          <article key={g.id} className="quota-group-card">
+            <div className="quota-group-head">
+              <span className="quota-group-name">{g.name}</span>
+              {readable ? (
+                <span className={`quota-group-remaining${warn ? ' is-warn' : ''}`}>
+                  sisa {fmt(Math.max(0, g.quotaBytes - g.usedBytes))}
+                </span>
+              ) : (
+                <span className="quota-group-remaining is-unread">resmi belum terbaca</span>
               )}
-              {g.projected && <> (proyeksi)</>}
-              {g.periodEnd && <> · reset {fmtDate(g.periodEnd)}</>}
-              {pct !== null && pct >= 95 && <strong> — kuota hampir habis!</strong>}
-              {pct !== null && pct >= 80 && pct < 95 && <strong> — kuota di atas 80%</strong>}
-              {g.stale && <> · data basi</>}
             </div>
             {pct !== null && (
-              <div className="quota-meter-bar">
-                <div style={{ width: `${pct}%` }} />
+              <div className="quota-meter-bar" role="img" aria-label={`Terpakai ${pct.toFixed(0)} persen`}>
+                <div className={warn ? 'is-warn' : undefined} style={{ width: `${pct}%` }} />
               </div>
             )}
-            <div>
-              {g.hosts.length} proxy · hitungan lokal kelompok {fmt(localGroup)}
-              {g.updatedAtUnix > 0 && (
-                <> · diperbarui {new Date(g.updatedAtUnix * 1000).toLocaleString('id-ID')}</>
+            <p className="quota-group-meta">
+              {readable && (
+                <>
+                  terpakai {fmt(g.usedBytes)} dari {fmt(g.quotaBytes)} ({pct?.toFixed(0)}%)
+                  {g.projected && ' · proyeksi'}
+                  {' · '}
+                </>
               )}
-            </div>
-            {g.lastError && <p className="quota-meter-error">{g.lastError}</p>}
-            {groupAccounts[i].length === 0 && <p>Belum ada akun Muse di kelompok ini.</p>}
-            {accountRows(groupAccounts[i])}
-            <div className="quota-meter-actions">
-              <button disabled={busy === g.id} onClick={() => void refreshGroup(g.id)}>
+              {g.periodEnd && <>reset {fmtDate(g.periodEnd)} · </>}
+              {g.hosts.length} proxy · lokal {fmt(localGroup)}
+              {g.updatedAtUnix > 0 && (
+                <> · {new Date(g.updatedAtUnix * 1000).toLocaleString('id-ID')}</>
+              )}
+              {g.stale && ' · basi'}
+            </p>
+            {pct !== null && pct >= 95 && (
+              <p className="quota-note quota-note-warn">Kuota kelompok ini hampir habis.</p>
+            )}
+            {g.lastError && <p className="quota-note quota-note-warn">{g.lastError}</p>}
+            {groupAccounts[i].length > 0 ? (
+              <div className="quota-account-list">{accountRows(groupAccounts[i])}</div>
+            ) : (
+              <p className="quota-group-meta">Belum ada akun Muse di kelompok ini.</p>
+            )}
+            <div className="quota-group-tools">
+              <button
+                className="quota-ghost-btn"
+                disabled={busy === g.id}
+                onClick={() => void refreshGroup(g.id)}
+              >
                 {busy === g.id ? 'Memuat…' : 'Refresh'}
               </button>
-              <button disabled={busy === g.id} onClick={() => void removeGroup(g.id)}>
-                Hapus kelompok
+              <button
+                className="quota-ghost-btn is-danger"
+                disabled={busy === g.id}
+                onClick={() => void removeGroup(g.id)}
+              >
+                Hapus
               </button>
             </div>
-          </div>
+          </article>
         )
       })}
       {ungrouped.length > 0 && (
-        <div className="quota-group-card">
-          <div>
-            <strong>Belum berkelompok</strong> — akun yang proxy-nya tidak cocok kelompok mana pun.
+        <article className="quota-group-card is-muted">
+          <div className="quota-group-head">
+            <span className="quota-group-name">Belum berkelompok</span>
           </div>
-          {accountRows(ungrouped)}
-        </div>
+          <div className="quota-account-list">{accountRows(ungrouped)}</div>
+        </article>
       )}
       {formOpen ? (
-        <div className="quota-meter-actions">
+        <div className="quota-add-form">
           <input
             value={name}
             onChange={(ev) => setName(ev.target.value)}
@@ -243,16 +267,22 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
             type="password"
             aria-label="API key Webshare"
           />
-          <button disabled={busy === 'add' || !name.trim() || !apiKey.trim()} onClick={() => void addGroup()}>
+          <button
+            className="quota-add-btn is-primary"
+            disabled={busy === 'add' || !name.trim() || !apiKey.trim()}
+            onClick={() => void addGroup()}
+          >
             {busy === 'add' ? 'Memuat…' : 'Simpan kelompok'}
           </button>
-          <button onClick={() => setFormOpen(false)}>Batal</button>
+          <button className="quota-ghost-btn" onClick={() => setFormOpen(false)}>
+            Batal
+          </button>
         </div>
       ) : (
-        <div className="quota-meter-actions">
-          <button onClick={() => setFormOpen(true)}>Tambah kelompok Webshare</button>
-        </div>
+        <button className="quota-add-btn" onClick={() => setFormOpen(true)}>
+          + Tambah kelompok Webshare
+        </button>
       )}
-    </div>
+    </section>
   )
 }

@@ -45,6 +45,10 @@ struct GroupStored {
     updated_at_unix: u64,
     #[serde(default)]
     last_error: String,
+    /// True hanya bila angka resmi stats berhasil dibaca; UI tidak boleh
+    /// menampilkan used_bytes (0) sebagai angka resmi bila false.
+    #[serde(default)]
+    official_ok: bool,
 }
 
 /// Bentuk yang dikirim ke UI — tanpa API key dalam bentuk apa pun.
@@ -62,6 +66,7 @@ pub struct GroupView {
     pub updated_at_unix: u64,
     pub stale: bool,
     pub last_error: String,
+    pub official_ok: bool,
 }
 
 struct Store {
@@ -111,6 +116,7 @@ fn view(g: &GroupStored) -> GroupView {
         updated_at_unix: g.updated_at_unix,
         stale: g.updated_at_unix == 0 || now_unix().saturating_sub(g.updated_at_unix) > STALE_SECS,
         last_error: g.last_error.clone(),
+        official_ok: g.official_ok,
     }
 }
 
@@ -132,7 +138,7 @@ fn validate_key(key: &str) -> Result<&str, String> {
 /// Hasil pengambilan data resmi satu kelompok.
 struct Official {
     hosts: Vec<String>,
-    used_bytes: u64,
+    used_bytes: Option<u64>,
     quota_bytes: u64,
     projected: bool,
     period_start: String,
@@ -156,39 +162,58 @@ fn fetch_official(key: &str) -> Result<Official, String> {
     let hosts = parse_hosts(&list_body);
     let mut official = Official {
         hosts,
-        used_bytes: 0,
+        used_bytes: None,
         quota_bytes: 0,
         projected: false,
         period_start: String::new(),
         period_end: String::new(),
         soft_error: String::new(),
     };
-    let plan = match get_ok(SUBSCRIPTION_URL, key).and_then(|b| parse_subscription(&b)) {
-        Ok(plan) => plan,
+    let plans = match get_ok(SUBSCRIPTION_URL, key).and_then(|b| parse_plans(&b)) {
+        Ok(plans) => plans,
         Err(e) => {
             official.soft_error = format!("gagal membaca paket Webshare: {e}");
             return Ok(official);
         }
     };
-    official.quota_bytes = plan.quota_bytes;
-    official.period_start = plan.period_start.clone();
-    official.period_end = plan.period_end.clone();
-    let url = stats_url(&plan);
-    match get_ok(&url, key).and_then(|b| parse_stats(&b)) {
-        Ok((used, projected)) => {
-            official.used_bytes = used;
-            official.projected = projected;
-        }
-        Err(e) => {
-            official.soft_error = format!("gagal membaca pemakaian Webshare: {e}");
+    // Subscription bisa berisi beberapa plan (lama/tidak aktif ikut terbawa);
+    // plan pertama hasil urutan bukan selalu yang boleh diakses stats-nya
+    // ("You do not have access to the target plan"). Coba tiap plan, lalu
+    // terakhir tanpa plan_id memakai tanggal plan utama.
+    let primary = &plans[0];
+    official.quota_bytes = primary.quota_bytes;
+    official.period_start = primary.period_start.clone();
+    official.period_end = primary.period_end.clone();
+    let mut last_err = String::new();
+    let mut attempts: Vec<(String, Option<&Plan>)> =
+        plans.iter().map(|plan| (stats_url(plan), Some(plan))).collect();
+    attempts.push((stats_url_no_plan(primary), None));
+    for (url, plan) in attempts {
+        match get_ok(&url, key).and_then(|b| parse_stats(&b)) {
+            Ok((used, projected)) => {
+                official.used_bytes = Some(used);
+                official.projected = projected;
+                if let Some(plan) = plan {
+                    official.quota_bytes = plan.quota_bytes;
+                    official.period_start = plan.period_start.clone();
+                    official.period_end = plan.period_end.clone();
+                }
+                return Ok(official);
+            }
+            Err(e) => last_err = e,
         }
     }
+    official.soft_error = format!("gagal membaca pemakaian Webshare: {last_err}");
     Ok(official)
 }
 
 fn apply(g: &mut GroupStored, official: Official) {
     g.hosts = official.hosts;
-    g.used_bytes = official.used_bytes;
+    // Stats gagal: pertahankan angka resmi lama, tandai belum terbaca.
+    if let Some(used) = official.used_bytes {
+        g.used_bytes = used;
+    }
+    g.official_ok = official.used_bytes.is_some();
     g.quota_bytes = official.quota_bytes;
     g.projected = official.projected;
     g.period_start = official.period_start;
@@ -320,35 +345,65 @@ fn as_string(value: Option<&serde_json::Value>) -> String {
     }
 }
 
+#[derive(Clone, Debug)]
 pub struct Plan {
     pub id: String,
     pub quota_bytes: u64,
     pub period_start: String,
     pub period_end: String,
+    pub active: bool,
 }
 
-/// Subscription: ambil plan dengan period_end paling akhir (siklus berjalan).
-pub fn parse_subscription(body: &str) -> Result<Plan, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(body).map_err(|_| "respons paket Webshare tidak terbaca".to_string())?;
-    let mut best: Option<Plan> = None;
-    for item in items(&value) {
-        let limit_gb = as_f64(item.get("bandwidth_limit")).unwrap_or(0.0);
-        let plan = Plan {
-            id: as_string(item.get("id")),
-            quota_bytes: if limit_gb > 0.0 {
-                (limit_gb * 1024.0 * 1024.0 * 1024.0) as u64
-            } else {
-                0
-            },
-            period_start: first_string(&item, &["start_date", "period_start", "created_at"]),
-            period_end: first_string(&item, &["end_date", "period_end", "expires_at"]),
-        };
-        if best.as_ref().map(|b| plan.period_end > b.period_end).unwrap_or(true) {
-            best = Some(plan);
+fn plan_active(item: &serde_json::Value) -> bool {
+    for key in ["is_active", "active"] {
+        if let Some(v) = item.get(key).and_then(|v| v.as_bool()) {
+            return v;
         }
     }
-    best.ok_or_else(|| "paket Webshare tidak ditemukan".to_string())
+    let status = first_string(item, &["status", "state"]).to_lowercase();
+    if status.is_empty() {
+        return true; // tidak dinyatakan = anggap aktif
+    }
+    matches!(status.as_str(), "active" | "paid" | "trial" | "free")
+}
+
+/// Semua plan dari subscription, terurut: aktif dulu, lalu yang
+/// bandwidth_limit-nya masuk akal (>0), lalu period_end paling akhir.
+pub fn parse_plans(body: &str) -> Result<Vec<Plan>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| "respons paket Webshare tidak terbaca".to_string())?;
+    let mut plans: Vec<Plan> = items(&value)
+        .iter()
+        .map(|item| {
+            let limit_gb = as_f64(item.get("bandwidth_limit")).unwrap_or(0.0);
+            Plan {
+                id: as_string(item.get("id")),
+                quota_bytes: if limit_gb > 0.0 {
+                    (limit_gb * 1024.0 * 1024.0 * 1024.0) as u64
+                } else {
+                    0
+                },
+                period_start: first_string(item, &["start_date", "period_start", "created_at"]),
+                period_end: first_string(item, &["end_date", "period_end", "expires_at"]),
+                active: plan_active(item),
+            }
+        })
+        .collect();
+    if plans.is_empty() {
+        return Err("paket Webshare tidak ditemukan".into());
+    }
+    plans.sort_by(|a, b| {
+        b.active
+            .cmp(&a.active)
+            .then((b.quota_bytes > 0).cmp(&(a.quota_bytes > 0)))
+            .then(b.period_end.cmp(&a.period_end))
+    });
+    Ok(plans)
+}
+
+/// Subscription: plan utama (aktif, kuota masuk akal, siklus berjalan).
+pub fn parse_subscription(body: &str) -> Result<Plan, String> {
+    parse_plans(body).map(|mut plans| plans.remove(0))
 }
 
 fn first_string(item: &serde_json::Value, keys: &[&str]) -> String {
@@ -365,6 +420,14 @@ fn stats_url(plan: &Plan) -> String {
         url.push_str(&format!("&plan_id={}", encode_query(&plan.id)));
     }
     url
+}
+
+fn stats_url_no_plan(plan: &Plan) -> String {
+    format!(
+        "{STATS_URL}?timestamp__gte={}&timestamp__lte={}",
+        encode_query(&iso_start(&plan.period_start)),
+        encode_query(&iso_end(&plan.period_end)),
+    )
 }
 
 fn iso_start(raw: &str) -> String {
@@ -457,12 +520,31 @@ mod tests {
     }
 
     #[test]
+    fn subscription_multi_plan_aktif_dulu() {
+        // Plan lama berakhir paling akhir tapi tidak aktif: bukan utama,
+        // dan semua plan tetap tersedia untuk dicoba stats-nya satu-satu.
+        let body = r#"[
+            {"id":99,"bandwidth_limit":1,"status":"expired","start_date":"2026-12-28","end_date":"2027-02-27"},
+            {"id":11,"bandwidth_limit":1,"status":"active","start_date":"2026-12-28","end_date":"2027-01-27"},
+            {"id":12,"bandwidth_limit":0,"is_active":true,"start_date":"2026-12-28","end_date":"2027-01-27"}
+        ]"#;
+        let plans = parse_plans(body).unwrap();
+        assert_eq!(plans.len(), 3);
+        assert_eq!(plans[0].id, "11");
+        assert_eq!(plans[1].id, "12");
+        assert_eq!(plans[2].id, "99");
+        assert_eq!(parse_subscription(body).unwrap().id, "11");
+        assert!(!stats_url_no_plan(&plans[0]).contains("plan_id"));
+    }
+
+    #[test]
     fn stats_url_terencode() {
         let plan = Plan {
             id: "11".into(),
             quota_bytes: 0,
             period_start: "2026-12-24".into(),
             period_end: "2027-01-23".into(),
+            active: true,
         };
         assert_eq!(
             stats_url(&plan),

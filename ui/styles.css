@@ -4054,16 +4054,41 @@ html.views-hidden .slot-panel {
   box-shadow: var(--shadow);
 }
 
-/* MuseRoom quota meter (fork) */
-.quota-meter { border:1px solid var(--sidebar-border); border-radius:10px; padding:12px 14px; margin-bottom:14px; background:var(--sidebar-bg); }
-.quota-meter h3 { margin:0 0 8px; font-size:13px; }
-.quota-meter-row { padding:6px 0; border-top:1px solid var(--sidebar-border); font-size:12.5px; }
-.quota-meter-row:first-of-type { border-top:none; }
-.quota-meter-bar { height:8px; border-radius:4px; background:var(--hover-strong); margin:6px 0; overflow:hidden; }
+/* MuseRoom kelompok kuota Webshare (fork) — kartu bersih, hierarki:
+   nama + sisa besar, bar tipis, meta kecil, akun baris kecil, alat ghost. */
+.quota-meter { margin-bottom:14px; }
+.quota-meter-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:8px; }
+.quota-meter-head h3 { margin:0; font-size:13px; font-weight:600; }
+.quota-meter-local-total { font-size:11.5px; color:var(--text-dim); white-space:nowrap; }
+.quota-meter-empty { font-size:12.5px; color:var(--text-dim); margin:0 0 10px; }
+.quota-group-card { position:relative; border:1px solid var(--sidebar-border); border-radius:8px; padding:10px 12px 8px; margin-bottom:8px; background:var(--sidebar-bg); }
+.quota-group-card.is-muted { background:transparent; }
+.quota-group-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px; }
+.quota-group-name { font-size:13px; font-weight:600; }
+.quota-group-remaining { font-size:15px; font-weight:650; white-space:nowrap; }
+.quota-group-remaining.is-warn { color:var(--danger); }
+.quota-group-remaining.is-unread { font-size:12.5px; font-weight:500; color:var(--text-dim); }
+.quota-meter-bar { height:4px; border-radius:2px; background:var(--hover-strong); margin:8px 0 6px; overflow:hidden; }
 .quota-meter-bar > div { height:100%; background:var(--accent); }
-.quota-meter-actions { display:flex; gap:6px; align-items:center; margin-top:6px; flex-wrap:wrap; }
-.quota-meter-actions input { background:var(--input-bg); color:var(--text); border:1px solid var(--sidebar-border); border-radius:6px; padding:4px 6px; }
-.quota-meter-actions button { background:var(--accent); color:var(--accent-contrast); border:none; border-radius:6px; padding:5px 10px; cursor:pointer; }
-.quota-group-card { border-top:1px solid var(--sidebar-border); padding:8px 0; font-size:12.5px; }
-.quota-meter-summary { font-size:12px; color:var(--text-dim); margin:0 0 6px; }
-.quota-meter-error { color:var(--danger); font-size:12px; margin:4px 0; }
+.quota-meter-bar > div.is-warn { background:var(--danger); }
+.quota-group-meta { font-size:11.5px; color:var(--text-dim); margin:0 0 4px; }
+.quota-note { font-size:11.5px; margin:4px 0; padding:5px 8px; border-radius:6px; }
+.quota-note-warn { color:#e8b34b; background:rgba(232,179,75,0.1); }
+.quota-note-error { color:var(--danger); background:rgba(255,93,108,0.1); }
+.quota-account-list { margin-top:6px; border-top:1px solid var(--sidebar-border); }
+.quota-account-row { display:flex; justify-content:space-between; gap:12px; padding:4px 0; font-size:12px; }
+.quota-account-name { color:var(--text); }
+.quota-account-local { color:var(--text-dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.quota-group-tools { position:absolute; top:8px; right:10px; display:flex; gap:2px; opacity:0.55; transition:opacity 120ms ease; }
+.quota-group-card:hover .quota-group-tools, .quota-group-card:focus-within .quota-group-tools { opacity:1; }
+.quota-group-head { padding-right:118px; }
+.quota-ghost-btn { background:transparent; border:1px solid transparent; color:var(--text-dim); border-radius:6px; padding:3px 8px; font-size:11.5px; cursor:pointer; }
+.quota-ghost-btn:hover:not(:disabled) { color:var(--text); border-color:var(--sidebar-border); background:var(--hover); }
+.quota-ghost-btn.is-danger:hover:not(:disabled) { color:var(--danger); }
+.quota-ghost-btn:disabled { opacity:0.5; cursor:default; }
+.quota-add-btn { background:transparent; border:1px dashed var(--sidebar-border); color:var(--text-dim); border-radius:8px; padding:7px 12px; font-size:12.5px; cursor:pointer; width:100%; }
+.quota-add-btn:hover { color:var(--text); border-color:var(--accent); }
+.quota-add-btn.is-primary { width:auto; border-style:solid; border-color:transparent; background:var(--accent); color:var(--accent-contrast); }
+.quota-add-btn.is-primary:disabled { opacity:0.5; cursor:default; }
+.quota-add-form { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.quota-add-form input { background:var(--input-bg); color:var(--text); border:1px solid var(--sidebar-border); border-radius:6px; padding:6px 8px; font-size:12.5px; }
