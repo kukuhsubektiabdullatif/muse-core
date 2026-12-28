@@ -19,7 +19,6 @@ import { ConfirmModal } from './components/ConfirmModal'
 import { ProxySetupModal } from './components/ProxySetupModal'
 import { ChangeProxyModal } from './components/ChangeProxyModal'
 import { ProxyPoolPanel } from './components/ProxyPoolPanel'
-import { QuotaMeterPanel } from './components/QuotaMeterPanel'
 import { SettingsModal } from './components/SettingsModal'
 import { BackupModal } from './components/BackupModal'
 import { VpsGateBanner } from './components/VpsGateBanner'
@@ -761,7 +760,7 @@ export function App(): JSX.Element {
           }
         />
 
-        {poolOpen && (<><ProxyPoolPanel onClose={() => setPoolOpen(false)} accounts={accounts} /><QuotaMeterPanel /></>)}
+        {poolOpen && <ProxyPoolPanel onClose={() => setPoolOpen(false)} accounts={accounts} />}
         {slotOpen && (
           <SlotPanel
             accounts={accounts}

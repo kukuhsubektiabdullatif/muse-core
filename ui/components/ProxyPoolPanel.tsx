@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Account, ProxyEntryView, ProxyStatus } from '../types'
 import type { ProxyImportResult, ProxyProbeStatus } from '../types'
 import { useI18n } from '../I18nContext'
+import { QuotaMeterPanel } from './QuotaMeterPanel'
 
 type Props = {
   onClose: () => void
@@ -379,6 +380,7 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
         </div>
       ) : null}
 
+      <QuotaMeterPanel accounts={accounts} />
       <div className="pool-filters">
         <select value={country} onChange={(e) => setCountry(e.target.value)} aria-label={t.filterCountry}>
           <option value="">{t.all}</option>

@@ -24,7 +24,8 @@ function fmt(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
 
-export function QuotaMeterPanel() {
+export function QuotaMeterPanel({ accounts = [] }: { accounts?: { id: string; label: string }[] }) {
+  const nameOf = (label: string) => accounts.find((a) => a.id === label)?.label ?? label
   const [entries, setEntries] = useState<MeterEntry[]>([])
   const [quotaGb, setQuotaGb] = useState('1')
   const [resetDay, setResetDay] = useState('')
@@ -109,7 +110,7 @@ export function QuotaMeterPanel() {
       {rows.map((e) => (
         <div key={e.label} className="quota-meter-row">
           <div>
-            <strong>{e.label}</strong> — hari ini {fmt(e.todayUp + e.todayDown)}, siklus ini{' '}
+            <strong>{nameOf(e.label)}</strong> — hari ini {fmt(e.todayUp + e.todayDown)}, siklus ini{' '}
             {fmt(e.cycleUp + e.cycleDown)}
             {total > 0 && <> ({(((e.cycleUp + e.cycleDown) / total) * 100).toFixed(0)}% dari total)</>}
           </div>
