@@ -1,0 +1,472 @@
+//! Kelompok kuota Webshare (fork addition).
+//!
+//! Satu kelompok = satu akun Webshare = satu API key = satu jatah bandwidth
+//! (mis. 1 GB untuk 10 proxy). API key disimpan terenkripsi DPAPI lewat
+//! `secrets::seal` di `quota-groups.json` (app data dir) dan tidak pernah
+//! dikirim ke UI atau dilog. Angka resmi (terpakai/kuota/reset/host) diambil
+//! dari API Webshare saat kelompok ditambah/di-refresh; kegagalan API
+//! mempertahankan data lama dengan tanda basi + pesan error terakhir.
+
+use crate::secrets;
+use crate::webshare;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const LIST_URL: &str =
+    "https://proxy.webshare.io/api/v2/proxy/list/?mode=direct&page=1&page_size=25";
+const SUBSCRIPTION_URL: &str = "https://proxy.webshare.io/api/v2/subscription/";
+const STATS_URL: &str = "https://proxy.webshare.io/api/v2/stats/aggregate/";
+/// Data resmi dianggap basi sesudah 30 menit.
+pub const STALE_SECS: u64 = 30 * 60;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupStored {
+    id: String,
+    name: String,
+    /// API key terenkripsi (`enc:<base64>` DPAPI / `plain:` fallback).
+    sealed_key: String,
+    #[serde(default)]
+    hosts: Vec<String>,
+    #[serde(default)]
+    used_bytes: u64,
+    #[serde(default)]
+    quota_bytes: u64,
+    /// True bila used_bytes berasal dari bandwidth_projected, bukan total.
+    #[serde(default)]
+    projected: bool,
+    #[serde(default)]
+    period_start: String,
+    #[serde(default)]
+    period_end: String,
+    #[serde(default)]
+    updated_at_unix: u64,
+    #[serde(default)]
+    last_error: String,
+}
+
+/// Bentuk yang dikirim ke UI — tanpa API key dalam bentuk apa pun.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupView {
+    pub id: String,
+    pub name: String,
+    pub hosts: Vec<String>,
+    pub used_bytes: u64,
+    pub quota_bytes: u64,
+    pub projected: bool,
+    pub period_start: String,
+    pub period_end: String,
+    pub updated_at_unix: u64,
+    pub stale: bool,
+    pub last_error: String,
+}
+
+struct Store {
+    file: Option<PathBuf>,
+    groups: Vec<GroupStored>,
+}
+
+fn store() -> &'static Mutex<Store> {
+    static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(Store { file: None, groups: Vec::new() }))
+}
+
+/// Muat kelompok tersimpan. Panggil sekali saat startup.
+pub fn init(data_dir: &std::path::Path) {
+    let file = data_dir.join("quota-groups.json");
+    let groups = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<GroupStored>>(&text).ok())
+        .unwrap_or_default();
+    let mut s = store().lock().expect("quota groups poisoned");
+    s.file = Some(file);
+    s.groups = groups;
+}
+
+fn save(s: &Store) {
+    if let Some(file) = &s.file {
+        if let Ok(text) = serde_json::to_string_pretty(&s.groups) {
+            let _ = std::fs::write(file, text);
+        }
+    }
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn view(g: &GroupStored) -> GroupView {
+    GroupView {
+        id: g.id.clone(),
+        name: g.name.clone(),
+        hosts: g.hosts.clone(),
+        used_bytes: g.used_bytes,
+        quota_bytes: g.quota_bytes,
+        projected: g.projected,
+        period_start: g.period_start.clone(),
+        period_end: g.period_end.clone(),
+        updated_at_unix: g.updated_at_unix,
+        stale: g.updated_at_unix == 0 || now_unix().saturating_sub(g.updated_at_unix) > STALE_SECS,
+        last_error: g.last_error.clone(),
+    }
+}
+
+pub fn list() -> Vec<GroupView> {
+    store().lock().expect("quota groups poisoned").groups.iter().map(view).collect()
+}
+
+fn validate_key(key: &str) -> Result<&str, String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("API key Webshare wajib diisi".into());
+    }
+    if key.chars().any(|c| c.is_whitespace() || c.is_control()) || key.chars().count() > 256 {
+        return Err("API key Webshare tidak valid".into());
+    }
+    Ok(key)
+}
+
+/// Hasil pengambilan data resmi satu kelompok.
+struct Official {
+    hosts: Vec<String>,
+    used_bytes: u64,
+    quota_bytes: u64,
+    projected: bool,
+    period_start: String,
+    period_end: String,
+    /// Error non-fatal (subscription/stats gagal, host tetap dapat).
+    soft_error: String,
+}
+
+fn get_ok(url: &str, key: &str) -> Result<String, String> {
+    let reply = webshare::https_get_token(url, key)?;
+    if reply.status != 200 {
+        return Err(webshare::describe_error(reply.status, &reply.body));
+    }
+    Ok(reply.body)
+}
+
+/// Ambil host + plan + pemakaian resmi. Daftar proxy wajib berhasil (sekalian
+/// memvalidasi API key); subscription/stats gagal = data sebagian + error.
+fn fetch_official(key: &str) -> Result<Official, String> {
+    let list_body = get_ok(LIST_URL, key)?;
+    let hosts = parse_hosts(&list_body);
+    let mut official = Official {
+        hosts,
+        used_bytes: 0,
+        quota_bytes: 0,
+        projected: false,
+        period_start: String::new(),
+        period_end: String::new(),
+        soft_error: String::new(),
+    };
+    let plan = match get_ok(SUBSCRIPTION_URL, key).and_then(|b| parse_subscription(&b)) {
+        Ok(plan) => plan,
+        Err(e) => {
+            official.soft_error = format!("gagal membaca paket Webshare: {e}");
+            return Ok(official);
+        }
+    };
+    official.quota_bytes = plan.quota_bytes;
+    official.period_start = plan.period_start.clone();
+    official.period_end = plan.period_end.clone();
+    let url = stats_url(&plan);
+    match get_ok(&url, key).and_then(|b| parse_stats(&b)) {
+        Ok((used, projected)) => {
+            official.used_bytes = used;
+            official.projected = projected;
+        }
+        Err(e) => {
+            official.soft_error = format!("gagal membaca pemakaian Webshare: {e}");
+        }
+    }
+    Ok(official)
+}
+
+fn apply(g: &mut GroupStored, official: Official) {
+    g.hosts = official.hosts;
+    g.used_bytes = official.used_bytes;
+    g.quota_bytes = official.quota_bytes;
+    g.projected = official.projected;
+    g.period_start = official.period_start;
+    g.period_end = official.period_end;
+    g.updated_at_unix = now_unix();
+    g.last_error = official.soft_error;
+}
+
+/// Tambah kelompok baru. Blocking (jalankan di blocking task).
+pub fn add(name: &str, api_key: &str) -> Result<Vec<GroupView>, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("nama kelompok wajib diisi".into());
+    }
+    let key = validate_key(api_key)?;
+    {
+        let s = store().lock().expect("quota groups poisoned");
+        if s.groups.iter().any(|g| g.name.eq_ignore_ascii_case(name)) {
+            return Err(format!("kelompok \"{name}\" sudah ada"));
+        }
+    }
+    let official = fetch_official(key)?;
+    let sealed_key = secrets::seal(key).ok_or("gagal menyimpan API key Webshare")?;
+    let mut group = GroupStored {
+        id: format!("grp-{}", now_unix()),
+        name: name.to_string(),
+        sealed_key,
+        ..GroupStored::default()
+    };
+    apply(&mut group, official);
+    let mut s = store().lock().expect("quota groups poisoned");
+    // Id unik walau dua kelompok ditambah di detik yang sama.
+    let mut n = 1;
+    while s.groups.iter().any(|g| g.id == group.id) {
+        n += 1;
+        group.id = format!("grp-{}-{n}", now_unix());
+    }
+    s.groups.push(group);
+    save(&s);
+    Ok(s.groups.iter().map(view).collect())
+}
+
+/// Refresh satu kelompok. Kegagalan API tidak menghapus data lama: pesan
+/// error disimpan dan data tampil basi. Blocking.
+pub fn refresh(id: &str) -> Result<Vec<GroupView>, String> {
+    let sealed = {
+        let s = store().lock().expect("quota groups poisoned");
+        s.groups
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| g.sealed_key.clone())
+            .ok_or("kelompok tidak ditemukan")?
+    };
+    let key = secrets::unseal(&sealed)
+        .ok_or("API key kelompok ini tidak bisa dibaca, hapus lalu tambah ulang")?;
+    match fetch_official(&key) {
+        Ok(official) => {
+            let mut s = store().lock().expect("quota groups poisoned");
+            if let Some(g) = s.groups.iter_mut().find(|g| g.id == id) {
+                apply(g, official);
+            }
+            save(&s);
+            Ok(s.groups.iter().map(view).collect())
+        }
+        Err(e) => {
+            let mut s = store().lock().expect("quota groups poisoned");
+            if let Some(g) = s.groups.iter_mut().find(|g| g.id == id) {
+                g.last_error = e;
+            }
+            save(&s);
+            Ok(s.groups.iter().map(view).collect())
+        }
+    }
+}
+
+pub fn remove(id: &str) -> Vec<GroupView> {
+    let mut s = store().lock().expect("quota groups poisoned");
+    s.groups.retain(|g| g.id != id);
+    save(&s);
+    s.groups.iter().map(view).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Parser defensif (bentuk respons Webshare bisa list / {results:[...]} /
+// objek tunggal; angka bisa number atau string).
+// ---------------------------------------------------------------------------
+
+fn parse_hosts(body: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
+    let mut hosts: Vec<String> = items(&value)
+        .iter()
+        .filter_map(|item| {
+            item.get("proxy_address")
+                .and_then(|v| v.as_str())
+                .map(|h| h.trim().to_string())
+                .filter(|h| !h.is_empty())
+        })
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+fn items(value: &serde_json::Value) -> Vec<serde_json::Value> {
+    if let Some(arr) = value.as_array() {
+        return arr.clone();
+    }
+    if let Some(arr) = value.get("results").and_then(|v| v.as_array()) {
+        return arr.clone();
+    }
+    vec![value.clone()]
+}
+
+fn as_f64(value: Option<&serde_json::Value>) -> Option<f64> {
+    match value {
+        Some(serde_json::Value::Number(n)) => n.as_f64(),
+        Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+fn as_string(value: Option<&serde_json::Value>) -> String {
+    match value {
+        Some(serde_json::Value::String(s)) => s.trim().to_string(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+pub struct Plan {
+    pub id: String,
+    pub quota_bytes: u64,
+    pub period_start: String,
+    pub period_end: String,
+}
+
+/// Subscription: ambil plan dengan period_end paling akhir (siklus berjalan).
+pub fn parse_subscription(body: &str) -> Result<Plan, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| "respons paket Webshare tidak terbaca".to_string())?;
+    let mut best: Option<Plan> = None;
+    for item in items(&value) {
+        let limit_gb = as_f64(item.get("bandwidth_limit")).unwrap_or(0.0);
+        let plan = Plan {
+            id: as_string(item.get("id")),
+            quota_bytes: if limit_gb > 0.0 {
+                (limit_gb * 1024.0 * 1024.0 * 1024.0) as u64
+            } else {
+                0
+            },
+            period_start: first_string(&item, &["start_date", "period_start", "created_at"]),
+            period_end: first_string(&item, &["end_date", "period_end", "expires_at"]),
+        };
+        if best.as_ref().map(|b| plan.period_end > b.period_end).unwrap_or(true) {
+            best = Some(plan);
+        }
+    }
+    best.ok_or_else(|| "paket Webshare tidak ditemukan".to_string())
+}
+
+fn first_string(item: &serde_json::Value, keys: &[&str]) -> String {
+    keys.iter().map(|k| as_string(item.get(k))).find(|s| !s.is_empty()).unwrap_or_default()
+}
+
+fn stats_url(plan: &Plan) -> String {
+    let mut url = format!(
+        "{STATS_URL}?timestamp__gte={}&timestamp__lte={}",
+        encode_query(&iso_start(&plan.period_start)),
+        encode_query(&iso_end(&plan.period_end)),
+    );
+    if !plan.id.is_empty() {
+        url.push_str(&format!("&plan_id={}", encode_query(&plan.id)));
+    }
+    url
+}
+
+fn iso_start(raw: &str) -> String {
+    if raw.len() == 10 {
+        format!("{raw}T00:00:00Z")
+    } else {
+        raw.to_string()
+    }
+}
+
+fn iso_end(raw: &str) -> String {
+    if raw.len() == 10 {
+        format!("{raw}T23:59:59Z")
+    } else {
+        raw.to_string()
+    }
+}
+
+fn encode_query(raw: &str) -> String {
+    raw.chars()
+        .map(|c| match c {
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' => c.to_string(),
+            _ => format!("%{:02X}", c as u32),
+        })
+        .collect()
+}
+
+/// Stats aggregate: bandwidth_total diutamakan, bandwidth_projected cadangan.
+/// Mengembalikan (used_bytes, projected).
+pub fn parse_stats(body: &str) -> Result<(u64, bool), String> {
+    let value: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| "respons pemakaian Webshare tidak terbaca".to_string())?;
+    for item in items(&value) {
+        if let Some(total) = as_f64(item.get("bandwidth_total")) {
+            if total >= 0.0 {
+                return Ok((total as u64, false));
+            }
+        }
+    }
+    for item in items(&value) {
+        if let Some(projected) = as_f64(item.get("bandwidth_projected")) {
+            if projected >= 0.0 {
+                return Ok((projected as u64, true));
+            }
+        }
+    }
+    Err("angka pemakaian Webshare tidak ditemukan di respons".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosts_dari_list() {
+        let body = r#"{"count":2,"results":[
+            {"proxy_address":"1.2.3.4","port":8168},
+            {"proxy_address":"5.6.7.8","port":9000},
+            {"proxy_address":"1.2.3.4","port":8169}]}"#;
+        assert_eq!(parse_hosts(body), vec!["1.2.3.4", "5.6.7.8"]);
+        assert!(parse_hosts("bukan json").is_empty());
+    }
+
+    #[test]
+    fn subscription_list_dan_objek() {
+        let list = r#"[{"id":11,"bandwidth_limit":1,"start_date":"2026-12-24","end_date":"2027-01-23"},
+                        {"id":9,"bandwidth_limit":1,"start_date":"2026-11-24","end_date":"2026-12-23"}]"#;
+        let plan = parse_subscription(list).unwrap();
+        assert_eq!(plan.id, "11");
+        assert_eq!(plan.quota_bytes, 1024 * 1024 * 1024);
+        assert_eq!(plan.period_end, "2027-01-23");
+
+        let obj = r#"{"results":[{"id":"abc","bandwidth_limit":"2.5","period_start":"2026-12-01T00:00:00Z","period_end":"2027-01-01T00:00:00Z"}]}"#;
+        let plan = parse_subscription(obj).unwrap();
+        assert_eq!(plan.id, "abc");
+        assert_eq!(plan.quota_bytes, (2.5 * 1024.0 * 1024.0 * 1024.0) as u64);
+    }
+
+    #[test]
+    fn stats_total_diutamakan_dari_projected() {
+        assert_eq!(
+            parse_stats(r#"{"bandwidth_total":935980000,"bandwidth_projected":1200000000}"#).unwrap(),
+            (935_980_000, false)
+        );
+        assert_eq!(
+            parse_stats(r#"[{"bandwidth_projected":"450000000"}]"#).unwrap(),
+            (450_000_000, true)
+        );
+        assert!(parse_stats(r#"{"requests":5113}"#).is_err());
+    }
+
+    #[test]
+    fn stats_url_terencode() {
+        let plan = Plan {
+            id: "11".into(),
+            quota_bytes: 0,
+            period_start: "2026-12-24".into(),
+            period_end: "2027-01-23".into(),
+        };
+        assert_eq!(
+            stats_url(&plan),
+            "https://proxy.webshare.io/api/v2/stats/aggregate/?timestamp__gte=2026-12-24T00%3A00%3A00Z&timestamp__lte=2027-01-23T23%3A59%3A59Z&plan_id=11"
+        );
+    }
+}

@@ -4064,3 +4064,6 @@ html.views-hidden .slot-panel {
 .quota-meter-actions { display:flex; gap:6px; align-items:center; margin-top:6px; flex-wrap:wrap; }
 .quota-meter-actions input { background:var(--input-bg); color:var(--text); border:1px solid var(--sidebar-border); border-radius:6px; padding:4px 6px; }
 .quota-meter-actions button { background:var(--accent); color:var(--accent-contrast); border:none; border-radius:6px; padding:5px 10px; cursor:pointer; }
+.quota-group-card { border-top:1px solid var(--sidebar-border); padding:8px 0; font-size:12.5px; }
+.quota-meter-summary { font-size:12px; color:var(--text-dim); margin:0 0 6px; }
+.quota-meter-error { color:var(--danger); font-size:12px; margin:4px 0; }

@@ -16,6 +16,7 @@ mod notifications;
 mod profile;
 mod proxies;
 mod proxy;
+mod quota_groups;
 mod route;
 mod secrets;
 mod relay;
@@ -1747,6 +1748,31 @@ fn quota_meter_reset(label: String) -> Vec<meter::MeterEntry> {
     meter::snapshot()
 }
 
+/// Kelompok kuota Webshare (fork): daftar tanpa API key.
+#[tauri::command]
+fn quota_groups() -> Vec<quota_groups::GroupView> {
+    quota_groups::list()
+}
+
+#[tauri::command]
+async fn quota_group_add(name: String, api_key: String) -> Result<Vec<quota_groups::GroupView>, String> {
+    tokio::task::spawn_blocking(move || quota_groups::add(&name, &api_key))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn quota_group_refresh(id: String) -> Result<Vec<quota_groups::GroupView>, String> {
+    tokio::task::spawn_blocking(move || quota_groups::refresh(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn quota_group_remove(id: String) -> Vec<quota_groups::GroupView> {
+    quota_groups::remove(&id)
+}
+
 fn app_data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())
 }
@@ -2830,6 +2856,10 @@ fn main() {
             quota_meter,
             quota_meter_set,
             quota_meter_reset,
+            quota_groups,
+            quota_group_add,
+            quota_group_refresh,
+            quota_group_remove,
             accounts_close,
             accounts_connect,
             accounts_cancel,
@@ -2906,6 +2936,7 @@ fn main() {
             let data_dir = app.path().app_data_dir()?;
             println!("[musecore] data dir: {}", data_dir.display());
             meter::init(&data_dir);
+            quota_groups::init(&data_dir);
             // The main window exists from the config and can load (and fire
             // page events) before this runs, so the state is registered up
             // front: the page can beat `setup`.

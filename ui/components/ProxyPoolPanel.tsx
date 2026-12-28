@@ -380,7 +380,7 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
         </div>
       ) : null}
 
-      <QuotaMeterPanel accounts={accounts} />
+      <QuotaMeterPanel accounts={accounts} proxies={entries} />
       <div className="pool-filters">
         <select value={country} onChange={(e) => setCountry(e.target.value)} aria-label={t.filterCountry}>
           <option value="">{t.all}</option>
