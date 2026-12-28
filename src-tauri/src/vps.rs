@@ -247,8 +247,15 @@ fn validate(input: &VpsInput) -> Result<CleanInput, String> {
     if user.chars().count() > MAX_USER {
         return Err(format!("username maksimal {MAX_USER} karakter"));
     }
-    if user.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("username tidak boleh mengandung spasi".into());
+    // Fork security patch: a username starting with '-' or containing '='
+    // can be smuggled into ssh as an option (e.g. -oProxyCommand=...).
+    if !user.is_empty()
+        && (user.starts_with('-')
+            || !user
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+    {
+        return Err("username hanya boleh huruf, angka, titik, garis bawah, dan strip, tidak diawali strip".into());
     }
 
     let key_path = input.key_path.trim().to_string();
@@ -291,6 +298,11 @@ fn validate_country(raw: &str) -> Result<String, String> {
 }
 
 fn validate_xray(input: &VpsInput, parsed: &crate::xray::ParsedLink) -> Result<CleanInput, String> {
+    // Fork security patch: bundled xray.exe has no verified origin/hash, so
+    // VLESS/VMess modes are disabled in this fork until that is proven.
+    let _ = (input, parsed);
+    return Err("mode VLESS/VMess dinonaktifkan di fork ini: xray.exe belum terverifikasi asal dan hash-nya".into());
+    #[allow(unreachable_code)]
     let typed = input.name.trim();
     let name = if !typed.is_empty() {
         typed.to_string()
@@ -1128,33 +1140,18 @@ mod tests {
     }
 
     #[test]
-    fn vless_and_vmess_profiles_extract_host_port_name_and_seal_link() {
+    fn vless_and_vmess_profiles_are_disabled_in_this_fork() {
+        // Fork: bundled xray.exe is unverified, so saving an xray profile
+        // must fail with the explicit disabled message.
         let dir = temp_dir("xray-profiles");
         let mut store = VpsStore::load(&dir);
-
         let vless_link = "vless://11111111-2222-3333-4444-555555555555@sg-node.example.com:8443?type=ws&security=tls&path=%2Fws#SG%20Fast";
-        let mut input = VpsInput {
+        let input = VpsInput {
             mode: VpsMode::Vless,
             ..VpsInput::default()
         };
-        let state = store.save_profile(&input, Some(vless_link)).unwrap();
-        let p = &state.profiles[0];
-        assert_eq!(p.mode, VpsMode::Vless);
-        assert_eq!(p.name, "SG Fast");
-        assert_eq!(p.host, "sg-node.example.com");
-        assert_eq!(p.port, 8443);
-        assert!(p.has_secret);
-
-        let raw_file = fs::read_to_string(dir.join("vps.json")).unwrap();
-        assert!(!raw_file.contains("11111111-2222"), "UUID must never be plain in vps.json");
-
-        // Renaming and setting country without re-entering the link keeps the sealed link.
-        input.id = Some(p.id.clone());
-        input.name = "SG Utama".into();
-        input.negara = "sg".into();
-        let updated = store.save_profile(&input, None).unwrap();
-        assert_eq!(updated.profiles[0].name, "SG Utama");
-        assert_eq!(updated.profiles[0].negara, "SG");
-        assert_eq!(store.secret(&p.id).as_deref(), Some(vless_link));
+        let err = store.save_profile(&input, Some(vless_link)).unwrap_err();
+        assert!(err.contains("dinonaktifkan"), "unexpected error: {err}");
     }
+
 }

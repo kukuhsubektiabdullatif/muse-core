@@ -145,7 +145,7 @@ impl AccountWindows {
             return Ok(None);
         };
         let (shutdown, rx) = watch::channel(false);
-        let port = relay::start(upstream, rx)
+        let port = relay::start_labeled(upstream, rx, account_id)
             .await
             .map_err(|e| format!("relay tidak bisa dibuat: {e}"))?;
         // Two views of one account can start a relay at the same time: the

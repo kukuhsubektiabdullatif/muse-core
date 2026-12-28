@@ -857,7 +857,7 @@ async fn connect_relay(
     let (tx, rx) = watch::channel(false);
     // `relay::start_on` binds the exact port when fixed, or a random one for 0;
     // a fixed port was already checked free above.
-    match relay::start_on(upstream.clone(), rx, local_port).await {
+    match relay::start_on_labeled(upstream.clone(), rx, local_port, &format!("vps:{}", profile.name)).await {
         Ok(port) => {
             if runner.generation.load(Ordering::SeqCst) != generation {
                 // Superseded while binding (disconnect/newer connect).

@@ -270,10 +270,42 @@ fn is_clean_absolute_path(path: &Path) -> bool {
 pub fn write_payload(data_dir: &Path, payload: &BackupPayload) -> Result<BackupSummary, String> {
     // Validate the stores first so a corrupt/tampered backup cannot leave
     // half-overwritten live files behind.
-    serde_json::from_value::<Vec<crate::accounts::Account>>(serde_json::Value::Array(
-        payload.accounts.clone(),
-    ))
+    let restored_accounts = serde_json::from_value::<Vec<crate::accounts::Account>>(
+        serde_json::Value::Array(payload.accounts.clone()),
+    )
     .map_err(|e| format!("Data akun di backup tidak valid: {e}"))?;
+    // Fork security patch: semantic validation of restored accounts. A backup
+    // from someone else must not plant session folders outside `sessions/`,
+    // arbitrary start URLs for the hidden monitor, or duplicate sessions.
+    {
+        let mut seen_ids = std::collections::HashSet::new();
+        let mut seen_partitions = std::collections::HashSet::new();
+        for account in &restored_accounts {
+            if account.id.trim().is_empty() || !seen_ids.insert(account.id.clone()) {
+                return Err("Backup ditolak: id akun kosong atau duplikat".into());
+            }
+            let partition = account.partition.trim();
+            // Empty partition = account never opened; the app assigns one
+            // later. Only unsafe or duplicated non-empty values are refused.
+            if !partition.is_empty()
+                && (partition.contains('/')
+                    || partition.contains('\\')
+                    || partition.contains("..")
+                    || !seen_partitions.insert(partition.to_string()))
+            {
+                return Err("Backup ditolak: folder sesi akun tidak aman atau duplikat".into());
+            }
+            let url = account.last_url.trim();
+            if !url.is_empty()
+                && !(url.starts_with("https://muse.ai")
+                    || url.starts_with("https://www.muse.ai")
+                    || url.starts_with("https://meta.ai")
+                    || url.starts_with("https://www.meta.ai"))
+            {
+                return Err("Backup ditolak: URL terakhir akun di luar muse.ai/meta.ai".into());
+            }
+        }
+    }
     serde_json::from_value::<Vec<crate::proxies::ProxyEntry>>(serde_json::Value::Array(
         payload.proxies.clone(),
     ))
@@ -306,6 +338,28 @@ pub fn write_payload(data_dir: &Path, payload: &BackupPayload) -> Result<BackupS
     // VPS: `secret` -> sealed `secretEnc`; key files always go into
     // `<data_dir>/keys/<safe name>` (a backup file cannot pick the target).
     let mut vps = payload.vps.clone();
+    // Fork security patch: restored VPS state never auto-connects, and
+    // profiles are revalidated (SSH username charset, xray modes disabled).
+    if let Some(obj) = vps.as_object_mut() {
+        obj.insert("autoConnect".into(), serde_json::Value::Bool(false));
+    }
+    if let Some(profiles) = vps.get("profiles").and_then(|v| v.as_array()) {
+        for item in profiles {
+            let mode = item.get("mode").and_then(|v| v.as_str()).unwrap_or("");
+            if mode == "vless" || mode == "vmess" {
+                return Err("Backup ditolak: profil VLESS/VMess dinonaktifkan di fork ini".into());
+            }
+            let user = item.get("user").and_then(|v| v.as_str()).unwrap_or("");
+            if !user.is_empty()
+                && (user.starts_with('-')
+                    || !user.chars().all(|c| {
+                        c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
+                    }))
+            {
+                return Err("Backup ditolak: username SSH profil tidak aman".into());
+            }
+        }
+    }
     let keys_dir = data_dir.join("keys");
     let mut restored_keys: Vec<(String, String)> = Vec::new();
     for (index, key) in payload.keys.iter().enumerate() {

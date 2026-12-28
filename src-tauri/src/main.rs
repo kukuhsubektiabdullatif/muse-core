@@ -10,6 +10,7 @@
 
 mod accounts;
 mod backup;
+mod meter;
 mod monitor;
 mod notifications;
 mod profile;
@@ -1729,6 +1730,23 @@ async fn proxies_import_json(app: AppHandle) -> serde_json::Value {
 // ---------------------------------------------------------------------------
 
 /// Data dir resolved from the app handle (`%APPDATA%\id.noobicore.musecore`).
+#[tauri::command]
+fn quota_meter() -> Vec<meter::MeterEntry> {
+    meter::snapshot()
+}
+
+#[tauri::command]
+fn quota_meter_set(label: String, quota_bytes: u64, reset_day: String) -> Vec<meter::MeterEntry> {
+    meter::set_quota(&label, quota_bytes, &reset_day);
+    meter::snapshot()
+}
+
+#[tauri::command]
+fn quota_meter_reset(label: String) -> Vec<meter::MeterEntry> {
+    meter::reset_cycle(&label);
+    meter::snapshot()
+}
+
 fn app_data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())
 }
@@ -2809,6 +2827,9 @@ fn main() {
             accounts_monitored,
             skill_send::skill_prefill,
             usage_refresh,
+            quota_meter,
+            quota_meter_set,
+            quota_meter_reset,
             accounts_close,
             accounts_connect,
             accounts_cancel,
@@ -2884,6 +2905,7 @@ fn main() {
         .setup(move |app| {
             let data_dir = app.path().app_data_dir()?;
             println!("[musecore] data dir: {}", data_dir.display());
+            meter::init(&data_dir);
             // The main window exists from the config and can load (and fire
             // page events) before this runs, so the state is registered up
             // front: the page can beat `setup`.

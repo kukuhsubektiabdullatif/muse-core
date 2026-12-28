@@ -22,21 +22,39 @@ const SOCKS_VER: u8 = 0x05;
 /// Starts the relay on `127.0.0.1:0` and returns the bound port.
 /// The relay runs until `shutdown` flips to `true`.
 pub async fn start(upstream: Upstream, shutdown: watch::Receiver<bool>) -> io::Result<u16> {
-    start_on(upstream, shutdown, 0).await
+    start_labeled(upstream, shutdown, "relay").await
+}
+
+/// Like `start`, but bytes are metered under `label` (account id / profile).
+pub async fn start_labeled(
+    upstream: Upstream,
+    shutdown: watch::Receiver<bool>,
+    label: &str,
+) -> io::Result<u16> {
+    start_on_labeled(upstream, shutdown, 0, label).await
 }
 
 /// Starts the relay on `127.0.0.1:<port>` (`0` = pick a free port) and returns
 /// the bound port. Used by the VPS proxy modes (SOCKS5/HTTP) with a fixed
 /// local port when the profile asks for one.
 pub async fn start_on(upstream: Upstream, shutdown: watch::Receiver<bool>, port: u16) -> io::Result<u16> {
+    start_on_labeled(upstream, shutdown, port, "relay").await
+}
+
+pub async fn start_on_labeled(
+    upstream: Upstream,
+    shutdown: watch::Receiver<bool>,
+    port: u16,
+    label: &str,
+) -> io::Result<u16> {
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let port = listener.local_addr()?.port();
 
-    tauri::async_runtime::spawn(run(listener, upstream, shutdown));
+    tauri::async_runtime::spawn(run(listener, upstream, shutdown, label.to_string()));
     Ok(port)
 }
 
-async fn run(listener: TcpListener, upstream: Upstream, mut shutdown: watch::Receiver<bool>) {
+async fn run(listener: TcpListener, upstream: Upstream, mut shutdown: watch::Receiver<bool>, label: String) {
     loop {
         tokio::select! {
             changed = shutdown.changed() => {
@@ -48,8 +66,9 @@ async fn run(listener: TcpListener, upstream: Upstream, mut shutdown: watch::Rec
             accepted = listener.accept() => {
                 let Ok((client, _peer)) = accepted else { continue };
                 let up = upstream.clone();
+                let label = label.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) = handle(client, up).await {
+                    if let Err(e) = handle(client, up, &label).await {
                         eprintln!("relay: connection ended: {e}");
                     }
                 });
@@ -59,7 +78,7 @@ async fn run(listener: TcpListener, upstream: Upstream, mut shutdown: watch::Rec
 }
 
 /// One client (WebView2) conversation: SOCKS5 in, upstream out, then pipe.
-async fn handle(mut client: TcpStream, upstream: Upstream) -> io::Result<()> {
+async fn handle(mut client: TcpStream, upstream: Upstream, label: &str) -> io::Result<()> {
     // --- greeting -----------------------------------------------------------------
     let mut head = [0u8; 2];
     client.read_exact(&mut head).await?;
@@ -108,7 +127,9 @@ async fn handle(mut client: TcpStream, upstream: Upstream) -> io::Result<()> {
             client
                 .write_all(&[SOCKS_VER, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
                 .await?;
-            tokio::io::copy_bidirectional(&mut client, &mut out).await?;
+            let (up_bytes, down_bytes) =
+                tokio::io::copy_bidirectional(&mut client, &mut out).await?;
+            crate::meter::record(label, up_bytes, down_bytes);
             Ok(())
         }
         Err(_) => {
