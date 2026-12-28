@@ -18,6 +18,11 @@ const LIST_URL: &str =
     "https://proxy.webshare.io/api/v2/proxy/list/?mode=direct&page=1&page_size=25";
 const SUBSCRIPTION_URL: &str = "https://proxy.webshare.io/api/v2/subscription/";
 const STATS_URL: &str = "https://proxy.webshare.io/api/v2/stats/aggregate/";
+/// Detail plan (docs apidocs.webshare.io/subscription/plan): subscription
+/// hanya membawa id plan skalar di field `plan`; bandwidth_limit (GB) ada
+/// di objek plan dari endpoint ini.
+const PLAN_DETAIL_URL: &str = "https://proxy.webshare.io/api/v2/subscription/plan/";
+const PLAN_LIST_URL: &str = "https://proxy.webshare.io/api/v2/subscription/plan/";
 /// Data resmi dianggap basi sesudah 30 menit.
 pub const STALE_SECS: u64 = 30 * 60;
 
@@ -176,7 +181,8 @@ fn fetch_official(key: &str) -> Result<Official, String> {
             return Ok(official);
         }
     };
-    let plans = parsed.plans;
+    let mut plans = parsed.plans;
+    let plan_diag = enrich_plan_quotas(key, &mut plans);
     // Subscription bisa berisi beberapa plan (lama/tidak aktif ikut terbawa);
     // plan pertama hasil urutan bukan selalu yang boleh diakses stats-nya
     // ("You do not have access to the target plan"). Coba tiap plan, lalu
@@ -204,7 +210,7 @@ fn fetch_official(key: &str) -> Result<Official, String> {
                     // UI akan menampilkan "belum terbaca" tanpa sebab.
                     official.soft_error = format!(
                         "pemakaian resmi terbaca, tapi batas kuota plan tidak ditemukan \
-                         (dicari bandwidth_limit/bandwidth_gb/bandwidth/limit/quota; \
+                         (dicari bandwidth_limit di detail plan; {plan_diag}; \
                          kunci tingkat atas subscription: {}; kunci objek terdalam: {})",
                         parsed.top_keys, parsed.deepest_keys
                     );
@@ -216,6 +222,91 @@ fn fetch_official(key: &str) -> Result<Official, String> {
     }
     official.soft_error = format!("gagal membaca pemakaian Webshare: {last_err}");
     Ok(official)
+}
+
+
+fn plan_detail_url(plan_id: &str) -> String {
+    format!("{PLAN_DETAIL_URL}{}/", encode_query(plan_id))
+}
+
+/// Parse detail plan: bandwidth_limit dalam GB (0 = unlimited menurut docs,
+/// diperlakukan 0 = belum terbaca agar UI tidak menampilkan sisa palsu).
+fn parse_plan_detail(body: &str) -> Result<u64, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| "respons detail plan tidak terbaca".to_string())?;
+    for item in items(&value) {
+        if let Some(limit) = LIMIT_FIELDS.iter().find_map(|k| as_f64(item.get(k))) {
+            return Ok(quota_from_limit(limit));
+        }
+    }
+    Err(format!(
+        "bandwidth_limit tidak ada di detail plan (kunci respons: {})",
+        top_keys(&value)
+    ))
+}
+
+/// Dari daftar plan, ambil kuota plan dengan id cocok, atau plan aktif
+/// pertama berkuota bila id tidak ketemu.
+fn parse_plan_list_quota(body: &str, plan_id: &str) -> Result<u64, String> {
+    let plans = parse_plans(body)?;
+    if let Some(plan) = plans.iter().find(|p| p.id == plan_id && p.quota_bytes > 0) {
+        return Ok(plan.quota_bytes);
+    }
+    plans
+        .iter()
+        .find(|p| p.active && p.quota_bytes > 0)
+        .map(|p| p.quota_bytes)
+        .ok_or_else(|| "bandwidth_limit tidak ada di daftar plan".to_string())
+}
+
+/// Subscription tidak membawa bandwidth_limit; ambil dari detail plan per
+/// id unik yang kuotanya masih 0. Detail 404/gagal -> fallback daftar plan.
+/// Mengembalikan catatan diagnostik (status HTTP + kunci) bila tetap gagal.
+fn enrich_plan_quotas(key: &str, plans: &mut [Plan]) -> String {
+    let mut diag = String::new();
+    let mut tried: Vec<String> = Vec::new();
+    for plan in plans.iter_mut() {
+        if plan.quota_bytes > 0 || plan.id.is_empty() || tried.contains(&plan.id) {
+            continue;
+        }
+        tried.push(plan.id.clone());
+        let quota = match get_ok(&plan_detail_url(&plan.id), key)
+            .and_then(|b| parse_plan_detail(&b))
+        {
+            Ok(q) if q > 0 => Ok(q),
+            Ok(_) => Err("detail plan bandwidth_limit 0/kosong".to_string()),
+            Err(e) => {
+                let detail_err = e;
+                get_ok(PLAN_LIST_URL, key)
+                    .and_then(|b| parse_plan_list_quota(&b, &plan.id))
+                    .map_err(|list_err| {
+                        format!("detail plan gagal: {detail_err}; daftar plan gagal: {list_err}")
+                    })
+            }
+        };
+        match quota {
+            Ok(q) => plan.quota_bytes = q,
+            Err(e) => diag = e,
+        }
+    }
+    // Plan duplikat id sama ikut terisi.
+    let filled: Vec<(String, u64)> = plans
+        .iter()
+        .filter(|p| p.quota_bytes > 0)
+        .map(|p| (p.id.clone(), p.quota_bytes))
+        .collect();
+    for plan in plans.iter_mut() {
+        if plan.quota_bytes == 0 {
+            if let Some((_, q)) = filled.iter().find(|(id, _)| *id == plan.id) {
+                plan.quota_bytes = *q;
+            }
+        }
+    }
+    if diag.is_empty() {
+        "detail plan tidak dicoba".to_string()
+    } else {
+        diag
+    }
 }
 
 fn apply(g: &mut GroupStored, official: Official) {
@@ -454,8 +545,15 @@ fn collect_plans(
             if !map.is_empty() && depth >= deepest.0 {
                 *deepest = (depth, map.keys().cloned().collect::<Vec<_>>().join(", "));
             }
-            let own_id = as_string(value.get("id"))
-                .if_empty_then(|| as_string(value.get("plan_id")));
+            // Bentuk nyata subscription: {id, plan:<id skalar>, start_date,
+            // end_date, ...} — id di situ id subscription, bukan plan.
+            let plan_scalar = match value.get("plan") {
+                Some(v) if v.is_number() || v.is_string() => as_string(Some(v)),
+                _ => String::new(),
+            };
+            let own_id = plan_scalar
+                .if_empty_then(|| as_string(value.get("plan_id")))
+                .if_empty_then(|| as_string(value.get("id")));
             let id = if own_id.is_empty() { inherited.id.clone() } else { own_id };
             let period_start = first_string(value, START_FIELDS)
                 .if_empty_then(|| inherited.period_start.clone());
@@ -775,6 +873,38 @@ mod tests {
         assert_eq!(parsed.plans[0].quota_bytes, 0);
         assert!(parsed.top_keys.contains("subscription"), "{}", parsed.top_keys);
         assert!(parsed.deepest_keys.contains("note"), "{}", parsed.deepest_keys);
+    }
+
+    #[test]
+    fn subscription_plan_skalar_dan_detail() {
+        // Bentuk live 0.4.0: plan = id skalar, tanpa bandwidth_limit.
+        let p = parse_subscription(
+            r#"{"id":555,"plan":42,"start_date":"2026-12-28","end_date":"2027-01-27","term":"monthly","throttled":false,"will_renew":true}"#,
+        )
+        .unwrap();
+        assert_eq!(p.id, "42");
+        assert_eq!(p.quota_bytes, 0);
+        assert_eq!(p.period_end, "2027-01-27");
+        assert_eq!(
+            plan_detail_url("42"),
+            "https://proxy.webshare.io/api/v2/subscription/plan/42/"
+        );
+        // Detail plan menurut docs: bandwidth_limit float GB.
+        assert_eq!(
+            parse_plan_detail(r#"{"id":42,"status":"active","bandwidth_limit":1.0}"#).unwrap(),
+            1024 * 1024 * 1024
+        );
+        assert_eq!(
+            parse_plan_detail(r#"{"id":42,"bandwidth_limit":"2.5"}"#).unwrap(),
+            (2.5 * 1024.0 * 1024.0 * 1024.0) as u64
+        );
+        let err = parse_plan_detail(r#"{"id":42,"status":"active"}"#).unwrap_err();
+        assert!(err.contains("bandwidth_limit"), "{err}");
+        // Fallback daftar plan paginated.
+        let list = r#"{"count":2,"results":[
+            {"id":41,"status":"cancelled","bandwidth_limit":50.0},
+            {"id":42,"status":"active","bandwidth_limit":1.0}]}"#;
+        assert_eq!(parse_plan_list_quota(list, "42").unwrap(), 1024 * 1024 * 1024);
     }
 
     #[test]
