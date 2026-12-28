@@ -181,6 +181,7 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
       )}
       {groups.map((g, i) => {
         const readable = g.officialOk && g.quotaBytes > 0
+        const usedReadable = g.officialOk
         const pct = readable ? Math.min(100, (g.usedBytes / g.quotaBytes) * 100) : null
         const localGroup = groupAccounts[i].reduce((sum, a) => sum + localOf(a.id), 0)
         const warn = pct !== null && pct >= 80
@@ -192,6 +193,8 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
                 <span className={`quota-group-remaining${warn ? ' is-warn' : ''}`}>
                   sisa {fmt(Math.max(0, g.quotaBytes - g.usedBytes))}
                 </span>
+              ) : usedReadable ? (
+                <span className="quota-group-remaining">terpakai {fmt(g.usedBytes)}</span>
               ) : (
                 <span className="quota-group-remaining is-unread">resmi belum terbaca</span>
               )}
@@ -202,13 +205,15 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
               </div>
             )}
             <p className="quota-group-meta">
-              {readable && (
+              {readable ? (
                 <>
                   terpakai {fmt(g.usedBytes)} dari {fmt(g.quotaBytes)} ({pct?.toFixed(0)}%)
                   {g.projected && ' · proyeksi'}
                   {' · '}
                 </>
-              )}
+              ) : usedReadable ? (
+                <>kuota belum terbaca · </>
+              ) : null}
               {g.periodEnd && <>reset {fmtDate(g.periodEnd)} · </>}
               {g.hosts.length} proxy · lokal {fmt(localGroup)}
               {g.updatedAtUnix > 0 && (

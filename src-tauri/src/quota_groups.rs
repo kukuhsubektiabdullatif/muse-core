@@ -198,6 +198,14 @@ fn fetch_official(key: &str) -> Result<Official, String> {
                     official.period_start = plan.period_start.clone();
                     official.period_end = plan.period_end.clone();
                 }
+                if official.quota_bytes == 0 {
+                    // Stats terbaca tapi batas kuota tidak: jangan senyap,
+                    // UI akan menampilkan "belum terbaca" tanpa sebab.
+                    let keys = plan.map(|p| p.keys.join(", ")).unwrap_or_default();
+                    official.soft_error = format!(
+                        "pemakaian resmi terbaca, tapi batas kuota plan tidak ditemukan                          (dicari bandwidth_limit/bandwidth/limit/quota; kunci plan: {keys})"
+                    );
+                }
                 return Ok(official);
             }
             Err(e) => last_err = e,
@@ -326,6 +334,14 @@ fn items(value: &serde_json::Value) -> Vec<serde_json::Value> {
     if let Some(arr) = value.get("results").and_then(|v| v.as_array()) {
         return arr.clone();
     }
+    if let Some(data) = value.get("data") {
+        if let Some(arr) = data.as_array() {
+            return arr.clone();
+        }
+        if data.is_object() {
+            return vec![data.clone()];
+        }
+    }
     vec![value.clone()]
 }
 
@@ -352,6 +368,8 @@ pub struct Plan {
     pub period_start: String,
     pub period_end: String,
     pub active: bool,
+    /// Nama kunci JSON plan (diagnosis panel, tanpa nilai).
+    pub keys: Vec<String>,
 }
 
 fn plan_active(item: &serde_json::Value) -> bool {
@@ -375,17 +393,28 @@ pub fn parse_plans(body: &str) -> Result<Vec<Plan>, String> {
     let mut plans: Vec<Plan> = items(&value)
         .iter()
         .map(|item| {
-            let limit_gb = as_f64(item.get("bandwidth_limit")).unwrap_or(0.0);
+            // Plan bisa bersarang di kunci "plan".
+            let inner = item.get("plan").filter(|v| v.is_object()).unwrap_or(item);
+            let limit = ["bandwidth_limit", "bandwidth_gb", "bandwidth", "limit", "quota"]
+                .iter()
+                .find_map(|k| as_f64(inner.get(k)).or_else(|| as_f64(item.get(k))))
+                .unwrap_or(0.0);
+            // Asumsi satuan: nilai kecil = GB (dokumentasi Webshare);
+            // nilai sangat besar hanya masuk akal sebagai byte.
+            let quota_bytes = if limit > 10_000.0 {
+                limit as u64
+            } else if limit > 0.0 {
+                (limit * 1024.0 * 1024.0 * 1024.0) as u64
+            } else {
+                0
+            };
             Plan {
-                id: as_string(item.get("id")),
-                quota_bytes: if limit_gb > 0.0 {
-                    (limit_gb * 1024.0 * 1024.0 * 1024.0) as u64
-                } else {
-                    0
-                },
-                period_start: first_string(item, &["start_date", "period_start", "created_at"]),
-                period_end: first_string(item, &["end_date", "period_end", "expires_at"]),
-                active: plan_active(item),
+                id: as_string(inner.get("id")).if_empty_then(|| as_string(item.get("id"))),
+                quota_bytes,
+                period_start: first_string(inner, &["start_date", "period_start", "created_at"]),
+                period_end: first_string(inner, &["end_date", "period_end", "expires_at"]),
+                active: plan_active(inner),
+                keys: inner.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default(),
             }
         })
         .collect();
@@ -404,6 +433,15 @@ pub fn parse_plans(body: &str) -> Result<Vec<Plan>, String> {
 /// Subscription: plan utama (aktif, kuota masuk akal, siklus berjalan).
 pub fn parse_subscription(body: &str) -> Result<Plan, String> {
     parse_plans(body).map(|mut plans| plans.remove(0))
+}
+
+trait IfEmptyThen {
+    fn if_empty_then(self, f: impl FnOnce() -> String) -> String;
+}
+impl IfEmptyThen for String {
+    fn if_empty_then(self, f: impl FnOnce() -> String) -> String {
+        if self.is_empty() { f() } else { self }
+    }
 }
 
 fn first_string(item: &serde_json::Value, keys: &[&str]) -> String {
@@ -455,26 +493,62 @@ fn encode_query(raw: &str) -> String {
         .collect()
 }
 
-/// Stats aggregate: bandwidth_total diutamakan, bandwidth_projected cadangan.
-/// Mengembalikan (used_bytes, projected).
+/// Field pemakaian yang dicari, urutan prioritas. Satuan diasumsikan byte
+/// (dokumentasi Webshare); tidak ada konversi lain tanpa bukti.
+const STATS_FIELDS: &[&str] = &[
+    "bandwidth_total",
+    "total_bandwidth",
+    "bandwidth_used",
+    "bandwidth",
+    "usage",
+    "used",
+];
+const STATS_PROJECTED_FIELDS: &[&str] = &["bandwidth_projected", "projected_bandwidth"];
+
+/// Kandidat objek stats: item langsung + objek bersarang data/stats/bandwidth.
+fn stats_candidates(value: &serde_json::Value) -> Vec<serde_json::Value> {
+    let mut out = items(value);
+    for item in items(value) {
+        for key in ["data", "stats", "bandwidth", "usage"] {
+            if let Some(nested) = item.get(key).filter(|v| v.is_object()) {
+                out.push(nested.clone());
+            }
+        }
+    }
+    out
+}
+
+fn top_keys(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Object(map) => map.keys().cloned().collect::<Vec<_>>().join(", "),
+        serde_json::Value::Array(arr) => format!("[{} item]", arr.len()),
+        _ => "(bukan objek)".into(),
+    }
+}
+
+/// Stats aggregate: field total diutamakan, projected cadangan.
+/// Mengembalikan (used_bytes, projected). Gagal = error menyebut field yang
+/// dicari + kunci tingkat atas yang diterima (nama saja, tanpa nilai).
 pub fn parse_stats(body: &str) -> Result<(u64, bool), String> {
     let value: serde_json::Value =
         serde_json::from_str(body).map_err(|_| "respons pemakaian Webshare tidak terbaca".to_string())?;
-    for item in items(&value) {
-        if let Some(total) = as_f64(item.get("bandwidth_total")) {
-            if total >= 0.0 {
-                return Ok((total as u64, false));
+    let candidates = stats_candidates(&value);
+    for (fields, projected) in [(STATS_FIELDS, false), (STATS_PROJECTED_FIELDS, true)] {
+        for field in fields {
+            for item in &candidates {
+                if let Some(v) = as_f64(item.get(field)) {
+                    if v >= 0.0 {
+                        return Ok((v as u64, projected));
+                    }
+                }
             }
         }
     }
-    for item in items(&value) {
-        if let Some(projected) = as_f64(item.get("bandwidth_projected")) {
-            if projected >= 0.0 {
-                return Ok((projected as u64, true));
-            }
-        }
-    }
-    Err("angka pemakaian Webshare tidak ditemukan di respons".into())
+    Err(format!(
+        "angka pemakaian tidak ditemukan (dicari {}; kunci respons: {})",
+        STATS_FIELDS.join("/"),
+        top_keys(&value)
+    ))
 }
 
 #[cfg(test)]
@@ -538,6 +612,40 @@ mod tests {
     }
 
     #[test]
+    fn stats_varian_bentuk_dan_field() {
+        for (body, want) in [
+            (r#"{"bandwidth":100}"#, (100, false)),
+            (r#"{"total_bandwidth":"200"}"#, (200, false)),
+            (r#"{"usage":300}"#, (300, false)),
+            (r#"{"used":400}"#, (400, false)),
+            (r#"{"results":[{"bandwidth_total":500}]}"#, (500, false)),
+            (r#"{"data":{"bandwidth_total":600}}"#, (600, false)),
+            (r#"{"data":[{"bandwidth_total":700}]}"#, (700, false)),
+            (r#"[{"bandwidth_total":800}]"#, (800, false)),
+            (r#"{"stats":{"bandwidth_total":900}}"#, (900, false)),
+            (r#"{"projected_bandwidth":1000}"#, (1000, true)),
+        ] {
+            assert_eq!(parse_stats(body).unwrap(), want, "{body}");
+        }
+        // Error informatif: menyebut field dicari + kunci diterima.
+        let err = parse_stats(r#"{"requests_total":5113,"errors":3}"#).unwrap_err();
+        assert!(err.contains("bandwidth_total"), "{err}");
+        assert!(err.contains("requests_total"), "{err}");
+    }
+
+    #[test]
+    fn plan_kuota_varian_field() {
+        let p = parse_subscription(r#"[{"id":1,"bandwidth":1,"end_date":"2027-01-27"}]"#).unwrap();
+        assert_eq!(p.quota_bytes, 1024 * 1024 * 1024);
+        let p = parse_subscription(r#"[{"plan":{"id":2,"bandwidth_limit":1073741824}}]"#).unwrap();
+        assert_eq!(p.id, "2");
+        assert_eq!(p.quota_bytes, 1073741824);
+        let p = parse_subscription(r#"[{"id":3,"end_date":"2027-01-27"}]"#).unwrap();
+        assert_eq!(p.quota_bytes, 0);
+        assert!(p.keys.iter().any(|k| k == "end_date"));
+    }
+
+    #[test]
     fn stats_url_terencode() {
         let plan = Plan {
             id: "11".into(),
@@ -545,6 +653,7 @@ mod tests {
             period_start: "2026-12-24".into(),
             period_end: "2027-01-23".into(),
             active: true,
+            keys: vec![],
         };
         assert_eq!(
             stats_url(&plan),
