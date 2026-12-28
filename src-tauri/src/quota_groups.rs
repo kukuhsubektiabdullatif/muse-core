@@ -169,13 +169,14 @@ fn fetch_official(key: &str) -> Result<Official, String> {
         period_end: String::new(),
         soft_error: String::new(),
     };
-    let plans = match get_ok(SUBSCRIPTION_URL, key).and_then(|b| parse_plans(&b)) {
-        Ok(plans) => plans,
+    let parsed = match get_ok(SUBSCRIPTION_URL, key).and_then(|b| parse_plans_diag(&b)) {
+        Ok(parsed) => parsed,
         Err(e) => {
             official.soft_error = format!("gagal membaca paket Webshare: {e}");
             return Ok(official);
         }
     };
+    let plans = parsed.plans;
     // Subscription bisa berisi beberapa plan (lama/tidak aktif ikut terbawa);
     // plan pertama hasil urutan bukan selalu yang boleh diakses stats-nya
     // ("You do not have access to the target plan"). Coba tiap plan, lalu
@@ -201,9 +202,11 @@ fn fetch_official(key: &str) -> Result<Official, String> {
                 if official.quota_bytes == 0 {
                     // Stats terbaca tapi batas kuota tidak: jangan senyap,
                     // UI akan menampilkan "belum terbaca" tanpa sebab.
-                    let keys = plan.map(|p| p.keys.join(", ")).unwrap_or_default();
                     official.soft_error = format!(
-                        "pemakaian resmi terbaca, tapi batas kuota plan tidak ditemukan                          (dicari bandwidth_limit/bandwidth/limit/quota; kunci plan: {keys})"
+                        "pemakaian resmi terbaca, tapi batas kuota plan tidak ditemukan \
+                         (dicari bandwidth_limit/bandwidth_gb/bandwidth/limit/quota; \
+                         kunci tingkat atas subscription: {}; kunci objek terdalam: {})",
+                        parsed.top_keys, parsed.deepest_keys
                     );
                 }
                 return Ok(official);
@@ -385,49 +388,139 @@ fn plan_active(item: &serde_json::Value) -> bool {
     matches!(status.as_str(), "active" | "paid" | "trial" | "free")
 }
 
+const LIMIT_FIELDS: &[&str] = &[
+    "bandwidth_limit",
+    "bandwidth_limit_gb",
+    "bandwidth_gb",
+    "bandwidth",
+    "limit",
+    "quota",
+];
+const END_FIELDS: &[&str] = &["end_date", "period_end", "expires_at"];
+const START_FIELDS: &[&str] = &["start_date", "period_start", "created_at"];
+/// Kedalaman maksimum penelusuran subscription bersarang.
+const MAX_PLAN_DEPTH: usize = 6;
+
+/// Konteks plan dari objek induk (id/tanggal bisa di luar, batas di dalam).
+#[derive(Clone, Default)]
+struct Inherited {
+    id: String,
+    period_start: String,
+    period_end: String,
+}
+
+/// Hasil parse subscription + bahan diagnosis (nama kunci saja, tanpa nilai).
+pub struct PlansParsed {
+    pub plans: Vec<Plan>,
+    pub top_keys: String,
+    pub deepest_keys: String,
+}
+
+fn quota_from_limit(limit: f64) -> u64 {
+    // Asumsi satuan: nilai kecil = GB (dokumentasi Webshare);
+    // nilai sangat besar hanya masuk akal sebagai byte.
+    if limit > 10_000.0 {
+        limit as u64
+    } else if limit > 0.0 {
+        (limit * 1024.0 * 1024.0 * 1024.0) as u64
+    } else {
+        0
+    }
+}
+
+/// Telusuri JSON subscription mencari objek plan di kedalaman berapa pun:
+/// objek berkualifikasi bila punya id/plan_id (sendiri atau warisan induk)
+/// DAN field batas kuota atau tanggal akhir. Bentuk nyata bisa
+/// {plans:[...]}, {subscription:{plan:{...}}}, {results:[{plan:{...}}]},
+/// atau objek tunggal tingkat atas — parser lama hanya melihat satu lapis
+/// sehingga plan bersarang lolos dan kunci diagnostiknya kosong.
+fn collect_plans(
+    value: &serde_json::Value,
+    depth: usize,
+    inherited: &Inherited,
+    out: &mut Vec<Plan>,
+    deepest: &mut (usize, String),
+) {
+    if depth > MAX_PLAN_DEPTH {
+        return;
+    }
+    match value {
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_plans(item, depth + 1, inherited, out, deepest);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            if !map.is_empty() && depth >= deepest.0 {
+                *deepest = (depth, map.keys().cloned().collect::<Vec<_>>().join(", "));
+            }
+            let own_id = as_string(value.get("id"))
+                .if_empty_then(|| as_string(value.get("plan_id")));
+            let id = if own_id.is_empty() { inherited.id.clone() } else { own_id };
+            let period_start = first_string(value, START_FIELDS)
+                .if_empty_then(|| inherited.period_start.clone());
+            let period_end =
+                first_string(value, END_FIELDS).if_empty_then(|| inherited.period_end.clone());
+            let limit = LIMIT_FIELDS.iter().find_map(|k| as_f64(value.get(k)));
+            if !id.is_empty() && (limit.is_some() || !period_end.is_empty()) {
+                out.push(Plan {
+                    id: id.clone(),
+                    quota_bytes: quota_from_limit(limit.unwrap_or(0.0)),
+                    period_start: period_start.clone(),
+                    period_end: period_end.clone(),
+                    active: plan_active(value),
+                    keys: map.keys().cloned().collect(),
+                });
+            }
+            let child_inherited = Inherited { id, period_start, period_end };
+            for child in map.values() {
+                if child.is_object() || child.is_array() {
+                    collect_plans(child, depth + 1, &child_inherited, out, deepest);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Semua plan dari subscription, terurut: aktif dulu, lalu yang
 /// bandwidth_limit-nya masuk akal (>0), lalu period_end paling akhir.
-pub fn parse_plans(body: &str) -> Result<Vec<Plan>, String> {
+/// Bila tidak ada kandidat, satu plan kosong tetap dikembalikan agar
+/// stats tanpa plan_id masih bisa dicoba; diagnosisnya di PlansParsed.
+pub fn parse_plans_diag(body: &str) -> Result<PlansParsed, String> {
     let value: serde_json::Value =
         serde_json::from_str(body).map_err(|_| "respons paket Webshare tidak terbaca".to_string())?;
-    let mut plans: Vec<Plan> = items(&value)
-        .iter()
-        .map(|item| {
-            // Plan bisa bersarang di kunci "plan".
-            let inner = item.get("plan").filter(|v| v.is_object()).unwrap_or(item);
-            let limit = ["bandwidth_limit", "bandwidth_gb", "bandwidth", "limit", "quota"]
-                .iter()
-                .find_map(|k| as_f64(inner.get(k)).or_else(|| as_f64(item.get(k))))
-                .unwrap_or(0.0);
-            // Asumsi satuan: nilai kecil = GB (dokumentasi Webshare);
-            // nilai sangat besar hanya masuk akal sebagai byte.
-            let quota_bytes = if limit > 10_000.0 {
-                limit as u64
-            } else if limit > 0.0 {
-                (limit * 1024.0 * 1024.0 * 1024.0) as u64
-            } else {
-                0
-            };
-            Plan {
-                id: as_string(inner.get("id")).if_empty_then(|| as_string(item.get("id"))),
-                quota_bytes,
-                period_start: first_string(inner, &["start_date", "period_start", "created_at"]),
-                period_end: first_string(inner, &["end_date", "period_end", "expires_at"]),
-                active: plan_active(inner),
-                keys: inner.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default(),
-            }
-        })
-        .collect();
-    if plans.is_empty() {
-        return Err("paket Webshare tidak ditemukan".into());
-    }
+    let mut plans = Vec::new();
+    let mut deepest = (0usize, String::new());
+    collect_plans(&value, 0, &Inherited::default(), &mut plans, &mut deepest);
+    // Objek induk dan anaknya bisa menghasilkan plan yang sama.
+    let mut seen = std::collections::HashSet::new();
+    plans.retain(|p| seen.insert((p.id.clone(), p.quota_bytes, p.period_end.clone())));
     plans.sort_by(|a, b| {
         b.active
             .cmp(&a.active)
             .then((b.quota_bytes > 0).cmp(&(a.quota_bytes > 0)))
             .then(b.period_end.cmp(&a.period_end))
     });
-    Ok(plans)
+    if plans.is_empty() {
+        plans.push(Plan {
+            id: String::new(),
+            quota_bytes: 0,
+            period_start: String::new(),
+            period_end: String::new(),
+            active: true,
+            keys: Vec::new(),
+        });
+    }
+    Ok(PlansParsed {
+        plans,
+        top_keys: top_keys(&value),
+        deepest_keys: if deepest.1.is_empty() { "(tidak ada objek)".into() } else { deepest.1 },
+    })
+}
+
+pub fn parse_plans(body: &str) -> Result<Vec<Plan>, String> {
+    parse_plans_diag(body).map(|p| p.plans)
 }
 
 /// Subscription: plan utama (aktif, kuota masuk akal, siklus berjalan).
@@ -643,6 +736,45 @@ mod tests {
         let p = parse_subscription(r#"[{"id":3,"end_date":"2027-01-27"}]"#).unwrap();
         assert_eq!(p.quota_bytes, 0);
         assert!(p.keys.iter().any(|k| k == "end_date"));
+    }
+
+    #[test]
+    fn subscription_bentuk_bersarang() {
+        // {plans:[...]}
+        let p = parse_subscription(
+            r#"{"plans":[{"id":21,"bandwidth_limit":1,"end_date":"2027-01-27"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(p.id, "21");
+        assert_eq!(p.quota_bytes, 1024 * 1024 * 1024);
+        assert_eq!(p.period_end, "2027-01-27");
+        // {subscription:{plan:{...}}}
+        let p = parse_subscription(
+            r#"{"subscription":{"plan":{"id":22,"bandwidth_limit":1,"end_date":"2027-01-27"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(p.id, "22");
+        assert_eq!(p.quota_bytes, 1024 * 1024 * 1024);
+        // {results:[{plan:{...}}]} dengan id/tanggal di luar, batas di dalam
+        let p = parse_subscription(
+            r#"{"results":[{"id":23,"end_date":"2027-01-27","plan":{"bandwidth_limit":1}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(p.id, "23");
+        assert_eq!(p.quota_bytes, 1024 * 1024 * 1024);
+        // Objek tunggal tingkat atas dengan plan_id
+        let p = parse_subscription(
+            r#"{"plan_id":24,"bandwidth_limit":1,"start_date":"2026-12-28","end_date":"2027-01-27"}"#,
+        )
+        .unwrap();
+        assert_eq!(p.id, "24");
+        assert_eq!(p.quota_bytes, 1024 * 1024 * 1024);
+        // Batas tidak ada di mana pun: diagnosis menyebut kunci, bukan kosong
+        let parsed = parse_plans_diag(r#"{"subscription":{"status":"active","detail":{"note":"x"}}}"#)
+            .unwrap();
+        assert_eq!(parsed.plans[0].quota_bytes, 0);
+        assert!(parsed.top_keys.contains("subscription"), "{}", parsed.top_keys);
+        assert!(parsed.deepest_keys.contains("note"), "{}", parsed.deepest_keys);
     }
 
     #[test]
