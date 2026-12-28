@@ -1,9 +1,9 @@
 {
   "name": "musecore",
   "private": true,
-  "version": "0.3.6",
+  "version": "0.4.0",
   "type": "module",
-  "description": "Musecore — Muse account manager (Tauri)",
+  "description": "Musecore \u2014 Muse account manager (Tauri)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && node build-ui.mjs",

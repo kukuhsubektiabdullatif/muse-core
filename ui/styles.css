@@ -4092,3 +4092,50 @@ html.views-hidden .slot-panel {
 .quota-add-btn.is-primary:disabled { opacity:0.5; cursor:default; }
 .quota-add-form { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
 .quota-add-form input { background:var(--input-bg); color:var(--text); border:1px solid var(--sidebar-border); border-radius:6px; padding:6px 8px; font-size:12.5px; }
+
+/* ---------- MuseRoom Satu Fokus (0.4.0) ---------- */
+.focus-rail{width:var(--sidebar-width);flex:0 0 var(--sidebar-width);height:100%;background:var(--sidebar-bg);border-right:1px solid #262c33;display:flex;align-items:center;justify-content:center}
+.focus-dock{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:14px;background:#1d2126;border:1px solid #31373f;box-shadow:0 10px 28px rgba(0,0,0,.45);max-height:calc(100% - 24px);overflow-y:auto;scrollbar-width:none}
+.focus-dock::-webkit-scrollbar{display:none}
+.focus-account{position:relative;width:44px;height:44px;flex:0 0 44px;display:grid;place-items:center;border-radius:11px;background:#23282f;border:1px solid #31373f;color:#aeb8c2;font-size:15px;font-weight:700;cursor:pointer;padding:0;overflow:visible}
+.focus-account:hover{color:#eef1f4}
+.focus-account.active{background:#e8b34b;border-color:#e8b34b;color:#1a1405}
+.focus-account.asleep{opacity:.55}
+.focus-account img{width:100%;height:100%;object-fit:cover;border-radius:10px}
+.focus-initial{width:100%;height:100%;display:grid;place-items:center;border-radius:10px;color:#fff}
+.focus-account.active .focus-initial{box-shadow:inset 0 0 0 2px #e8b34b}
+.focus-add{font-size:20px;font-weight:400;border-style:dashed}
+.focus-dot{position:absolute;right:4px;bottom:4px;width:8px;height:8px;border-radius:50%;border:2px solid #1d2126;background:#5b6672}
+.focus-dot.on{background:#7bd88f}.focus-dot.off{background:#f0937e}.focus-dot.sleep{background:#5b6672}
+.focus-dot.inline{position:static;border:none;display:inline-block}
+.focus-unread{position:absolute;top:-5px;right:-5px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#e5484d;color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}
+.focus-topbar{position:fixed;left:var(--sidebar-width);top:0;right:0;z-index:650;height:var(--toolbar-height);display:flex;align-items:center;gap:10px;padding:0 16px;background:var(--bg);-webkit-app-region:drag}
+.focus-topbar button{-webkit-app-region:no-drag}
+.focus-btn{padding:6px 12px;border:1px solid #31373f;border-radius:8px;background:#23282f;color:var(--text);font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.focus-btn.quiet{background:transparent;color:#aeb8c2}
+.focus-btn.primary{background:#e8b34b;border-color:#e8b34b;color:#1a1405}
+.focus-btn.small{padding:3px 9px;font-size:12px}
+.focus-icon-btn{width:30px;height:30px;border:1px solid transparent;border-radius:8px;background:transparent;color:#aeb8c2;font-size:16px;cursor:pointer}
+.focus-icon-btn:hover{background:#23282f;color:#eef1f4}
+.focus-icon-btn.on{color:#e8b34b}
+.focus-icon-btn:disabled{opacity:.35;cursor:default}
+.focus-account-name{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.focus-status-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border:1px solid #31373f;border-radius:999px;background:#1d2126;font-size:12px;color:#aeb8c2;white-space:nowrap}
+.focus-spacer{flex:1}
+.focus-menu-wrap,.focus-quota-wrap{position:relative}
+.focus-drawer{position:absolute;left:0;top:calc(100% + 8px);z-index:700;width:210px;background:#1d2126;border:1px solid #31373f;border-radius:12px;padding:8px;box-shadow:0 14px 34px rgba(0,0,0,.5);display:flex;flex-direction:column}
+.focus-menu-item{text-align:left;padding:8px 10px;border:none;border-radius:8px;background:transparent;color:#aeb8c2;font-size:13px;font-weight:600;cursor:pointer}
+.focus-menu-item:hover,.focus-menu-item.active{color:#eef1f4;background:#23282f}
+.focus-menu-sep{height:1px;background:#31373f;margin:6px 4px}
+.focus-quota-pill{display:inline-flex;gap:6px;align-items:center;padding:5px 12px;background:#1d2126;border:1px solid #31373f;border-radius:999px;font-size:12.5px;font-weight:600;color:#aeb8c2;cursor:pointer;white-space:nowrap}
+.focus-quota-pill b{color:#e8b34b}
+.focus-quota-pop{position:absolute;right:0;top:calc(100% + 10px);z-index:700;width:min(320px,calc(100vw - 120px));background:#1d2126;border:1px solid #31373f;border-radius:12px;padding:14px 16px;box-shadow:0 14px 34px rgba(0,0,0,.5)}
+.focus-quota-head{display:flex;justify-content:space-between;align-items:baseline}
+.focus-quota-big{font-size:24px;font-weight:750;margin:6px 0 2px}
+.focus-quota-big span{font-size:12px;font-weight:400;color:#8d99a6}
+.focus-quota-bar{height:6px;border-radius:3px;background:#2b3138;margin:8px 0;overflow:hidden}
+.focus-quota-bar span{display:block;height:100%;background:#e8b34b;border-radius:3px}
+.focus-kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13px;color:#aeb8c2}
+.focus-kv b{color:#eef1f4;font-weight:600}
+.focus-quota-open{width:100%;justify-content:center;margin-top:10px}
+button:focus-visible{outline:2px solid #e8b34b;outline-offset:2px}

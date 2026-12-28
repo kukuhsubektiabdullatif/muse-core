@@ -11,8 +11,7 @@ import type {
   VpsState,
   VpsTunnelStatus
 } from './types'
-import { Sidebar } from './components/Sidebar'
-import { Toolbar } from './components/Toolbar'
+import { FocusRail, FocusTopBar } from './components/FocusRail'
 import { TabBar } from './components/TabBar'
 import { PanelHeaders } from './components/PanelHeaders'
 import { ConfirmModal } from './components/ConfirmModal'
@@ -106,7 +105,7 @@ export function App(): JSX.Element {
     window.muse
       .getVersion()
       .then((v) => {
-        if (v) document.title = `Musecore ${v}`
+        if (v) document.title = `MuseRoom ${v}`
       })
       .catch(() => undefined)
   }, [])
@@ -375,6 +374,20 @@ export function App(): JSX.Element {
     },
     [accounts, tabs, vps.required, vpsStatuses, vps.autoConnect, routeConfirmed, openAccountNow]
   )
+
+  // Satu Fokus: tombol angka 1-9 pindah akun sesuai urutan dock.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      const n = Number(e.key)
+      if (!Number.isInteger(n) || n < 1 || n > 9) return
+      const target = accounts.filter((a) => a.siap)[n - 1]
+      if (target) void handleShow(target.id)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [accounts])
 
   /** Route check confirmed: remember it for the session and open the account. */
   const confirmRoute = useCallback(
@@ -746,18 +759,11 @@ export function App(): JSX.Element {
   return (
     <I18nContext.Provider value={{ lang: appSettings.language, t }}>
       <div className={`app ${appSettings.sidebarHidden ? 'sidebar-collapsed' : ''} ${poolOpen && !appSettings.sidebarHidden ? 'pool-open' : ''}`}>
-        <Sidebar
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenBackup={() => setBackupOpen(true)}
-          onOpenProxyPool={togglePool}
-          onOpenVps={toggleVps}
-          onOpenSkill={toggleSkill}
-          onOpenSlot={toggleSlot}
-          onOpenMonitor={toggleMonitor}
-          vpsOnline={Object.values(vpsStatuses).some((st) => st.state === 'online')}
-          activePanel={
-            slotOpen ? 'slot' : monitorOpen ? 'monitor' : skillOpen ? 'skill' : vpsOpen ? 'vps' : poolOpen ? 'pool' : null
-          }
+        <FocusRail
+          accounts={accounts}
+          activeId={activeId}
+          onShow={(id) => void handleShow(id)}
+          onAdd={() => void requestAdd()}
         />
 
         {poolOpen && <ProxyPoolPanel onClose={() => setPoolOpen(false)} accounts={accounts} />}
@@ -828,18 +834,25 @@ export function App(): JSX.Element {
             </button>
           </div>
         ) : null}
-        {accounts.length > 0 ? (
-          <Toolbar
-            settings={appSettings}
-            onToggleSidebar={() => window.muse.setSettings({ sidebarHidden: !appSettings.sidebarHidden })}
-            split={split}
-            canSplit={tabs.length > 1}
-            vpsOnline={Object.values(vpsStatuses).some((st) => st.state === 'online')}
-            vpsRequired={vps.required}
-            onOpenVps={toggleVps}
-            onToggleSplit={toggleSplit}
-          />
-        ) : null}
+        <FocusTopBar
+          account={accounts.find((a) => a.id === activeId) ?? null}
+          activePanel={slotOpen ? 'slot' : monitorOpen ? 'monitor' : skillOpen ? 'skill' : vpsOpen ? 'vps' : poolOpen ? 'pool' : null}
+          vpsOnline={Object.values(vpsStatuses).some((st) => st.state === 'online')}
+          vpsRequired={vps.required}
+          split={split}
+          canSplit={tabs.length > 1}
+          onToggleSplit={toggleSplit}
+          onToggleSleep={(id) => void toggleSleep(id)}
+          onOpenPanel={(panel) => {
+            if (panel === 'slot') toggleSlot()
+            else if (panel === 'monitor') toggleMonitor()
+            else if (panel === 'skill') toggleSkill()
+            else if (panel === 'vps') toggleVps()
+            else togglePool()
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenBackup={() => setBackupOpen(true)}
+        />
         {split && panels.length > 0 ? (
           <PanelHeaders
             panels={panels}

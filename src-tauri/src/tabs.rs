@@ -328,7 +328,7 @@ impl Tabs {
     /// Sets sidebar width and triggers layout.
     pub fn set_sidebar_width(&self, app: &AppHandle, visible: bool) {
         let mut w = self.sidebar_width.lock().expect("sidebar_width poisoned");
-        *w = if visible { 260.0 } else { 58.0 };
+        *w = 76.0; let _ = visible;
         drop(w);
         place(app);
         // Electron setSidebarVisible emits only while split is on.
