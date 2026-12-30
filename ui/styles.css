@@ -4145,7 +4145,10 @@ html.views-hidden .slot-panel {
 .focus-dot.on{background:#7bd88f}.focus-dot.off{background:#f0937e}.focus-dot.sleep{background:#5b6672}
 .focus-dot.inline{position:static;border:none;display:inline-block}
 .focus-unread{position:absolute;top:-5px;right:-5px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#e5484d;color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}
-.focus-topbar{position:fixed;left:var(--sidebar-width);top:0;right:0;z-index:650;height:var(--toolbar-height);display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--bg);overflow:hidden;-webkit-app-region:drag}
+/* overflow TIDAK boleh hidden: drawer Menu & popover kuota absolute di dalam
+   topbar, hidden memotongnya (regresi 0.6.0). Penyusutan topbar dijaga
+   flex/min-width + media query di bawah, bukan clipping. */
+.focus-topbar{position:fixed;left:var(--sidebar-width);top:0;right:0;z-index:650;height:var(--toolbar-height);display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--bg);overflow:visible;-webkit-app-region:drag}
 .focus-topbar>*{flex:0 0 auto}
 .focus-topbar .focus-account-name{flex:0 1 auto;min-width:0}
 .focus-topbar .focus-spacer{flex:1 1 auto;min-width:4px}
