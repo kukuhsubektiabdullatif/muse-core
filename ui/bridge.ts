@@ -157,6 +157,9 @@ const api = {
     invoke<ProxyEntryView[]>('proxies_update', { id, patch }),
   /** Refused while an account holds or locks the entry (list comes back). */
   removeProxy: (id: string): Promise<ProxyRemoveResult> => invoke<ProxyRemoveResult>('proxies_remove', { id }),
+  /** Pindahkan baris naik (-1) / turun (+1); urutan manual tersimpan di pool. */
+  reorderProxy: (id: string, direction: -1 | 1): Promise<ProxyEntryView[]> =>
+    invoke<ProxyEntryView[]>('proxies_reorder', { id, direction }),
   /** Save the pool to a JSON file the user picks (passwords in plain text). */
   exportProxiesJson: (): Promise<ProxyExportResult> => invoke<ProxyExportResult>('proxies_export_json'),
   /** Load a JSON pool file and merge it (entries arrive free and unprobed). */

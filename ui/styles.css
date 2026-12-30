@@ -20,7 +20,7 @@
   --status-on: #36c98f;
   --status-off: #6b7280;
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
-  --sidebar-width: 260px;
+  --sidebar-width: 76px; /* lebar dock Satu Fokus; native tabs.rs sama */
   /** Must match POOL_PANEL_WIDTH in src/shared/layout.ts. */
   --pool-width: 320px;
   --toolbar-height: 40px;
@@ -79,7 +79,10 @@ body {
 /* Sidebar collapse: keep a narrow icon rail so the nav buttons stay
    visible and clickable (--sidebar-width drives every offset below). */
 .app.sidebar-collapsed {
-  --sidebar-width: 58px;
+  --sidebar-width: 0px;
+}
+.app.sidebar-collapsed .focus-rail {
+  display: none;
 }
 
 /* ---------- Sidebar ---------- */
@@ -443,10 +446,39 @@ body {
   flex: 1;
 }
 
+.pool-quota-scroll {
+  flex: 0 1 auto;
+  max-height: 44%;
+  overflow-y: auto;
+  padding: 12px 14px 0;
+  -webkit-app-region: no-drag;
+}
+.pool-import {
+  max-height: 44%;
+  overflow-y: auto;
+}
 .pool-table-wrap {
   flex: 1;
+  min-height: 120px;
   overflow: auto;
   -webkit-app-region: no-drag;
+}
+.pool-order { white-space: nowrap; }
+.pool-order-btn {
+  border: none; background: transparent; color: var(--text-dim);
+  cursor: pointer; padding: 1px 3px; font-size: 12px; line-height: 1;
+}
+.pool-order-btn:hover:not(:disabled) { color: var(--text); }
+.pool-order-btn:disabled { opacity: 0.3; cursor: default; }
+.pool-group-stale {
+  margin-left: 6px; font-size: 10.5px; font-weight: 600; color: #d9a441;
+  background: rgba(217, 164, 65, 0.14); border-radius: 999px; padding: 1px 6px;
+}
+.pool-delete-btn:hover { color: var(--danger); }
+.pool-delete-confirm {
+  border: 1px solid var(--danger); background: rgba(229, 72, 77, 0.12);
+  color: var(--danger); border-radius: 6px; padding: 2px 8px;
+  font-size: 11.5px; font-weight: 600; cursor: pointer; margin-right: 4px;
 }
 
 .pool-table {
@@ -4056,7 +4088,7 @@ html.views-hidden .slot-panel {
 
 /* MuseRoom kelompok kuota Webshare (fork) — kartu bersih, hierarki:
    nama + sisa besar, bar tipis, meta kecil, akun baris kecil, alat ghost. */
-.quota-meter { margin-bottom:14px; }
+.quota-meter { margin-bottom:6px; }
 .quota-meter-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:8px; }
 .quota-meter-head h3 { margin:0; font-size:13px; font-weight:600; }
 .quota-meter-local-total { font-size:11.5px; color:var(--text-dim); white-space:nowrap; }
@@ -4111,7 +4143,13 @@ html.views-hidden .slot-panel {
 .focus-dot.on{background:#7bd88f}.focus-dot.off{background:#f0937e}.focus-dot.sleep{background:#5b6672}
 .focus-dot.inline{position:static;border:none;display:inline-block}
 .focus-unread{position:absolute;top:-5px;right:-5px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#e5484d;color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}
-.focus-topbar{position:fixed;left:var(--sidebar-width);top:0;right:0;z-index:650;height:var(--toolbar-height);display:flex;align-items:center;gap:10px;padding:0 16px;background:var(--bg);-webkit-app-region:drag}
+.focus-topbar{position:fixed;left:var(--sidebar-width);top:0;right:0;z-index:650;height:var(--toolbar-height);display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--bg);overflow:hidden;-webkit-app-region:drag}
+.focus-topbar>*{flex:0 0 auto}
+.focus-topbar .focus-account-name{flex:0 1 auto;min-width:0}
+.focus-topbar .focus-spacer{flex:1 1 auto;min-width:4px}
+.focus-quota-pill{max-width:280px;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:1250px){.focus-status-chip,.focus-site-btn{display:none}}
+@media (max-width:1020px){.focus-sleep-btn{display:none}.focus-quota-pill{max-width:190px}}
 .focus-topbar button{-webkit-app-region:no-drag}
 .focus-btn{padding:6px 12px;border:1px solid #31373f;border-radius:8px;background:#23282f;color:var(--text);font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .focus-btn.quiet{background:transparent;color:#aeb8c2}
@@ -4121,7 +4159,7 @@ html.views-hidden .slot-panel {
 .focus-icon-btn:hover{background:#23282f;color:#eef1f4}
 .focus-icon-btn.on{color:#e8b34b}
 .focus-icon-btn:disabled{opacity:.35;cursor:default}
-.focus-account-name{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.focus-account-name{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .focus-status-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border:1px solid #31373f;border-radius:999px;background:#1d2126;font-size:12px;color:#aeb8c2;white-space:nowrap}
 .focus-spacer{flex:1}
 .focus-menu-wrap,.focus-quota-wrap{position:relative}

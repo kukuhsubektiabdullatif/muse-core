@@ -117,6 +117,10 @@ pub struct ProxyEntry {
     /// Proxy kelompok tidak lagi muncul di daftar Webshare terakhir.
     #[serde(default)]
     pub group_stale: bool,
+    /// Urutan manual baris di tabel pool (fork 0.6.0); kecil = di atas.
+    /// Data lama tanpa field ini dinormalisasi saat load mengikuti urutan file.
+    #[serde(default)]
+    pub sort_order: i64,
 }
 
 /// Kunci kanonik proxy: host:port saja tidak unik (IP sama bisa beda
@@ -184,6 +188,7 @@ impl Default for ProxyEntry {
             group_id: None,
             canonical_key: String::new(),
             group_stale: false,
+            sort_order: 0,
         }
     }
 }
@@ -217,6 +222,8 @@ pub struct ProxyView {
     pub group_id: Option<String>,
     /// Entri kelompok tidak lagi ada di daftar Webshare terakhir.
     pub group_stale: bool,
+    /// Urutan manual baris (kecil = di atas).
+    pub sort_order: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -302,6 +309,16 @@ impl ProxyStore {
                 }
             }
         }
+        // Migrasi urutan manual: data lama (semua 0 / duplikat) diberi urutan
+        // mengikuti posisi file saat ini, jadi tampilan tidak berubah.
+        let mut seen = std::collections::HashSet::new();
+        let unique = entries.iter().all(|e| seen.insert(e.sort_order));
+        if !unique {
+            for (i, entry) in entries.iter_mut().enumerate() {
+                entry.sort_order = (i as i64) * 10;
+            }
+            changed = true;
+        }
         let store = Self { file, entries };
         if changed {
             let _ = store.save();
@@ -350,7 +367,33 @@ impl ProxyStore {
     }
 
     pub fn list_view(&self) -> Vec<ProxyView> {
-        self.entries.iter().map(view).collect()
+        let mut sorted: Vec<&ProxyEntry> = self.entries.iter().collect();
+        sorted.sort_by(|a, b| {
+            a.sort_order
+                .cmp(&b.sort_order)
+                .then_with(|| a.host.cmp(&b.host))
+                .then_with(|| a.port.cmp(&b.port))
+        });
+        sorted.into_iter().map(view).collect()
+    }
+
+    /// Pindahkan satu entri naik (-1) / turun (+1) dalam urutan manual.
+    /// Urutan dinormalisasi ulang (0,10,20,...) lalu disimpan; tepi = no-op.
+    pub fn reorder(&mut self, id: &str, direction: i64) -> std::io::Result<Vec<ProxyView>> {
+        let mut order: Vec<String> = self.list_view().into_iter().map(|v| v.id).collect();
+        if let Some(pos) = order.iter().position(|x| x == id) {
+            let target = pos as i64 + direction.signum();
+            if direction != 0 && target >= 0 && (target as usize) < order.len() {
+                order.swap(pos, target as usize);
+                for (i, entry_id) in order.iter().enumerate() {
+                    if let Some(entry) = self.entries.iter_mut().find(|e| &e.id == entry_id) {
+                        entry.sort_order = (i as i64) * 10;
+                    }
+                }
+                self.save()?;
+            }
+        }
+        Ok(self.list_view())
     }
 
     /// Raw stored entries (backup export; secrets stay sealed here).
@@ -393,7 +436,10 @@ impl ProxyStore {
     ) -> ProxyEntry {
         let negara = negara.trim().to_uppercase();
         let canonical_key = canonical_key(skema, &user, &host, port);
+        // Entri baru selalu di urutan paling bawah (impor/adopsi kelompok juga).
+        let sort_order = self.entries.iter().map(|e| e.sort_order).max().map_or(0, |m| m + 10);
         ProxyEntry {
+            sort_order,
             id: crate::accounts::new_id(),
             host,
             port,
@@ -1205,6 +1251,7 @@ fn view(entry: &ProxyEntry) -> ProxyView {
             .unwrap_or_else(|| entry.negara.clone()),
         group_id: entry.group_id.clone(),
         group_stale: entry.group_stale,
+        sort_order: entry.sort_order,
     }
 }
 
@@ -1618,6 +1665,39 @@ mod tests {
         assert!(err.contains("kelompok lain"), "{err}");
         assert_eq!(store.all_entries().len(), before);
         assert_eq!(store.all_entries()[0].group_id.as_deref(), Some("grp-a"));
+    }
+
+    #[test]
+    fn urutan_manual_migrasi_lama_dan_reorder_persisten() {
+        let dir = temp_dir("sort-order");
+        // Data lama tanpa sortOrder: urutan file dipertahankan.
+        let lama: Vec<ProxyEntry> = ["3.3.3.3", "1.1.1.1", "2.2.2.2"]
+            .iter()
+            .enumerate()
+            .map(|(i, host)| ProxyEntry {
+                id: format!("lama-{i}"),
+                host: host.to_string(),
+                port: 1080,
+                ..ProxyEntry::default()
+            })
+            .collect();
+        fs::write(dir.join("pool.json"), serde_json::to_string_pretty(&lama).unwrap()).unwrap();
+        let mut store = ProxyStore::load(&dir);
+        let hosts: Vec<String> = store.list_view().into_iter().map(|v| v.host).collect();
+        assert_eq!(hosts, vec!["3.3.3.3", "1.1.1.1", "2.2.2.2"]);
+        // Naik: entri kedua ke atas, tersimpan sesudah reload.
+        let kedua = store.list_view()[1].id.clone();
+        store.reorder(&kedua, -1).unwrap();
+        let store = ProxyStore::load(&dir);
+        let hosts: Vec<String> = store.list_view().into_iter().map(|v| v.host).collect();
+        assert_eq!(hosts, vec!["1.1.1.1", "3.3.3.3", "2.2.2.2"]);
+        // Tepi atas naik lagi = no-op; entri baru masuk paling bawah.
+        let mut store = store;
+        let atas = store.list_view()[0].id.clone();
+        store.reorder(&atas, -1).unwrap();
+        assert_eq!(store.list_view()[0].host, "1.1.1.1");
+        store.add(input("9.9.9.9", 1080)).unwrap().unwrap();
+        assert_eq!(store.list_view().last().unwrap().host, "9.9.9.9");
     }
 
     #[test]

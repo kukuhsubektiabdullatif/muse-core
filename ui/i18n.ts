@@ -79,6 +79,18 @@ export type Dict = {
   removeProxy: string
   removeHeld: string
   removeMissing: string
+  colGroup: string
+  groupManual: string
+  groupStale: string
+  filterGroup: string
+  searchPool: string
+  sortMode: string
+  sortManual: string
+  sortProbe: string
+  moveUp: string
+  moveDown: string
+  reorderFilteredHint: string
+  removeProxyConfirm: string
   // Pool: view in window
   viewInWindow: string
   // Pool: JSON export / import
@@ -593,6 +605,18 @@ const id: Dict = {
   removeProxy: 'Hapus proxy dari pool',
   removeHeld: 'Proxy masih dipakai atau dikunci akun. Lepas dulu dari akunnya.',
   removeMissing: 'Proxy sudah tidak ada di pool.',
+  colGroup: 'Kelompok',
+  groupManual: 'Manual',
+  groupStale: 'diganti',
+  filterGroup: 'Kelompok',
+  searchPool: 'Cari host, akun, kelompok…',
+  sortMode: 'Urutan',
+  sortManual: 'Manual',
+  sortProbe: 'Probe terakhir',
+  moveUp: 'Naikkan baris',
+  moveDown: 'Turunkan baris',
+  reorderFilteredHint: 'Kosongkan filter/pencarian dulu untuk mengatur urutan.',
+  removeProxyConfirm: 'Hapus',
   viewInWindow: 'Muse akun ini terbuka di jendelanya sendiri.',
   colHost: 'Host',
   colPort: 'Port',
@@ -1179,6 +1203,18 @@ const en: Dict = {
   removeProxy: 'Remove proxy from pool',
   removeHeld: 'This proxy is still used or locked by an account. Release it there first.',
   removeMissing: 'That proxy is no longer in the pool.',
+  colGroup: 'Group',
+  groupManual: 'Manual',
+  groupStale: 'replaced',
+  filterGroup: 'Group',
+  searchPool: 'Search host, account, group…',
+  sortMode: 'Order',
+  sortManual: 'Manual',
+  sortProbe: 'Last probe',
+  moveUp: 'Move row up',
+  moveDown: 'Move row down',
+  reorderFilteredHint: 'Clear filters/search first to reorder rows.',
+  removeProxyConfirm: 'Delete',
   viewInWindow: "This account's Muse is open in its own window.",
   colHost: 'Host',
   colPort: 'Port',

@@ -238,6 +238,8 @@ export type ProxyEntryView = {
   groupId?: string | null
   /** Entri kelompok tidak lagi ada di daftar Webshare terakhir. */
   groupStale?: boolean
+  /** Urutan manual baris di tabel pool (kecil = di atas). */
+  sortOrder?: number
 }
 
 /** Fields the pool table may edit; omitted fields stay as they are. */

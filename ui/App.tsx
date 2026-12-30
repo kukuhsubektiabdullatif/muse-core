@@ -321,10 +321,14 @@ export function App(): JSX.Element {
 
   const handleShow = useCallback(
     async (id: string) => {
-      // A sleeping account stays asleep until its card's sleep/wake button
-      // wakes it: clicking the card does nothing.
-      const account = accounts.find((a) => a.id === id)
-      if (account?.asleep) return
+      // Klik akun tidur di dock = bangunkan, lalu lanjut alur buka normal
+      // (gate VPS / route check tetap berlaku seperti akun bangun).
+      let account = accounts.find((a) => a.id === id)
+      if (account?.asleep) {
+        await window.muse.wakeAccount(id)
+        account = { ...account, asleep: false }
+        void refresh()
+      }
       // Logged out from Muse: offer the connection popup (proxy pool / VPS)
       // again like a new account, so the login page never opens on the old
       // route; after connecting it opens on the newly picked route.
@@ -373,14 +377,42 @@ export function App(): JSX.Element {
       }
       await openAccountNow(id)
     },
-    [accounts, tabs, vps.required, vpsStatuses, vps.autoConnect, routeConfirmed, openAccountNow]
+    [accounts, tabs, vps.required, vpsStatuses, vps.autoConnect, routeConfirmed, openAccountNow, refresh]
   )
 
-  // Satu Fokus: tombol angka 1-9 pindah akun sesuai urutan dock.
+  /** Sembunyi/tampil dock akun; persisten lewat setting sidebarHidden. */
+  const toggleDock = useCallback(() => {
+    const next = !appSettingsRef.current.sidebarHidden
+    setAppSettings((prev) => ({ ...prev, sidebarHidden: next }))
+    window.muse.setSettings({ sidebarHidden: next }).then(setAppSettings).catch(() => undefined)
+  }, [])
+
+  // Satu Fokus keyboard: Ctrl+B dock, Escape tutup panel drawer teratas,
+  // angka 1-9 pindah akun (tanpa modifier, tanpa panel/modal terbuka).
   useEffect(() => {
+    const panelOpen = poolOpen || vpsOpen || slotOpen || monitorOpen || skillOpen
+    const modalOpen = !!proxy || !!changeIp || !!del || !!vpsHostkey || !!routeCheck || settingsOpen || backupOpen
     const onKey = (e: KeyboardEvent): void => {
       const el = e.target as HTMLElement | null
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'b') {
+        if (typing) return
+        e.preventDefault()
+        toggleDock()
+        return
+      }
+      if (e.key === 'Escape') {
+        // Menu/popover topbar dan modal menangani Escape-nya sendiri.
+        if (focusOverlay || modalOpen || !panelOpen) return
+        setPoolOpen(false)
+        setVpsOpen(false)
+        setSlotOpen(false)
+        setMonitorOpen(false)
+        setSkillOpen(false)
+        document.getElementById('focus-menu-btn')?.focus()
+        return
+      }
+      if (typing || e.ctrlKey || e.altKey || e.metaKey || panelOpen || modalOpen || focusOverlay) return
       const n = Number(e.key)
       if (!Number.isInteger(n) || n < 1 || n > 9) return
       const target = accounts.filter((a) => a.siap)[n - 1]
@@ -388,7 +420,7 @@ export function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [accounts])
+  }, [accounts, handleShow, toggleDock, poolOpen, vpsOpen, slotOpen, monitorOpen, skillOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen, focusOverlay])
 
   /** Route check confirmed: remember it for the session and open the account. */
   const confirmRoute = useCallback(
@@ -836,6 +868,8 @@ export function App(): JSX.Element {
           </div>
         ) : null}
         <FocusTopBar
+          dockHidden={appSettings.sidebarHidden}
+          onToggleDock={toggleDock}
           account={accounts.find((a) => a.id === activeId) ?? null}
           activePanel={slotOpen ? 'slot' : monitorOpen ? 'monitor' : skillOpen ? 'skill' : vpsOpen ? 'vps' : poolOpen ? 'pool' : null}
           vpsOnline={Object.values(vpsStatuses).some((st) => st.state === 'online')}

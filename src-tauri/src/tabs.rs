@@ -302,7 +302,7 @@ impl Tabs {
             active_id: Mutex::new(None),
             split: Mutex::new(false),
             panel_ids: Mutex::new(Vec::new()),
-            sidebar_width: Mutex::new(260.0), // SIDEBAR_WIDTH
+            sidebar_width: Mutex::new(76.0), // lebar dock Satu Fokus; CSS --sidebar-width sama
             chrome_width: Mutex::new(0.0),
             views_hidden: Mutex::new(false),
             tab_bar_visible: Mutex::new(false),
@@ -320,7 +320,7 @@ impl Tabs {
         self.panel_ids.lock().expect("panel_ids poisoned").clone()
     }
 
-    /// Sidebar width (58 = icon rail when collapsed, 260 when open).
+    /// Lebar dock Satu Fokus (76 tampil, 0 sembunyi; sama dengan CSS).
     pub fn sidebar_width(&self) -> f64 {
         *self.sidebar_width.lock().expect("sidebar_width poisoned")
     }
@@ -328,7 +328,7 @@ impl Tabs {
     /// Sets sidebar width and triggers layout.
     pub fn set_sidebar_width(&self, app: &AppHandle, visible: bool) {
         let mut w = self.sidebar_width.lock().expect("sidebar_width poisoned");
-        *w = 76.0; let _ = visible;
+        *w = if visible { 76.0 } else { 0.0 };
         drop(w);
         place(app);
         // Electron setSidebarVisible emits only while split is on.

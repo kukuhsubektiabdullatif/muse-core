@@ -73,6 +73,8 @@ export function FocusRail({ accounts, activeId, onShow, onAdd }: RailProps): JSX
 }
 
 type TopBarProps = {
+  dockHidden: boolean
+  onToggleDock: () => void
   account: Account | null
   activePanel: FocusPanel
   vpsOnline: boolean
@@ -153,8 +155,19 @@ export function FocusTopBar(p: TopBarProps): JSX.Element {
 
   return (
     <div className="focus-topbar">
+      <button
+        type="button"
+        className="focus-icon-btn"
+        title={`${p.dockHidden ? t.showSidebar : t.hideSidebar} (Ctrl+B)`}
+        aria-label={p.dockHidden ? t.showSidebar : t.hideSidebar}
+        aria-pressed={!p.dockHidden}
+        onClick={p.onToggleDock}
+      >
+        ◧
+      </button>
       <div className="focus-menu-wrap" ref={menuRef}>
         <button
+          id="focus-menu-btn"
           type="button"
           className="focus-btn"
           aria-haspopup="menu"
@@ -216,11 +229,11 @@ export function FocusTopBar(p: TopBarProps): JSX.Element {
           <span className={`focus-dot inline ${p.vpsOnline ? 'on' : 'sleep'}`} /> VPS
         </button>
       ) : null}
-      <button type="button" className="focus-btn quiet" title={t.toggleSite} onClick={() => window.muse.toggleSite()}>
+      <button type="button" className="focus-btn quiet focus-site-btn" title={t.toggleSite} onClick={() => window.muse.toggleSite()}>
         muse.ai ⇄ meta.ai
       </button>
       {acc ? (
-        <button type="button" className="focus-btn quiet" onClick={() => p.onToggleSleep(acc.id)}>
+        <button type="button" className="focus-btn quiet focus-sleep-btn" onClick={() => p.onToggleSleep(acc.id)}>
           {acc.asleep ? 'Bangunkan' : 'Tidurkan'}
         </button>
       ) : null}

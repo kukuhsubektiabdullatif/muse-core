@@ -3,6 +3,7 @@ import type { Account, ProxyEntryView, ProxyStatus } from '../types'
 import type { ProxyImportResult, ProxyProbeStatus } from '../types'
 import { useI18n } from '../I18nContext'
 import { QuotaMeterPanel } from './QuotaMeterPanel'
+import { useQuotaGroups } from '../quotaGroups'
 
 type Props = {
   onClose: () => void
@@ -26,6 +27,10 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
   const [entries, setEntries] = useState<ProxyEntryView[]>([])
   const [country, setCountry] = useState('')
   const [status, setStatus] = useState<'' | ProxyStatus>('')
+  const [group, setGroup] = useState('')
+  const [sortMode, setSortMode] = useState<'manual' | 'probe'>('manual')
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const groups = useQuotaGroups()
   const [search, setSearch] = useState('')
   const [importOpen, setImportOpen] = useState(false)
   const [importText, setImportText] = useState('')
@@ -126,22 +131,58 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
     return statusLabel(e.status)
   }
 
+  const groupName = useCallback(
+    (e: ProxyEntryView): string =>
+      e.groupId ? (groups.find((g) => g.id === e.groupId)?.name ?? e.groupId) : t.groupManual,
+    [groups, t]
+  )
+
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase()
     const filtered = entries.filter((e) => {
       if (country && e.negara !== country) return false
       if (status && e.status !== status) return false
-      if (q && !e.host.toLowerCase().includes(q)) return false
+      if (group === 'manual' && e.groupId) return false
+      if (group && group !== 'manual' && e.groupId !== group) return false
+      if (q) {
+        const holders = [e.lockAt, e.dipakai, ...e.dipakaiOleh]
+          .map((id) => (id ? (accounts.find((a) => a.id === id)?.label ?? '') : ''))
+          .join(' ')
+        const hay = `${e.host} ${holders} ${groupName(e)}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
       return true
     })
-    // Default sort: never probed on top, then most recently probed first.
-    return filtered.sort((a, b) => {
-      if (!a.probeTerakhir && !b.probeTerakhir) return a.host.localeCompare(b.host)
-      if (!a.probeTerakhir) return -1
-      if (!b.probeTerakhir) return 1
-      return (b.probeTerakhir.waktu || '').localeCompare(a.probeTerakhir.waktu || '')
-    })
-  }, [entries, country, status, search])
+    if (sortMode === 'probe') {
+      // Urutan probe: belum probe di atas, lalu probe terbaru dulu.
+      return filtered.sort((a, b) => {
+        if (!a.probeTerakhir && !b.probeTerakhir) return a.host.localeCompare(b.host)
+        if (!a.probeTerakhir) return -1
+        if (!b.probeTerakhir) return 1
+        return (b.probeTerakhir.waktu || '').localeCompare(a.probeTerakhir.waktu || '')
+      })
+    }
+    // Urutan manual persisten: baris tidak melompat sesudah probe.
+    return filtered.sort(
+      (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.host.localeCompare(b.host) || a.port - b.port
+    )
+  }, [entries, country, status, group, search, sortMode, accounts, groupName])
+
+  const filtering = !!(country || status || group || search.trim())
+  const canReorder = sortMode === 'manual' && !filtering
+
+  const moveRow = async (id: string, direction: -1 | 1): Promise<void> => {
+    setEntries(await window.muse.reorderProxy(id, direction))
+  }
+
+  const removeRow = async (id: string): Promise<void> => {
+    const res = await window.muse.removeProxy(id)
+    setConfirmDeleteId(null)
+    setEntries(res.entries)
+    if (!res.ok) {
+      setJsonNote({ kind: 'err', text: res.reason === 'held' ? t.removeHeld : t.removeMissing })
+    }
+  }
 
   const accountNames = useMemo(() => {
     const map = new Map(accounts.map((a) => [a.id, a.label]))
@@ -380,7 +421,9 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
         </div>
       ) : null}
 
-      <QuotaMeterPanel accounts={accounts} proxies={entries} />
+      <div className="pool-quota-scroll">
+        <QuotaMeterPanel accounts={accounts} proxies={entries} />
+      </div>
       <div className="pool-filters">
         <select value={country} onChange={(e) => setCountry(e.target.value)} aria-label={t.filterCountry}>
           <option value="">{t.all}</option>
@@ -402,10 +445,28 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
             </option>
           ))}
         </select>
+        <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label={t.filterGroup}>
+          <option value="">{t.all}</option>
+          <option value="manual">{t.groupManual}</option>
+          {groups.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={sortMode}
+          onChange={(e) => setSortMode(e.target.value as 'manual' | 'probe')}
+          aria-label={t.sortMode}
+          title={t.sortMode}
+        >
+          <option value="manual">{t.sortManual}</option>
+          <option value="probe">{t.sortProbe}</option>
+        </select>
         <input
           type="search"
           className="pool-search"
-          placeholder={t.searchHost}
+          placeholder={t.searchPool}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -433,7 +494,9 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
           <table className="pool-table">
             <thead>
               <tr>
+                <th aria-label={t.sortMode} />
                 <th>{t.colHost}</th>
+                <th>{t.colGroup}</th>
                 <th>{t.colPort}</th>
                 <th>{t.colScheme}</th>
                 <th>{t.colCountry}</th>
@@ -445,10 +508,36 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
               </tr>
             </thead>
             <tbody>
-              {rows.map((e) => (
+              {rows.map((e, rowIndex) => (
                 <tr key={e.id}>
+                  <td className="pool-order">
+                    <button
+                      type="button"
+                      className="pool-order-btn"
+                      title={canReorder ? t.moveUp : t.reorderFilteredHint}
+                      aria-label={t.moveUp}
+                      disabled={!canReorder || rowIndex === 0}
+                      onClick={() => void moveRow(e.id, -1)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="pool-order-btn"
+                      title={canReorder ? t.moveDown : t.reorderFilteredHint}
+                      aria-label={t.moveDown}
+                      disabled={!canReorder || rowIndex === rows.length - 1}
+                      onClick={() => void moveRow(e.id, 1)}
+                    >
+                      ↓
+                    </button>
+                  </td>
                   <td className="pool-host" title={e.host}>
                     {e.host}
+                  </td>
+                  <td className="pool-group">
+                    {groupName(e)}
+                    {e.groupStale ? <span className="pool-group-stale">{t.groupStale}</span> : null}
                   </td>
                   <td>{e.port}</td>
                   <td>{e.skema}</td>
@@ -535,19 +624,51 @@ export function ProxyPoolPanel({ onClose, accounts }: Props): JSX.Element {
                     )}
                   </td>
                   <td className="pool-row-action">
-                    {probingIds.includes(e.id) ? (
-                      <span className="pool-row-spinner" title={t.probing} />
+                    {confirmDeleteId === e.id ? (
+                      <>
+                        <button
+                          type="button"
+                          className="pool-delete-confirm"
+                          onClick={() => void removeRow(e.id)}
+                        >
+                          {t.removeProxyConfirm}
+                        </button>
+                        <button
+                          type="button"
+                          className="pool-probe-btn"
+                          title={t.cancel}
+                          aria-label={t.cancel}
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          ✕
+                        </button>
+                      </>
                     ) : (
-                      <button
-                        type="button"
-                        className="pool-probe-btn"
-                        title={t.probeOne}
-                        aria-label={t.probeOne}
-                        disabled={probe?.running}
-                        onClick={() => void probeOne(e.id)}
-                      >
-                        ⟳
-                      </button>
+                      <>
+                        {probingIds.includes(e.id) ? (
+                          <span className="pool-row-spinner" title={t.probing} />
+                        ) : (
+                          <button
+                            type="button"
+                            className="pool-probe-btn"
+                            title={t.probeOne}
+                            aria-label={t.probeOne}
+                            disabled={probe?.running}
+                            onClick={() => void probeOne(e.id)}
+                          >
+                            ⟳
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="pool-probe-btn pool-delete-btn"
+                          title={t.removeProxy}
+                          aria-label={t.removeProxy}
+                          onClick={() => setConfirmDeleteId(e.id)}
+                        >
+                          🗑
+                        </button>
+                      </>
                     )}
                   </td>
                 </tr>

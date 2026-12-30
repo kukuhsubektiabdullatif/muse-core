@@ -1252,6 +1252,22 @@ fn proxies_update(
     serde_json::to_value(list).map_err(|e| e.to_string())
 }
 
+/// Pindahkan baris proxy naik/turun dalam urutan manual persisten.
+#[tauri::command]
+fn proxies_reorder(
+    proxies: State<'_, Proxies>,
+    id: String,
+    direction: i64,
+) -> Result<serde_json::Value, String> {
+    let list = proxies
+        .0
+        .lock()
+        .expect("proxy store poisoned")
+        .reorder(&id, direction)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_value(list).map_err(|e| e.to_string())
+}
+
 /// Removes an entry. Refused while an account holds or locks it.
 #[tauri::command]
 fn proxies_remove(proxies: State<'_, Proxies>, id: String) -> Result<serde_json::Value, String> {
@@ -3061,6 +3077,7 @@ fn main() {
             proxies_import,
             proxies_update,
             proxies_remove,
+            proxies_reorder,
             proxies_probe_one,
             proxies_probe_all,
             proxies_probe_cancel,
