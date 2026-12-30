@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useI18n } from '../I18nContext'
+import { setQuotaGroups, useQuotaGroups, type QuotaGroup } from '../quotaGroups'
 
 // Fork addition: kelompok kuota Webshare. Satu kelompok = satu akun
 // Webshare = satu API key = satu jatah (mis. 1 GB/10 proxy). Angka resmi
@@ -17,24 +18,6 @@ interface MeterEntry {
   cycleDown: number
   quotaBytes: number
   resetDay: string
-}
-
-interface QuotaGroup {
-  id: string
-  name: string
-  hosts: string[]
-  usedBytes: number
-  quotaBytes: number
-  projected: boolean
-  periodStart: string
-  periodEnd: string
-  updatedAtUnix: number
-  stale: boolean
-  lastError: string
-  officialOk: boolean
-  needsKey: boolean
-  degraded: boolean
-  nextRetryUnix: number
 }
 
 interface LockCandidate {
@@ -71,7 +54,8 @@ function fmtDate(raw: string): string {
 export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
   const { t } = useI18n()
   const [entries, setEntries] = useState<MeterEntry[]>([])
-  const [groups, setGroups] = useState<QuotaGroup[]>([])
+  const groups = useQuotaGroups()
+  const setGroups = setQuotaGroups
   const [formOpen, setFormOpen] = useState(false)
   const [name, setName] = useState('')
   const [apiKey, setApiKey] = useState('')
@@ -106,7 +90,7 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
         }
       }
     } catch {
-      setGroups([])
+      // Pertahankan data terakhir agar pill tidak ikut kosong.
     }
   }, [])
 

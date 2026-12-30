@@ -1,7 +1,7 @@
 {
   "name": "musecore",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "type": "module",
   "description": "Musecore \u2014 Muse account manager (Tauri)",
   "scripts": {

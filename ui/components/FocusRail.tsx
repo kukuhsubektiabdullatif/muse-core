@@ -3,19 +3,11 @@ import { invoke } from '@tauri-apps/api/core'
 import type { Account } from '../types'
 import { avatarColorHex, avatarImage, initialOf } from '../avatar'
 import { useI18n } from '../I18nContext'
+import { setQuotaGroups, useQuotaGroups, type QuotaGroup } from '../quotaGroups'
 
 // MuseRoom 0.4.0 "Satu Fokus": dock akun melayang di kolom kiri sempit,
 // topbar ramping (Menu, nama akun, chip status, Tidurkan/Bangunkan, pill
 // kuota), drawer menu dan popover kuota. Panel lama tetap dipakai ulang.
-
-interface QuotaGroup {
-  id: string
-  name: string
-  usedBytes: number
-  quotaBytes: number
-  periodEnd: string
-  officialOk: boolean
-}
 
 interface MeterEntry {
   label: string
@@ -100,14 +92,14 @@ export function FocusTopBar(p: TopBarProps): JSX.Element {
   const { t } = useI18n()
   const [menuOpen, setMenuOpen] = useState(false)
   const [quotaOpen, setQuotaOpen] = useState(false)
-  const [groups, setGroups] = useState<QuotaGroup[]>([])
+  const groups = useQuotaGroups()
   const [meter, setMeter] = useState<MeterEntry[]>([])
   const menuRef = useRef<HTMLDivElement>(null)
   const quotaRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const load = (): void => {
-      invoke<QuotaGroup[]>('quota_groups').then(setGroups).catch(() => undefined)
+      invoke<QuotaGroup[]>('quota_groups').then(setQuotaGroups).catch(() => undefined)
       invoke<MeterEntry[]>('quota_meter').then(setMeter).catch(() => undefined)
     }
     load()
