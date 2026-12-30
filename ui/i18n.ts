@@ -552,6 +552,10 @@ export type Dict = {
   quotaRekey: string
   quotaLastSynced: string
   quotaDegraded: string
+  quotaRename: string
+  quotaRenameSave: string
+  quotaRenameCancel: string
+  quotaRenameLabel: string
 }
 
 /** One skill inside a catalog group; `id` is the folder name in the repo. */
@@ -1178,6 +1182,10 @@ const id: Dict = {
   quotaRekey: 'Masukkan API key ulang',
   quotaLastSynced: 'terakhir disinkronkan',
   quotaDegraded: 'data terakhir, sinkronisasi gagal/basi',
+  quotaRename: 'Ganti nama',
+  quotaRenameSave: 'Simpan',
+  quotaRenameCancel: 'Batal',
+  quotaRenameLabel: 'Nama kelompok',
 }
 
 const en: Dict = {
@@ -1776,6 +1784,10 @@ const en: Dict = {
   quotaRekey: 'Re-enter API key',
   quotaLastSynced: 'last synced',
   quotaDegraded: 'last known data, sync failed/stale',
+  quotaRename: 'Rename',
+  quotaRenameSave: 'Save',
+  quotaRenameCancel: 'Cancel',
+  quotaRenameLabel: 'Group name',
 }
 
 

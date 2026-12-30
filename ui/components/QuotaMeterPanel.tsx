@@ -64,6 +64,8 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
   const [lockCandidates, setLockCandidates] = useState<Record<string, LockCandidate[]>>({})
   const [lockMsg, setLockMsg] = useState<Record<string, string>>({})
   const [rekeyKey, setRekeyKey] = useState<Record<string, string>>({})
+  const [renameId, setRenameId] = useState<string | null>(null)
+  const [renameName, setRenameName] = useState('')
   const [error, setError] = useState('')
   const autoRefreshed = useRef(false)
 
@@ -132,6 +134,20 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
     setBusy(id)
     try {
       setGroups(await invoke<QuotaGroup[]>('quota_group_remove', { id }))
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const renameGroup = async (id: string) => {
+    setBusy(`rename-${id}`)
+    setError('')
+    try {
+      // Store bersama: pill kuota ikut nama baru tanpa refresh.
+      setGroups(await invoke<QuotaGroup[]>('quota_group_rename', { id, name: renameName }))
+      setRenameId(null)
     } catch (e) {
       setError(String(e))
     } finally {
@@ -246,7 +262,32 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
         return (
           <article key={g.id} className="quota-group-card">
             <div className="quota-group-head">
-              <span className="quota-group-name">{g.name}</span>
+              {renameId === g.id ? (
+                <span className="quota-rename-row">
+                  <input
+                    value={renameName}
+                    autoFocus
+                    onChange={(ev) => setRenameName(ev.target.value)}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' && renameName.trim()) void renameGroup(g.id)
+                      if (ev.key === 'Escape') setRenameId(null)
+                    }}
+                    aria-label={t.quotaRenameLabel}
+                  />
+                  <button
+                    className="quota-ghost-btn"
+                    disabled={busy === `rename-${g.id}` || !renameName.trim()}
+                    onClick={() => void renameGroup(g.id)}
+                  >
+                    {t.quotaRenameSave}
+                  </button>
+                  <button className="quota-ghost-btn" onClick={() => setRenameId(null)}>
+                    {t.quotaRenameCancel}
+                  </button>
+                </span>
+              ) : (
+                <span className="quota-group-name">{g.name}</span>
+              )}
               {readable ? (
                 <span className={`quota-group-remaining${warn ? ' is-warn' : ''}`}>
                   sisa {fmt(Math.max(0, g.quotaBytes - g.usedBytes))}
@@ -357,6 +398,16 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
               </div>
             ))}
             <div className="quota-group-tools">
+              <button
+                className="quota-ghost-btn"
+                disabled={busy === g.id}
+                onClick={() => {
+                  setRenameId(g.id)
+                  setRenameName(g.name)
+                }}
+              >
+                {t.quotaRename}
+              </button>
               <button
                 className="quota-ghost-btn"
                 disabled={busy === g.id}

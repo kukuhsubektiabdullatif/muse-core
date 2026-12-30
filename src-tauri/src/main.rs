@@ -1864,6 +1864,11 @@ async fn quota_group_rekey(
 }
 
 #[tauri::command]
+fn quota_group_rename(id: String, name: String) -> Result<Vec<quota_groups::GroupView>, String> {
+    quota_groups::rename(&id, &name)
+}
+
+#[tauri::command]
 fn quota_group_remove(app: AppHandle, id: String) -> Vec<quota_groups::GroupView> {
     {
         let proxies = app.state::<Proxies>();
@@ -3063,6 +3068,7 @@ fn main() {
             quota_group_add,
             quota_group_refresh,
             quota_group_remove,
+            quota_group_rename,
             quota_group_rekey,
             quota_group_lock_account,
             accounts_close,

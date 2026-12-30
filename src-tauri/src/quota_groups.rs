@@ -589,6 +589,27 @@ pub fn mark_error(id: &str, error: String) -> Vec<GroupView> {
     s.groups.iter().map(view).collect()
 }
 
+/// Ganti nama kelompok saja: API key, proxy, dan akun tidak disentuh.
+pub fn rename(id: &str, name: &str) -> Result<Vec<GroupView>, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("nama kelompok tidak boleh kosong".into());
+    }
+    check_duplicate(name, "", Some(id))?;
+    let mut s = store().lock().expect("quota groups poisoned");
+    let Some(g) = s.groups.iter_mut().find(|g| g.id == id) else {
+        return Err("kelompok tidak ditemukan".into());
+    };
+    let old = std::mem::replace(&mut g.name, name.to_string());
+    if let Err(e) = save_result(&s) {
+        if let Some(g) = s.groups.iter_mut().find(|g| g.id == id) {
+            g.name = old;
+        }
+        return Err(e);
+    }
+    Ok(s.groups.iter().map(view).collect())
+}
+
 pub fn remove(id: &str) -> Vec<GroupView> {
     let mut s = store().lock().expect("quota groups poisoned");
     s.groups.retain(|g| g.id != id);
@@ -1111,6 +1132,27 @@ mod tests {
         }
         assert_eq!(list().len(), before);
         assert!(!list().iter().any(|g| g.name == "RollbackTest"));
+    }
+
+    #[test]
+    fn rename_kelompok_validasi_dan_persisten_di_store() {
+        {
+            let mut s = store().lock().expect("quota groups poisoned");
+            s.groups.retain(|g| g.id != "grp-rename-test");
+            s.groups.push(GroupStored {
+                id: "grp-rename-test".into(),
+                name: "pejuang caun".into(),
+                ..GroupStored::default()
+            });
+        }
+        assert!(rename("grp-rename-test", "  ").is_err());
+        assert!(rename("tidak-ada", "x").is_err());
+        let views = rename("grp-rename-test", " pejuang cuan ").unwrap();
+        assert!(views.iter().any(|g| g.id == "grp-rename-test" && g.name == "pejuang cuan"));
+        {
+            let mut s = store().lock().expect("quota groups poisoned");
+            s.groups.retain(|g| g.id != "grp-rename-test");
+        }
     }
 
     #[test]
