@@ -528,6 +528,18 @@ export type Dict = {
   skillSendDisabledAsleep: string
   skillSendDisabledNotLoggedIn: string
   skillSendFail: string
+  // Kelompok kuota Webshare (fork 0.5.0)
+  quotaLockAccount: string
+  quotaLockPickAccount: string
+  quotaLockDone: (account: string, proxy: string) => string
+  quotaLockAllUsed: string
+  quotaLockOverwrite: string
+  quotaLockShare: string
+  quotaLockFailed: (reason: string) => string
+  quotaNeedsKey: string
+  quotaRekey: string
+  quotaLastSynced: string
+  quotaDegraded: string
 }
 
 /** One skill inside a catalog group; `id` is the folder name in the repo. */
@@ -1131,6 +1143,17 @@ const id: Dict = {
   skillSendDisabledAsleep: 'Akun sedang tidur',
   skillSendDisabledNotLoggedIn: 'Belum login',
   skillSendFail: 'Gagal menempel ke kotak chat Muse. Pastikan tab akun sudah terbuka di muse.ai.',
+  quotaLockAccount: 'Kunci akun ke kelompok ini',
+  quotaLockPickAccount: 'Pilih akun',
+  quotaLockDone: (account, proxy) => `${account} terkunci ke proxy ${proxy}.`,
+  quotaLockAllUsed: 'Semua proxy kelompok ini sudah terpakai. Pilih proxy, lalu timpa kunci akun lain atau pakai bersama:',
+  quotaLockOverwrite: 'Timpa',
+  quotaLockShare: 'Pakai bersama',
+  quotaLockFailed: (reason) => `Gagal mengunci akun (${reason}).`,
+  quotaNeedsKey: 'API key kelompok ini perlu dimasukkan ulang.',
+  quotaRekey: 'Masukkan API key ulang',
+  quotaLastSynced: 'terakhir disinkronkan',
+  quotaDegraded: 'data terakhir, sinkronisasi gagal/basi',
 }
 
 const en: Dict = {
@@ -1706,6 +1729,17 @@ const en: Dict = {
   skillSendDisabledAsleep: 'Account is asleep',
   skillSendDisabledNotLoggedIn: 'Not logged in',
   skillSendFail: 'Failed to paste into the Muse chat box. Make sure the account tab is open on muse.ai.',
+  quotaLockAccount: 'Lock account to this group',
+  quotaLockPickAccount: 'Pick account',
+  quotaLockDone: (account, proxy) => `${account} locked to proxy ${proxy}.`,
+  quotaLockAllUsed: 'Every proxy in this group is in use. Pick a proxy, then overwrite the other account lock or share it:',
+  quotaLockOverwrite: 'Overwrite',
+  quotaLockShare: 'Share',
+  quotaLockFailed: (reason) => `Failed to lock account (${reason}).`,
+  quotaNeedsKey: 'This group API key needs to be entered again.',
+  quotaRekey: 'Re-enter API key',
+  quotaLastSynced: 'last synced',
+  quotaDegraded: 'last known data, sync failed/stale',
 }
 
 

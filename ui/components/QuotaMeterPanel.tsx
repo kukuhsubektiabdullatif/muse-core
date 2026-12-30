@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { useI18n } from '../I18nContext'
 
 // Fork addition: kelompok kuota Webshare. Satu kelompok = satu akun
 // Webshare = satu API key = satu jatah (mis. 1 GB/10 proxy). Angka resmi
@@ -31,11 +32,29 @@ interface QuotaGroup {
   stale: boolean
   lastError: string
   officialOk: boolean
+  needsKey: boolean
+  degraded: boolean
+  nextRetryUnix: number
+}
+
+interface LockCandidate {
+  proxyId: string
+  host: string
+  port: number
+  lockAt: string | null
+  dipakaiOleh: string[]
+}
+
+interface LockResult {
+  ok: boolean
+  reason?: string
+  candidates?: LockCandidate[]
+  proxy?: { host: string; port: number }
 }
 
 type Props = {
   accounts?: { id: string; label: string; proxyId: string | null }[]
-  proxies?: { id: string; host: string }[]
+  proxies?: { id: string; host: string; groupId?: string | null }[]
 }
 
 function fmt(bytes: number): string {
@@ -50,12 +69,17 @@ function fmtDate(raw: string): string {
 }
 
 export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
+  const { t } = useI18n()
   const [entries, setEntries] = useState<MeterEntry[]>([])
   const [groups, setGroups] = useState<QuotaGroup[]>([])
   const [formOpen, setFormOpen] = useState(false)
   const [name, setName] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
+  const [lockAccount, setLockAccount] = useState<Record<string, string>>({})
+  const [lockCandidates, setLockCandidates] = useState<Record<string, LockCandidate[]>>({})
+  const [lockMsg, setLockMsg] = useState<Record<string, string>>({})
+  const [rekeyKey, setRekeyKey] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const autoRefreshed = useRef(false)
 
@@ -75,7 +99,7 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
         const stale = list.filter((g) => g.stale)
         for (const g of stale) {
           try {
-            setGroups(await invoke<QuotaGroup[]>('quota_group_refresh', { id: g.id }))
+            setGroups(await invoke<QuotaGroup[]>('quota_group_refresh', { id: g.id, force: false }))
           } catch {
             // Data lama tetap tampil dengan tanda basi.
           }
@@ -112,7 +136,7 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
     setBusy(id)
     setError('')
     try {
-      setGroups(await invoke<QuotaGroup[]>('quota_group_refresh', { id }))
+      setGroups(await invoke<QuotaGroup[]>('quota_group_refresh', { id, force: true }))
     } catch (e) {
       setError(String(e))
     } finally {
@@ -131,6 +155,52 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
     }
   }
 
+  const lockToGroup = async (groupId: string, mode: string, proxyId?: string) => {
+    const accountId = lockAccount[groupId] || accounts[0]?.id
+    if (!accountId) return
+    setBusy(`lock-${groupId}`)
+    try {
+      const result = await invoke<LockResult>('quota_group_lock_account', {
+        groupId,
+        accountId,
+        mode,
+        proxyId: proxyId ?? null,
+      })
+      if (result.ok && result.proxy) {
+        const label = accounts.find((a) => a.id === accountId)?.label ?? accountId
+        setLockMsg((m) => ({
+          ...m,
+          [groupId]: t.quotaLockDone(label, `${result.proxy!.host}:${result.proxy!.port}`),
+        }))
+        setLockCandidates((c) => ({ ...c, [groupId]: [] }))
+      } else if (result.reason === 'all-used' && result.candidates) {
+        setLockCandidates((c) => ({ ...c, [groupId]: result.candidates! }))
+        setLockMsg((m) => ({ ...m, [groupId]: t.quotaLockAllUsed }))
+      } else {
+        setLockMsg((m) => ({ ...m, [groupId]: t.quotaLockFailed(result.reason ?? 'error') }))
+      }
+    } catch (e) {
+      setLockMsg((m) => ({ ...m, [groupId]: String(e) }))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const rekeyGroup = async (id: string) => {
+    setBusy(`rekey-${id}`)
+    setError('')
+    try {
+      setGroups(
+        await invoke<QuotaGroup[]>('quota_group_rekey', { id, apiKey: rekeyKey[id] ?? '' }),
+      )
+      setRekeyKey((k) => ({ ...k, [id]: '' }))
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const localOf = (accountId: string) => {
     const e = entries.find((x) => x.label === accountId)
     return e ? e.cycleUp + e.cycleDown : 0
@@ -139,13 +209,17 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
     const e = entries.find((x) => x.label === accountId)
     return e ? e.todayUp + e.todayDown : 0
   }
-  const hostOf = (proxyId: string | null) =>
-    proxyId ? proxies.find((p) => p.id === proxyId)?.host ?? '' : ''
+  const proxyOf = (proxyId: string | null) =>
+    proxyId ? proxies.find((p) => p.id === proxyId) : undefined
 
   const grouped = new Set<string>()
   const groupAccounts = groups.map((g) => {
     const hosts = new Set(g.hosts)
-    const members = accounts.filter((a) => hosts.has(hostOf(a.proxyId)))
+    const members = accounts.filter((a) => {
+      const proxy = proxyOf(a.proxyId)
+      if (!proxy) return false
+      return proxy.groupId ? proxy.groupId === g.id : hosts.has(proxy.host)
+    })
     members.forEach((a) => grouped.add(a.id))
     return members
   })
@@ -217,9 +291,12 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
               {g.periodEnd && <>reset {fmtDate(g.periodEnd)} · </>}
               {g.hosts.length} proxy · lokal {fmt(localGroup)}
               {g.updatedAtUnix > 0 && (
-                <> · {new Date(g.updatedAtUnix * 1000).toLocaleString('id-ID')}</>
+                <>
+                  {' '}
+                  · {t.quotaLastSynced} {new Date(g.updatedAtUnix * 1000).toLocaleString('id-ID')}
+                </>
               )}
-              {g.stale && ' · basi'}
+              {g.degraded && <> · {t.quotaDegraded}</>}
             </p>
             {pct !== null && pct >= 95 && (
               <p className="quota-note quota-note-warn">Kuota kelompok ini hampir habis.</p>
@@ -230,6 +307,71 @@ export function QuotaMeterPanel({ accounts = [], proxies = [] }: Props) {
             ) : (
               <p className="quota-group-meta">Belum ada akun Muse di kelompok ini.</p>
             )}
+            {g.needsKey && (
+              <div className="quota-add-form">
+                <span className="quota-note quota-note-warn">{t.quotaNeedsKey}</span>
+                <input
+                  value={rekeyKey[g.id] ?? ''}
+                  onChange={(ev) => setRekeyKey((k) => ({ ...k, [g.id]: ev.target.value }))}
+                  placeholder="API key Webshare"
+                  type="password"
+                  aria-label="API key Webshare"
+                />
+                <button
+                  className="quota-add-btn is-primary"
+                  disabled={busy === `rekey-${g.id}` || !(rekeyKey[g.id] ?? '').trim()}
+                  onClick={() => void rekeyGroup(g.id)}
+                >
+                  {t.quotaRekey}
+                </button>
+              </div>
+            )}
+            {accounts.length > 0 && (
+              <div className="quota-lock-row">
+                <select
+                  value={lockAccount[g.id] || accounts[0].id}
+                  onChange={(ev) =>
+                    setLockAccount((m) => ({ ...m, [g.id]: ev.target.value }))
+                  }
+                  aria-label={t.quotaLockPickAccount}
+                >
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="quota-ghost-btn"
+                  disabled={busy === `lock-${g.id}`}
+                  onClick={() => void lockToGroup(g.id, 'auto')}
+                >
+                  {t.quotaLockAccount}
+                </button>
+              </div>
+            )}
+            {lockMsg[g.id] && <p className="quota-note">{lockMsg[g.id]}</p>}
+            {(lockCandidates[g.id] ?? []).map((c) => (
+              <div key={c.proxyId} className="quota-lock-row">
+                <span className="quota-group-meta">
+                  {c.host}:{c.port}
+                </span>
+                <button
+                  className="quota-ghost-btn is-danger"
+                  disabled={busy === `lock-${g.id}`}
+                  onClick={() => void lockToGroup(g.id, 'overwrite', c.proxyId)}
+                >
+                  {t.quotaLockOverwrite}
+                </button>
+                <button
+                  className="quota-ghost-btn"
+                  disabled={busy === `lock-${g.id}`}
+                  onClick={() => void lockToGroup(g.id, 'share', c.proxyId)}
+                >
+                  {t.quotaLockShare}
+                </button>
+              </div>
+            ))}
             <div className="quota-group-tools">
               <button
                 className="quota-ghost-btn"

@@ -234,6 +234,10 @@ export type ProxyEntryView = {
   berKredensial?: boolean
   /** ISO country of the verified exit (last probe) or the tag; default timezone source. */
   negaraLokasi?: string
+  /** Kelompok kuota pemilik entri (fork); null = entri manual. */
+  groupId?: string | null
+  /** Entri kelompok tidak lagi ada di daftar Webshare terakhir. */
+  groupStale?: boolean
 }
 
 /** Fields the pool table may edit; omitted fields stay as they are. */

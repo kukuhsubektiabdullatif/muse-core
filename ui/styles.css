@@ -4091,6 +4091,8 @@ html.views-hidden .slot-panel {
 .quota-add-btn.is-primary { width:auto; border-style:solid; border-color:transparent; background:var(--accent); color:var(--accent-contrast); }
 .quota-add-btn.is-primary:disabled { opacity:0.5; cursor:default; }
 .quota-add-form { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.quota-lock-row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:6px; }
+.quota-lock-row select { background:var(--input-bg); color:var(--text); border:1px solid var(--sidebar-border); border-radius:6px; padding:4px 6px; font-size:12px; }
 .quota-add-form input { background:var(--input-bg); color:var(--text); border:1px solid var(--sidebar-border); border-radius:6px; padding:6px 8px; font-size:12.5px; }
 
 /* ---------- MuseRoom Satu Fokus (0.4.0) ---------- */

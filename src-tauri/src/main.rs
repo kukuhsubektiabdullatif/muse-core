@@ -1754,23 +1754,210 @@ fn quota_groups() -> Vec<quota_groups::GroupView> {
     quota_groups::list()
 }
 
+fn emit_pool(app: &AppHandle) {
+    let proxies = app.state::<Proxies>();
+    let pool = proxies.0.lock().expect("proxy store poisoned");
+    for view in pool.list_view() {
+        let _ = app.emit("pool:entry-changed", view);
+    }
+}
+
+/// Sinkron proxy kelompok ke pool; konflik/gagal dicatat ke kelompok,
+/// data resmi terakhir tetap tampil (degraded).
+fn sync_group_pool(
+    app: &AppHandle,
+    sync: Option<(String, Vec<proxies::GroupProxyInput>)>,
+    groups: Vec<quota_groups::GroupView>,
+) -> Vec<quota_groups::GroupView> {
+    let Some((group_id, inputs)) = sync else {
+        return groups;
+    };
+    let result = {
+        let proxies = app.state::<Proxies>();
+        let mut pool = proxies.0.lock().expect("proxy store poisoned");
+        pool.apply_group_import(&group_id, &inputs)
+    };
+    match result {
+        Ok(_) => {
+            emit_pool(app);
+            groups
+        }
+        Err(e) => quota_groups::mark_error(&group_id, format!("sinkron proxy kelompok gagal: {e}")),
+    }
+}
+
+/// Tambah kelompok transaksional: fetch+validasi semua data dulu, impor
+/// 10 proxy ke pool (adopsi entri manual), baru simpan kelompok. Gagal di
+/// tahap mana pun = tidak ada yang tersimpan (pool di-rollback).
 #[tauri::command]
-async fn quota_group_add(name: String, api_key: String) -> Result<Vec<quota_groups::GroupView>, String> {
-    tokio::task::spawn_blocking(move || quota_groups::add(&name, &api_key))
+async fn quota_group_add(
+    app: AppHandle,
+    name: String,
+    api_key: String,
+) -> Result<Vec<quota_groups::GroupView>, String> {
+    let prepared = tokio::task::spawn_blocking(move || quota_groups::prepare_add(&name, &api_key))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    let group_id = prepared.group_id().to_string();
+    let snapshot = {
+        let proxies = app.state::<Proxies>();
+        let mut pool = proxies.0.lock().expect("proxy store poisoned");
+        let snapshot = pool.snapshot_entries();
+        if let Err(e) = pool.apply_group_import(&group_id, &prepared.proxies) {
+            let _ = pool.restore_entries(snapshot);
+            return Err(e);
+        }
+        snapshot
+    };
+    match quota_groups::commit_add(prepared) {
+        Ok(groups) => {
+            emit_pool(&app);
+            Ok(groups)
+        }
+        Err(e) => {
+            let proxies = app.state::<Proxies>();
+            let mut pool = proxies.0.lock().expect("proxy store poisoned");
+            let _ = pool.restore_entries(snapshot);
+            Err(e)
+        }
+    }
 }
 
 #[tauri::command]
-async fn quota_group_refresh(id: String) -> Result<Vec<quota_groups::GroupView>, String> {
-    tokio::task::spawn_blocking(move || quota_groups::refresh(&id))
+async fn quota_group_refresh(
+    app: AppHandle,
+    id: String,
+    force: Option<bool>,
+) -> Result<Vec<quota_groups::GroupView>, String> {
+    let outcome = tokio::task::spawn_blocking(move || quota_groups::refresh(&id, force.unwrap_or(true)))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    Ok(sync_group_pool(&app, outcome.sync, outcome.groups))
 }
 
 #[tauri::command]
-fn quota_group_remove(id: String) -> Vec<quota_groups::GroupView> {
+async fn quota_group_rekey(
+    app: AppHandle,
+    id: String,
+    api_key: String,
+) -> Result<Vec<quota_groups::GroupView>, String> {
+    let outcome = tokio::task::spawn_blocking(move || quota_groups::rekey(&id, &api_key))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(sync_group_pool(&app, outcome.sync, outcome.groups))
+}
+
+#[tauri::command]
+fn quota_group_remove(app: AppHandle, id: String) -> Vec<quota_groups::GroupView> {
+    {
+        let proxies = app.state::<Proxies>();
+        let mut pool = proxies.0.lock().expect("proxy store poisoned");
+        let _ = pool.clear_group(&id);
+    }
+    emit_pool(&app);
     quota_groups::remove(&id)
+}
+
+/// Kunci akun ke kelompok ini sekali klik: pilih proxy kosong otomatis dan
+/// tampilkan yang terpilih. Semua terpakai = kembalikan kandidat agar UI
+/// meminta pilihan eksplisit (timpa/pakai bersama), tidak menimpa diam-diam.
+/// `mode`: "auto" | "overwrite" | "share" (dua terakhir wajib proxy_id).
+#[tauri::command]
+async fn quota_group_lock_account(
+    app: AppHandle,
+    group_id: String,
+    account_id: String,
+    mode: String,
+    proxy_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let entries = {
+        let proxies = app.state::<Proxies>();
+        let pool = proxies.0.lock().expect("proxy store poisoned");
+        pool.group_entries(&group_id)
+            .into_iter()
+            .filter(|e| !e.group_stale)
+            .collect::<Vec<_>>()
+    };
+    if entries.is_empty() {
+        return Ok(serde_json::json!({ "ok": false, "reason": "no-proxy" }));
+    }
+    let describe = |e: &proxies::ProxyEntry| {
+        serde_json::json!({
+            "proxyId": e.id, "host": e.host, "port": e.port,
+            "lockAt": e.lock_at, "dipakaiOleh": e.dipakai_oleh,
+        })
+    };
+    match mode.as_str() {
+        "auto" => {
+            let free = {
+                let proxies = app.state::<Proxies>();
+                let pool = proxies.0.lock().expect("proxy store poisoned");
+                entries
+                    .iter()
+                    .find(|e| pool.available_for(&e.id, &account_id))
+                    .cloned()
+            };
+            let Some(entry) = free else {
+                return Ok(serde_json::json!({
+                    "ok": false, "reason": "all-used",
+                    "candidates": entries.iter().map(describe).collect::<Vec<_>>(),
+                }));
+            };
+            let mut result =
+                accounts_change_proxy(app.clone(), account_id, Some(entry.id.clone()), true).await?;
+            if let Some(obj) = result.as_object_mut() {
+                obj.insert("proxy".into(), describe(&entry));
+            }
+            Ok(result)
+        }
+        "overwrite" | "share" => {
+            let Some(proxy_id) = proxy_id else {
+                return Ok(serde_json::json!({ "ok": false, "reason": "missing-proxy" }));
+            };
+            let Some(entry) = entries.iter().find(|e| e.id == proxy_id).cloned() else {
+                return Ok(serde_json::json!({ "ok": false, "reason": "missing-proxy" }));
+            };
+            let released = {
+                let proxies = app.state::<Proxies>();
+                let mut pool = proxies.0.lock().expect("proxy store poisoned");
+                pool.release_entry_others(&proxy_id, &account_id)
+                    .map_err(|e| e.to_string())?
+            };
+            if mode == "overwrite" {
+                // Akun lain kehilangan proxy ini secara eksplisit.
+                let accounts = app.state::<Accounts>();
+                let mut store = accounts.0.lock().expect("account store poisoned");
+                for other in &released {
+                    if store.get(other).is_some_and(|a| a.proxy_id.as_deref() == Some(&proxy_id)) {
+                        let _ = store.update(
+                            other,
+                            AccountPatch { proxy_id: Some(None), ..Default::default() },
+                        );
+                    }
+                }
+                drop(store);
+                notify_list_changed(&app);
+            }
+            let mut result =
+                accounts_change_proxy(app.clone(), account_id, Some(proxy_id.clone()), true).await?;
+            let ok = result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            if mode == "share" {
+                // Kembalikan pemakai lain apa pun hasilnya: pakai bersama
+                // tidak mencabut proxy dari akun lain.
+                let proxies = app.state::<Proxies>();
+                let mut pool = proxies.0.lock().expect("proxy store poisoned");
+                let _ = pool.restore_entry_sharers(&proxy_id, &released);
+                drop(pool);
+                emit_pool(&app);
+            }
+            if let Some(obj) = result.as_object_mut() {
+                obj.insert("proxy".into(), describe(&entry));
+                obj.insert("shared".into(), serde_json::json!(mode == "share" && ok));
+            }
+            Ok(result)
+        }
+        _ => Ok(serde_json::json!({ "ok": false, "reason": "bad-mode" })),
+    }
 }
 
 fn app_data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -2860,6 +3047,8 @@ fn main() {
             quota_group_add,
             quota_group_refresh,
             quota_group_remove,
+            quota_group_rekey,
+            quota_group_lock_account,
             accounts_close,
             accounts_connect,
             accounts_cancel,

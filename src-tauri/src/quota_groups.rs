@@ -7,6 +7,7 @@
 //! dari API Webshare saat kelompok ditambah/di-refresh; kegagalan API
 //! mempertahankan data lama dengan tanda basi + pesan error terakhir.
 
+use crate::proxies::GroupProxyInput;
 use crate::secrets;
 use crate::webshare;
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,7 @@ const STATS_URL: &str = "https://proxy.webshare.io/api/v2/stats/aggregate/";
 /// di objek plan dari endpoint ini.
 const PLAN_DETAIL_URL: &str = "https://proxy.webshare.io/api/v2/subscription/plan/";
 const PLAN_LIST_URL: &str = "https://proxy.webshare.io/api/v2/subscription/plan/";
+const CONFIG_URL: &str = "https://proxy.webshare.io/api/v2/proxy/config/status/";
 /// Data resmi dianggap basi sesudah 30 menit.
 pub const STALE_SECS: u64 = 30 * 60;
 
@@ -31,8 +33,20 @@ pub const STALE_SECS: u64 = 30 * 60;
 struct GroupStored {
     id: String,
     name: String,
-    /// API key terenkripsi (`enc:<base64>` DPAPI / `plain:` fallback).
-    sealed_key: String,
+    /// API key terenkripsi DPAPI (`enc:<base64>`; `plain:` fallback lama).
+    #[serde(alias = "sealedKey")]
+    dpapi_blob: String,
+    /// SHA-256 API key (hex) untuk deteksi duplikat; bukan key-nya.
+    #[serde(default)]
+    api_key_hash: String,
+    /// DPAPI gagal didekripsi: kelompok perlu API key dimasukkan ulang.
+    #[serde(default)]
+    needs_key: bool,
+    /// Kegagalan refresh berturut (backoff sinkronisasi).
+    #[serde(default)]
+    fail_count: u32,
+    #[serde(default)]
+    next_retry_unix: u64,
     #[serde(default)]
     hosts: Vec<String>,
     #[serde(default)]
@@ -72,6 +86,10 @@ pub struct GroupView {
     pub stale: bool,
     pub last_error: String,
     pub official_ok: bool,
+    pub needs_key: bool,
+    /// Data terakhir tampil tapi sinkronisasi gagal/basi.
+    pub degraded: bool,
+    pub next_retry_unix: u64,
 }
 
 struct Store {
@@ -97,11 +115,18 @@ pub fn init(data_dir: &std::path::Path) {
 }
 
 fn save(s: &Store) {
-    if let Some(file) = &s.file {
-        if let Ok(text) = serde_json::to_string_pretty(&s.groups) {
-            let _ = std::fs::write(file, text);
-        }
-    }
+    let _ = save_result(s);
+}
+
+fn save_result(s: &Store) -> Result<(), String> {
+    let Some(file) = &s.file else {
+        return Ok(());
+    };
+    let text = serde_json::to_string_pretty(&s.groups)
+        .map_err(|e| format!("gagal menyimpan kelompok kuota: {e}"))?;
+    let tmp = file.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("gagal menyimpan kelompok kuota: {e}"))?;
+    std::fs::rename(&tmp, file).map_err(|e| format!("gagal menyimpan kelompok kuota: {e}"))
 }
 
 fn now_unix() -> u64 {
@@ -122,6 +147,12 @@ fn view(g: &GroupStored) -> GroupView {
         stale: g.updated_at_unix == 0 || now_unix().saturating_sub(g.updated_at_unix) > STALE_SECS,
         last_error: g.last_error.clone(),
         official_ok: g.official_ok,
+        needs_key: g.needs_key,
+        degraded: g.needs_key
+            || !g.last_error.is_empty()
+            || g.updated_at_unix == 0
+            || now_unix().saturating_sub(g.updated_at_unix) > STALE_SECS,
+        next_retry_unix: g.next_retry_unix,
     }
 }
 
@@ -143,6 +174,7 @@ fn validate_key(key: &str) -> Result<&str, String> {
 /// Hasil pengambilan data resmi satu kelompok.
 struct Official {
     hosts: Vec<String>,
+    proxies: Vec<GroupProxyInput>,
     used_bytes: Option<u64>,
     quota_bytes: u64,
     projected: bool,
@@ -160,13 +192,32 @@ fn get_ok(url: &str, key: &str) -> Result<String, String> {
     Ok(reply.body)
 }
 
-/// Ambil host + plan + pemakaian resmi. Daftar proxy wajib berhasil (sekalian
-/// memvalidasi API key); subscription/stats gagal = data sebagian + error.
-fn fetch_official(key: &str) -> Result<Official, String> {
+/// Ambil host + plan + pemakaian resmi. `strict` (tambah kelompok baru):
+/// semua tahap wajib berhasil, gagal = error dan tidak ada yang tersimpan.
+/// Refresh (tidak strict): daftar proxy wajib, sisanya data sebagian.
+fn fetch_official(key: &str, strict: bool) -> Result<Official, String> {
     let list_body = get_ok(LIST_URL, key)?;
     let hosts = parse_hosts(&list_body);
+    let mut proxies = parse_group_proxies(&list_body, None);
+    if proxies.iter().any(|p| p.user.is_empty() || p.pass.is_empty()) {
+        // Kredensial bersama plan mengisi entri yang kosong.
+        if let Ok(config_body) = get_ok(CONFIG_URL, key) {
+            proxies = parse_group_proxies(&list_body, Some(&config_body));
+        }
+    }
+    if strict {
+        if proxies.is_empty() {
+            return Err("daftar proxy Webshare kosong, kelompok tidak dibuat".into());
+        }
+        if proxies.iter().any(|p| p.user.is_empty() || p.pass.is_empty() || p.port == 0) {
+            return Err(
+                "kredensial proxy Webshare tidak lengkap, kelompok tidak dibuat".into(),
+            );
+        }
+    }
     let mut official = Official {
         hosts,
+        proxies,
         used_bytes: None,
         quota_bytes: 0,
         projected: false,
@@ -177,6 +228,9 @@ fn fetch_official(key: &str) -> Result<Official, String> {
     let parsed = match get_ok(SUBSCRIPTION_URL, key).and_then(|b| parse_plans_diag(&b)) {
         Ok(parsed) => parsed,
         Err(e) => {
+            if strict {
+                return Err(format!("gagal membaca paket Webshare: {e}"));
+            }
             official.soft_error = format!("gagal membaca paket Webshare: {e}");
             return Ok(official);
         }
@@ -206,24 +260,28 @@ fn fetch_official(key: &str) -> Result<Official, String> {
                     official.period_end = plan.period_end.clone();
                 }
                 if official.quota_bytes == 0 {
-                    // Stats terbaca tapi batas kuota tidak: jangan senyap,
-                    // UI akan menampilkan "belum terbaca" tanpa sebab.
-                    official.soft_error = format!(
+                    let msg = format!(
                         "pemakaian resmi terbaca, tapi batas kuota plan tidak ditemukan \
                          (dicari bandwidth_limit di detail plan; {plan_diag}; \
                          kunci tingkat atas subscription: {}; kunci objek terdalam: {})",
                         parsed.top_keys, parsed.deepest_keys
                     );
+                    if strict {
+                        return Err(msg);
+                    }
+                    official.soft_error = msg;
                 }
                 return Ok(official);
             }
             Err(e) => last_err = e,
         }
     }
+    if strict {
+        return Err(format!("gagal membaca pemakaian Webshare: {last_err}"));
+    }
     official.soft_error = format!("gagal membaca pemakaian Webshare: {last_err}");
     Ok(official)
 }
-
 
 fn plan_detail_url(plan_id: &str) -> String {
     format!("{PLAN_DETAIL_URL}{}/", encode_query(plan_id))
@@ -322,73 +380,213 @@ fn apply(g: &mut GroupStored, official: Official) {
     g.period_end = official.period_end;
     g.updated_at_unix = now_unix();
     g.last_error = official.soft_error;
+    if g.last_error.is_empty() {
+        g.fail_count = 0;
+        g.next_retry_unix = 0;
+    }
+    g.needs_key = false;
 }
 
-/// Tambah kelompok baru. Blocking (jalankan di blocking task).
-pub fn add(name: &str, api_key: &str) -> Result<Vec<GroupView>, String> {
+/// Backoff sinkronisasi: 1, 2, 4, ... maks 30 menit.
+fn backoff_secs(fail_count: u32) -> u64 {
+    let shift = fail_count.saturating_sub(1).min(5);
+    (60u64 << shift).min(30 * 60)
+}
+
+fn mark_failure(g: &mut GroupStored, error: String) {
+    g.fail_count = g.fail_count.saturating_add(1);
+    g.next_retry_unix = now_unix() + backoff_secs(g.fail_count);
+    g.last_error = error;
+}
+
+/// Kelompok siap commit: data resmi + proxy sudah ter-fetch dan tervalidasi
+/// di memori, belum ada yang tersimpan (transaksi all-or-nothing).
+pub struct PreparedAdd {
+    group: GroupStored,
+    pub proxies: Vec<GroupProxyInput>,
+}
+
+impl PreparedAdd {
+    pub fn group_id(&self) -> &str {
+        &self.group.id
+    }
+}
+
+/// Hash kelompok lama yang belum punya api_key_hash: turunkan dari blob
+/// bila masih bisa dibuka, agar duplikat key tetap terdeteksi.
+fn stored_hash(g: &GroupStored) -> String {
+    if !g.api_key_hash.is_empty() {
+        return g.api_key_hash.clone();
+    }
+    secrets::unseal(&g.dpapi_blob).map(|k| sha256_hex(k.as_bytes())).unwrap_or_default()
+}
+
+fn check_duplicate(name: &str, hash: &str, except_id: Option<&str>) -> Result<(), String> {
+    let s = store().lock().expect("quota groups poisoned");
+    for g in &s.groups {
+        if Some(g.id.as_str()) == except_id {
+            continue;
+        }
+        if g.name.eq_ignore_ascii_case(name) {
+            return Err(format!("kelompok \"{name}\" sudah ada"));
+        }
+        if !hash.is_empty() && stored_hash(g) == hash {
+            return Err(format!(
+                "API key ini sudah terhubung ke kelompok \"{}\"; satu akun Webshare tidak dibuatkan kelompok kedua agar kuotanya tidak dihitung dobel",
+                g.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Tahap 1 tambah kelompok (blocking): validasi + fetch semua data resmi.
+/// Gagal di tahap ini = tidak ada yang tersimpan, key tidak masuk DPAPI.
+pub fn prepare_add(name: &str, api_key: &str) -> Result<PreparedAdd, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("nama kelompok wajib diisi".into());
     }
     let key = validate_key(api_key)?;
-    {
-        let s = store().lock().expect("quota groups poisoned");
-        if s.groups.iter().any(|g| g.name.eq_ignore_ascii_case(name)) {
-            return Err(format!("kelompok \"{name}\" sudah ada"));
-        }
-    }
-    let official = fetch_official(key)?;
-    let sealed_key = secrets::seal(key).ok_or("gagal menyimpan API key Webshare")?;
+    let hash = sha256_hex(key.as_bytes());
+    check_duplicate(name, &hash, None)?;
+    let official = fetch_official(key, true)?;
+    let proxies = official.proxies.clone();
+    let dpapi_blob = secrets::seal(key).ok_or("gagal menyimpan API key Webshare")?;
     let mut group = GroupStored {
         id: format!("grp-{}", now_unix()),
         name: name.to_string(),
-        sealed_key,
+        dpapi_blob,
+        api_key_hash: hash,
         ..GroupStored::default()
     };
     apply(&mut group, official);
+    Ok(PreparedAdd { group, proxies })
+}
+
+/// Tahap 2: simpan kelompok sesudah impor pool berhasil. Gagal simpan =
+/// kelompok tidak jadi (pemanggil me-rollback pool).
+pub fn commit_add(mut prepared: PreparedAdd) -> Result<Vec<GroupView>, String> {
+    check_duplicate(&prepared.group.name, &prepared.group.api_key_hash, None)?;
     let mut s = store().lock().expect("quota groups poisoned");
-    // Id unik walau dua kelompok ditambah di detik yang sama.
     let mut n = 1;
-    while s.groups.iter().any(|g| g.id == group.id) {
+    while s.groups.iter().any(|g| g.id == prepared.group.id) {
         n += 1;
-        group.id = format!("grp-{}-{n}", now_unix());
+        prepared.group.id = format!("grp-{}-{n}", now_unix());
     }
-    s.groups.push(group);
-    save(&s);
+    s.groups.push(prepared.group);
+    if let Err(e) = save_result(&s) {
+        s.groups.pop();
+        return Err(e);
+    }
     Ok(s.groups.iter().map(view).collect())
 }
 
+/// Hasil refresh: tampilan kelompok + proxy segar untuk sinkron pool
+/// (None bila daftar proxy gagal diambil: pool tidak disentuh).
+pub struct RefreshOutcome {
+    pub groups: Vec<GroupView>,
+    pub sync: Option<(String, Vec<GroupProxyInput>)>,
+}
+
 /// Refresh satu kelompok. Kegagalan API tidak menghapus data lama: pesan
-/// error disimpan dan data tampil basi. Blocking.
-pub fn refresh(id: &str) -> Result<Vec<GroupView>, String> {
-    let sealed = {
+/// error + backoff disimpan dan data tampil basi/degraded. DPAPI gagal
+/// dibuka = kelompok ditandai perlu API key ulang, tidak dihapus.
+/// `force` false menghormati backoff (refresh otomatis panel). Blocking.
+pub fn refresh(id: &str, force: bool) -> Result<RefreshOutcome, String> {
+    let (blob, next_retry) = {
         let s = store().lock().expect("quota groups poisoned");
         s.groups
             .iter()
             .find(|g| g.id == id)
-            .map(|g| g.sealed_key.clone())
+            .map(|g| (g.dpapi_blob.clone(), g.next_retry_unix))
             .ok_or("kelompok tidak ditemukan")?
     };
-    let key = secrets::unseal(&sealed)
-        .ok_or("API key kelompok ini tidak bisa dibaca, hapus lalu tambah ulang")?;
-    match fetch_official(&key) {
+    if !force && next_retry > now_unix() {
+        return Ok(RefreshOutcome { groups: list(), sync: None });
+    }
+    let Some(key) = secrets::unseal(&blob) else {
+        let mut s = store().lock().expect("quota groups poisoned");
+        if let Some(g) = s.groups.iter_mut().find(|g| g.id == id) {
+            g.needs_key = true;
+            mark_failure(
+                g,
+                "API key kelompok ini tidak bisa dibuka di PC ini (DPAPI); masukkan API key ulang untuk kelompok ini".into(),
+            );
+        }
+        save(&s);
+        return Ok(RefreshOutcome {
+            groups: s.groups.iter().map(view).collect(),
+            sync: None,
+        });
+    };
+    match fetch_official(&key, false) {
         Ok(official) => {
+            let sync = Some((id.to_string(), official.proxies.clone()));
             let mut s = store().lock().expect("quota groups poisoned");
             if let Some(g) = s.groups.iter_mut().find(|g| g.id == id) {
+                let soft = official.soft_error.clone();
                 apply(g, official);
+                if !soft.is_empty() {
+                    mark_failure(g, soft);
+                }
+                if g.api_key_hash.is_empty() {
+                    g.api_key_hash = sha256_hex(key.as_bytes());
+                }
             }
             save(&s);
-            Ok(s.groups.iter().map(view).collect())
+            Ok(RefreshOutcome { groups: s.groups.iter().map(view).collect(), sync })
         }
         Err(e) => {
             let mut s = store().lock().expect("quota groups poisoned");
             if let Some(g) = s.groups.iter_mut().find(|g| g.id == id) {
-                g.last_error = e;
+                mark_failure(g, e);
             }
             save(&s);
-            Ok(s.groups.iter().map(view).collect())
+            Ok(RefreshOutcome {
+                groups: s.groups.iter().map(view).collect(),
+                sync: None,
+            })
         }
     }
+}
+
+/// Masukkan API key ulang untuk kelompok yang blob-nya tidak bisa dibuka
+/// (atau ganti key). Key divalidasi fetch strict dulu; gagal = key lama
+/// dan data lama tetap. Blocking.
+pub fn rekey(id: &str, api_key: &str) -> Result<RefreshOutcome, String> {
+    let key = validate_key(api_key)?;
+    let hash = sha256_hex(key.as_bytes());
+    let name = {
+        let s = store().lock().expect("quota groups poisoned");
+        s.groups
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| g.name.clone())
+            .ok_or("kelompok tidak ditemukan")?
+    };
+    check_duplicate(&name, &hash, Some(id))?;
+    let official = fetch_official(key, true)?;
+    let sync = Some((id.to_string(), official.proxies.clone()));
+    let blob = secrets::seal(key).ok_or("gagal menyimpan API key Webshare")?;
+    let mut s = store().lock().expect("quota groups poisoned");
+    if let Some(g) = s.groups.iter_mut().find(|g| g.id == id) {
+        g.dpapi_blob = blob;
+        g.api_key_hash = hash;
+        apply(g, official);
+    }
+    save_result(&s)?;
+    Ok(RefreshOutcome { groups: s.groups.iter().map(view).collect(), sync })
+}
+
+/// Catat error sinkron pool ke kelompok (data resmi tetap tampil).
+pub fn mark_error(id: &str, error: String) -> Vec<GroupView> {
+    let mut s = store().lock().expect("quota groups poisoned");
+    if let Some(g) = s.groups.iter_mut().find(|g| g.id == id) {
+        mark_failure(g, error);
+    }
+    save(&s);
+    s.groups.iter().map(view).collect()
 }
 
 pub fn remove(id: &str) -> Vec<GroupView> {
@@ -419,6 +617,110 @@ fn parse_hosts(body: &str) -> Vec<String> {
     hosts.sort();
     hosts.dedup();
     hosts
+}
+
+
+/// Proxy lengkap dari daftar Webshare (host/port/kredensial/negara).
+/// Kredensial bersama dari config plan mengisi entri yang kosong.
+/// Password tidak pernah masuk log/UI; hanya diteruskan ke pool untuk
+/// di-seal DPAPI.
+fn parse_group_proxies(list_body: &str, config_body: Option<&str>) -> Vec<GroupProxyInput> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(list_body) else {
+        return Vec::new();
+    };
+    let (cfg_user, cfg_pass) = config_body
+        .and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())
+        .map(|v| (as_string(v.get("username")), as_string(v.get("password"))))
+        .unwrap_or_default();
+    let mut out: Vec<GroupProxyInput> = Vec::new();
+    for item in items(&value) {
+        let host = as_string(item.get("proxy_address")).to_lowercase();
+        if host.is_empty() {
+            continue;
+        }
+        let port = as_f64(item.get("port")).unwrap_or(0.0) as u16;
+        let user = as_string(item.get("username"));
+        let pass = as_string(item.get("password"));
+        let input = GroupProxyInput {
+            host,
+            port,
+            user: if user.is_empty() { cfg_user.clone() } else { user },
+            pass: if pass.is_empty() { cfg_pass.clone() } else { pass },
+            negara: as_string(item.get("country_code")).to_uppercase(),
+        };
+        if !out.iter().any(|p: &GroupProxyInput| p.canonical() == input.canonical()) {
+            out.push(input);
+        }
+    }
+    out
+}
+
+/// SHA-256 hex (implementasi kecil tanpa dependency baru; hanya untuk
+/// hash deteksi duplikat API key, bukan untuk menyimpan key).
+pub fn sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        for (slot, val) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+            *slot = slot.wrapping_add(val);
+        }
+    }
+    h.iter().map(|v| format!("{v:08x}")).collect()
 }
 
 fn items(value: &serde_json::Value) -> Vec<serde_json::Value> {
@@ -745,6 +1047,71 @@ pub fn parse_stats(body: &str) -> Result<(u64, bool), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn sha256_vektor_standar_dan_duplikat_key() {
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(sha256_hex(b"key-sama"), sha256_hex(b"key-sama"));
+        assert_ne!(sha256_hex(b"key-sama"), sha256_hex(b"key-beda"));
+    }
+
+    #[test]
+    fn parse_proxy_kelompok_dengan_kredensial_bersama() {
+        let list = r#"{"results":[
+            {"username":"u1","password":"p1","proxy_address":"1.2.3.4","port":8168,"country_code":"us"},
+            {"username":"","password":"","proxy_address":"5.6.7.8","port":9000,"country_code":"de"},
+            {"username":"u1","password":"p1","proxy_address":"1.2.3.4","port":8168}
+        ]}"#;
+        let proxies = parse_group_proxies(list, Some(r#"{"username":"plan","password":"pp"}"#));
+        assert_eq!(proxies.len(), 2);
+        assert_eq!(proxies[0].canonical(), "http://u1@1.2.3.4:8168");
+        assert_eq!(proxies[1].user, "plan");
+        assert_eq!(proxies[1].negara, "DE");
+    }
+
+    #[test]
+    fn backoff_naik_dan_dibatasi() {
+        assert_eq!(backoff_secs(1), 60);
+        assert_eq!(backoff_secs(2), 120);
+        assert_eq!(backoff_secs(3), 240);
+        assert_eq!(backoff_secs(99), 30 * 60);
+    }
+
+    #[test]
+    fn rollback_commit_gagal_simpan_tidak_menyisakan_kelompok() {
+        // File di direktori yang tidak ada: save gagal, kelompok tidak jadi.
+        let prepared = PreparedAdd {
+            group: GroupStored {
+                id: "grp-rollback-test".into(),
+                name: "RollbackTest".into(),
+                dpapi_blob: "plain:eA==".into(),
+                api_key_hash: sha256_hex(b"rollback-test"),
+                ..GroupStored::default()
+            },
+            proxies: Vec::new(),
+        };
+        let before = list().len();
+        {
+            let mut s = store().lock().expect("quota groups poisoned");
+            let old_file = s.file.clone();
+            s.file = Some(PathBuf::from("/tidak/ada/dir/quota-groups.json"));
+            drop(s);
+            let result = commit_add(prepared);
+            let mut s = store().lock().expect("quota groups poisoned");
+            s.file = old_file;
+            assert!(result.is_err());
+        }
+        assert_eq!(list().len(), before);
+        assert!(!list().iter().any(|g| g.name == "RollbackTest"));
+    }
 
     #[test]
     fn hosts_dari_list() {

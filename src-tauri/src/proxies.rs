@@ -36,6 +36,14 @@ impl Scheme {
         }
     }
 
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Scheme::Http => "http",
+            Scheme::Https => "https",
+            Scheme::Socks5 => "socks5",
+        }
+    }
+
     fn parse(text: &str) -> Option<Self> {
         match text.trim().to_lowercase().as_str() {
             "http" => Some(Scheme::Http),
@@ -100,6 +108,56 @@ pub struct ProxyEntry {
     pub lock_at: Option<String>,
     /// When the lock was turned on (ISO).
     pub lock_waktu: Option<String>,
+    /// Kelompok kuota Webshare pemilik entri ini (fork 0.5.0); None = manual.
+    #[serde(default)]
+    pub group_id: Option<String>,
+    /// Kunci kanonik `protocol://username@host:port` (tanpa password).
+    #[serde(default)]
+    pub canonical_key: String,
+    /// Proxy kelompok tidak lagi muncul di daftar Webshare terakhir.
+    #[serde(default)]
+    pub group_stale: bool,
+}
+
+/// Kunci kanonik proxy: host:port saja tidak unik (IP sama bisa beda
+/// kredensial), password tidak ikut agar kunci aman disimpan/dibandingkan.
+pub fn canonical_key(skema: Scheme, user: &str, host: &str, port: u16) -> String {
+    format!("{}://{}@{}:{}", skema.as_str(), user.trim(), host.trim().to_lowercase(), port)
+}
+
+impl ProxyEntry {
+    pub fn canonical(&self) -> String {
+        if self.canonical_key.is_empty() {
+            canonical_key(self.skema, &self.user, &self.host, self.port)
+        } else {
+            self.canonical_key.clone()
+        }
+    }
+}
+
+/// Satu proxy dari daftar Webshare kelompok, siap diimpor ke pool.
+/// Password hanya hidup di memori sampai ter-seal DPAPI di entri pool.
+#[derive(Clone, Debug)]
+pub struct GroupProxyInput {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub pass: String,
+    pub negara: String,
+}
+
+impl GroupProxyInput {
+    pub fn canonical(&self) -> String {
+        canonical_key(Scheme::Http, &self.user, &self.host, self.port)
+    }
+}
+
+/// Hasil impor kelompok ke pool (id entri saja, tanpa kredensial).
+#[derive(Clone, Debug, Default)]
+pub struct GroupImportOutcome {
+    pub added_ids: Vec<String>,
+    pub adopted_ids: Vec<String>,
+    pub entry_ids: Vec<String>,
 }
 
 impl Default for ProxyEntry {
@@ -123,6 +181,9 @@ impl Default for ProxyEntry {
             negara_belum_terverifikasi: false,
             lock_at: None,
             lock_waktu: None,
+            group_id: None,
+            canonical_key: String::new(),
+            group_stale: false,
         }
     }
 }
@@ -152,6 +213,10 @@ pub struct ProxyView {
     /// ISO country of the proxy's verified exit (last probe) or its tag; used
     /// only as the default timezone for an account without an explicit choice.
     pub negara_lokasi: String,
+    /// Kelompok kuota pemilik entri (fork); None = entri manual.
+    pub group_id: Option<String>,
+    /// Entri kelompok tidak lagi ada di daftar Webshare terakhir.
+    pub group_stale: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -220,6 +285,11 @@ impl ProxyStore {
         // (Electron's safeStorage format); only when sealing actually worked.
         let mut changed = false;
         for entry in &mut entries {
+            if entry.canonical_key.is_empty() {
+                entry.canonical_key =
+                    canonical_key(entry.skema, &entry.user, &entry.host, entry.port);
+                changed = true;
+            }
             if let Some(stored) = entry.pass_enc.clone() {
                 if stored.starts_with("plain:") {
                     if let Some(plain) = unseal(&stored) {
@@ -322,12 +392,14 @@ impl ProxyStore {
         negara: &str,
     ) -> ProxyEntry {
         let negara = negara.trim().to_uppercase();
+        let canonical_key = canonical_key(skema, &user, &host, port);
         ProxyEntry {
             id: crate::accounts::new_id(),
             host,
             port,
             skema,
             user,
+            canonical_key,
             pass_enc: seal(pass),
             negara_otomatis: negara.is_empty(),
             negara,
@@ -456,6 +528,176 @@ impl ProxyStore {
             .iter()
             .any(|a| a != account_id);
         !locked_elsewhere && !used_by_other
+    }
+
+
+    /// Snapshot entri untuk rollback transaksi kelompok.
+    pub fn snapshot_entries(&self) -> Vec<ProxyEntry> {
+        self.entries.clone()
+    }
+
+    /// Pulihkan snapshot (rollback); simpan ulang ke disk.
+    pub fn restore_entries(&mut self, entries: Vec<ProxyEntry>) -> std::io::Result<()> {
+        self.entries = entries;
+        self.save()
+    }
+
+    /// Cek konflik impor kelompok tanpa mengubah apa pun: proxy yang sudah
+    /// milik kelompok lain tidak boleh dipindah/dihitung dobel diam-diam.
+    pub fn check_group_conflicts(
+        &self,
+        group_id: &str,
+        incoming: &[GroupProxyInput],
+    ) -> Result<(), String> {
+        for input in incoming {
+            let canonical = input.canonical();
+            if let Some(entry) = self.entries.iter().find(|e| e.canonical() == canonical) {
+                if let Some(owner) = entry.group_id.as_deref() {
+                    if owner != group_id {
+                        return Err(format!(
+                            "proxy {}:{} sudah masuk kelompok lain; kemungkinan API key ini dari akun Webshare yang sama, impor dibatalkan agar kuota tidak dihitung dobel",
+                            entry.host, entry.port
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Impor proxy kelompok ke pool secara atomik: entri manual yang sama
+    /// (canonical cocok) diadopsi (group_id diisi, kunci akun dipertahankan),
+    /// yang belum ada dibuat baru. Gagal simpan = rollback memori.
+    pub fn apply_group_import(
+        &mut self,
+        group_id: &str,
+        incoming: &[GroupProxyInput],
+    ) -> Result<GroupImportOutcome, String> {
+        self.check_group_conflicts(group_id, incoming)?;
+        let backup = self.entries.clone();
+        let mut outcome = GroupImportOutcome::default();
+        let mut seen: Vec<String> = Vec::new();
+        for input in incoming {
+            let canonical = input.canonical();
+            if seen.contains(&canonical) {
+                continue;
+            }
+            seen.push(canonical.clone());
+            if let Some(entry) = self.entries.iter_mut().find(|e| e.canonical() == canonical) {
+                let adopted = entry.group_id.is_none();
+                entry.group_id = Some(group_id.to_string());
+                entry.canonical_key = canonical;
+                entry.group_stale = false;
+                // Kredensial segar dari Webshare; kunci/hold akun tidak disentuh.
+                entry.user = input.user.clone();
+                entry.pass_enc = seal(&input.pass);
+                if !input.negara.trim().is_empty() {
+                    entry.negara = input.negara.trim().to_uppercase();
+                }
+                if adopted {
+                    outcome.adopted_ids.push(entry.id.clone());
+                }
+                outcome.entry_ids.push(entry.id.clone());
+            } else {
+                let mut entry = self.new_entry(
+                    input.host.trim().to_lowercase(),
+                    input.port,
+                    Scheme::Http,
+                    input.user.clone(),
+                    &input.pass,
+                    &input.negara,
+                );
+                entry.group_id = Some(group_id.to_string());
+                outcome.added_ids.push(entry.id.clone());
+                outcome.entry_ids.push(entry.id.clone());
+                self.entries.push(entry);
+            }
+        }
+        // Entri kelompok yang tidak lagi di daftar Webshare = stale, tidak dihapus.
+        for entry in &mut self.entries {
+            if entry.group_id.as_deref() == Some(group_id) && !seen.contains(&entry.canonical()) {
+                entry.group_stale = true;
+            }
+        }
+        if let Err(e) = self.save() {
+            self.entries = backup;
+            return Err(format!("gagal menyimpan pool proxy: {e}"));
+        }
+        Ok(outcome)
+    }
+
+    /// Lepas kepemilikan kelompok (kelompok dihapus): proxy tetap di pool
+    /// sebagai entri manual, kunci akun tidak berubah.
+    pub fn clear_group(&mut self, group_id: &str) -> std::io::Result<()> {
+        for entry in &mut self.entries {
+            if entry.group_id.as_deref() == Some(group_id) {
+                entry.group_id = None;
+                entry.group_stale = false;
+            }
+        }
+        self.save()
+    }
+
+    /// Entri milik satu kelompok (untuk kunci akun sekali klik).
+    pub fn group_entries(&self, group_id: &str) -> Vec<ProxyEntry> {
+        self.entries
+            .iter()
+            .filter(|e| e.group_id.as_deref() == Some(group_id))
+            .cloned()
+            .collect()
+    }
+
+    /// Lepas hold/kunci akun lain dari satu entri (pilihan eksplisit timpa).
+    pub fn release_entry_others(
+        &mut self,
+        proxy_id: &str,
+        keep_account: &str,
+    ) -> std::io::Result<Vec<String>> {
+        let mut released = Vec::new();
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == proxy_id) {
+            for account in entry.dipakai_oleh.clone() {
+                if account != keep_account {
+                    released.push(account);
+                }
+            }
+            if let Some(holder) = entry.dipakai.clone() {
+                if holder != keep_account && !released.contains(&holder) {
+                    released.push(holder);
+                }
+            }
+            if let Some(locked) = entry.lock_at.clone() {
+                if locked != keep_account && !released.contains(&locked) {
+                    released.push(locked);
+                }
+            }
+            entry.dipakai_oleh.retain(|a| a == keep_account);
+            if entry.dipakai.as_deref() != Some(keep_account) {
+                entry.dipakai = None;
+            }
+            if entry.lock_at.as_deref() != Some(keep_account) {
+                entry.lock_at = None;
+                entry.lock_waktu = None;
+            }
+        }
+        self.save()?;
+        Ok(released)
+    }
+
+    /// Kembalikan akun lain ke daftar pemakai entri (pilihan pakai bersama
+    /// sesudah ganti proxy terverifikasi).
+    pub fn restore_entry_sharers(
+        &mut self,
+        proxy_id: &str,
+        sharers: &[String],
+    ) -> std::io::Result<()> {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == proxy_id) {
+            for account in sharers {
+                if !entry.dipakai_oleh.contains(account) {
+                    entry.dipakai_oleh.push(account.clone());
+                }
+            }
+        }
+        self.save()
     }
 
     /// Drops an account's hold and lock from every entry.
@@ -961,6 +1203,8 @@ fn view(entry: &ProxyEntry) -> ProxyView {
             .and_then(|p| p.negara_keluar.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| entry.negara.clone()),
+        group_id: entry.group_id.clone(),
+        group_stale: entry.group_stale,
     }
 }
 
@@ -1303,6 +1547,77 @@ mod tests {
             pass: "rahasia".into(),
             negara: "us".into(),
         }
+    }
+
+
+    fn group_input(host: &str, port: u16, user: &str) -> GroupProxyInput {
+        GroupProxyInput {
+            host: host.into(),
+            port,
+            user: user.into(),
+            pass: "pass-kelompok".into(),
+            negara: "US".into(),
+        }
+    }
+
+    #[test]
+    fn canonical_key_tanpa_password_dan_beda_user_beda_kunci() {
+        assert_eq!(
+            canonical_key(Scheme::Http, "user1", "1.2.3.4", 8168),
+            "http://user1@1.2.3.4:8168"
+        );
+        assert_ne!(
+            canonical_key(Scheme::Http, "user1", "1.2.3.4", 8168),
+            canonical_key(Scheme::Http, "user2", "1.2.3.4", 8168)
+        );
+    }
+
+    #[test]
+    fn impor_kelompok_mengadopsi_manual_dan_kunci_akun_utuh() {
+        let dir = temp_dir("group-adopt");
+        let mut store = ProxyStore::load(&dir);
+        let manual = store
+            .add(ProxyInput {
+                host: "1.2.3.4".into(),
+                port: 8168,
+                skema: Scheme::Http,
+                user: "user1".into(),
+                pass: "lama".into(),
+                negara: String::new(),
+            })
+            .unwrap()
+            .unwrap();
+        store.assign(&manual.id, "akun-a", true).unwrap();
+        let outcome = store
+            .apply_group_import(
+                "grp-a",
+                &[group_input("1.2.3.4", 8168, "user1"), group_input("5.6.7.8", 9000, "user1")],
+            )
+            .unwrap();
+        assert_eq!(outcome.adopted_ids, vec![manual.id.clone()]);
+        assert_eq!(outcome.added_ids.len(), 1);
+        let adopted = store.get(&manual.id).unwrap();
+        assert_eq!(adopted.group_id.as_deref(), Some("grp-a"));
+        assert_eq!(adopted.lock_at.as_deref(), Some("akun-a"));
+        assert_eq!(store.all_entries().len(), 2);
+        // Sinkron berikutnya tanpa proxy kedua: ditandai stale, tidak dihapus.
+        store.apply_group_import("grp-a", &[group_input("1.2.3.4", 8168, "user1")]).unwrap();
+        assert_eq!(store.all_entries().len(), 2);
+        assert!(store.all_entries().iter().any(|e| e.group_stale));
+    }
+
+    #[test]
+    fn impor_kelompok_konflik_kelompok_lain_ditolak_tanpa_ubahan() {
+        let dir = temp_dir("group-conflict");
+        let mut store = ProxyStore::load(&dir);
+        store.apply_group_import("grp-a", &[group_input("1.2.3.4", 8168, "user1")]).unwrap();
+        let before = store.all_entries().len();
+        let err = store
+            .apply_group_import("grp-b", &[group_input("1.2.3.4", 8168, "user1")])
+            .unwrap_err();
+        assert!(err.contains("kelompok lain"), "{err}");
+        assert_eq!(store.all_entries().len(), before);
+        assert_eq!(store.all_entries()[0].group_id.as_deref(), Some("grp-a"));
     }
 
     #[test]
