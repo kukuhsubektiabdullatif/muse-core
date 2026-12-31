@@ -747,11 +747,20 @@ fn embedded_view(
         // `window.open` stays inside the view for Muse's own pages (the same
         // window would open a second WebView2 without the account's session);
         // anything else is refused, like the Electron build did.
-        .on_new_window(|url, _| {
-            if trusted(&url) {
-                NewWindowResponse::Allow
-            } else {
-                NewWindowResponse::Deny
+        .on_new_window({
+            let app = window.app_handle().clone();
+            move |url, _| match classify_link(&url) {
+                LinkTarget::InView => NewWindowResponse::Allow,
+                LinkTarget::External => { open_link_outside(&app, &url); NewWindowResponse::Deny }
+                LinkTarget::Block => NewWindowResponse::Deny,
+            }
+        })
+        .on_navigation({
+            let app = window.app_handle().clone();
+            move |url| match classify_link(url) {
+                LinkTarget::InView => true,
+                LinkTarget::External => { open_link_outside(&app, url); false }
+                LinkTarget::Block => false,
             }
         })
         // `add_child` returns before the browser process has the child window:
@@ -1220,13 +1229,11 @@ fn create_extra_view(app: &AppHandle, spec: &ExtraViewSpec) {
     let mut builder = WebviewBuilder::new(&spec.label, WebviewUrl::External(url))
         .data_directory(spec.data_dir.clone())
         .disable_drag_drop_handler()
-        .on_new_window(|url, _| {
-            if trusted(&url) {
-                NewWindowResponse::Allow
-            } else {
-                NewWindowResponse::Deny
-            }
+        .on_new_window(|url, _| match classify_link(&url) {
+            LinkTarget::InView => NewWindowResponse::Allow,
+            _ => NewWindowResponse::Deny,
         })
+        .on_navigation(|url| classify_link(url) == LinkTarget::InView)
         .on_page_load({
             // Hidden monitor views load Muse on their own: scan usage after the
             // page is ready so accounts that are only monitored still show usage.
@@ -1335,6 +1342,65 @@ const HOME: &str = "https://muse.ai";
 const SITES: [&str; 2] = ["muse.ai", "meta.ai"];
 
 /// The view may load this URL (Muse's own pages, login flow included).
+
+/// Where a link clicked inside an account webview goes.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LinkTarget {
+    /// Muse's own pages and sign-in providers: stay in the account view so
+    /// the session (login, OAuth connect) keeps working.
+    InView,
+    /// Ordinary http(s) link: open in the default browser, never replace chat.
+    External,
+    /// Dangerous/unknown scheme (file:, javascript:, ...): refuse.
+    Block,
+}
+
+const AUTH_SUFFIXES: [&str; 8] = [
+    "google.com", "facebook.com", "instagram.com", "apple.com",
+    "microsoftonline.com", "live.com", "meta.com", "fbcdn.net",
+];
+
+pub(crate) fn classify_link(url: &url::Url) -> LinkTarget {
+    match url.scheme() {
+        "about" | "data" | "blob" => return LinkTarget::InView,
+        "http" | "https" => {}
+        _ => return LinkTarget::Block,
+    }
+    let Some(host) = url.host_str() else { return LinkTarget::Block };
+    let in_view = SITES.iter().chain(AUTH_SUFFIXES.iter()).any(|site| {
+        host == *site || host.ends_with(&format!(".{site}"))
+    });
+    if in_view { LinkTarget::InView } else { LinkTarget::External }
+}
+
+/// Opens an external link in the default browser and tells the UI, so the
+/// user sees why a browser window appeared.
+pub(crate) fn open_link_outside(app: &AppHandle, url: &url::Url) {
+    let host = url.host_str().unwrap_or("").to_string();
+    match crate::open_external_url(url.as_str()) {
+        Ok(()) => { let _ = app.emit("link:opened-external", host); }
+        Err(_) => { let _ = app.emit("link:open-failed", host); }
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    fn class(u: &str) -> LinkTarget { classify_link(&u.parse().unwrap()) }
+    #[test]
+    fn link_policy() {
+        assert_eq!(class("https://muse.ai/chat/1"), LinkTarget::InView);
+        assert_eq!(class("https://www.meta.ai/"), LinkTarget::InView);
+        assert_eq!(class("https://accounts.google.com/signin"), LinkTarget::InView);
+        assert_eq!(class("https://github.com/apps/meta-muse-ai/installations/new"), LinkTarget::External);
+        assert_eq!(class("https://example.com/x?y=1"), LinkTarget::External);
+        assert_eq!(class("file:///C:/secret.txt"), LinkTarget::Block);
+        assert_eq!(class("javascript:alert(1)"), LinkTarget::Block);
+        assert_eq!(class("https://muse.ai.evil.com/"), LinkTarget::External);
+        assert_eq!(class("about:blank"), LinkTarget::InView);
+    }
+}
+
 fn trusted(url: &url::Url) -> bool {
     matches!(url.scheme(), "https" | "http") && SITES.iter().any(|site| url.host_str() == Some(*site))
 }

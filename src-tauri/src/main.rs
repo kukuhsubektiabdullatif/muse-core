@@ -385,7 +385,13 @@ fn accounts_wake(app: AppHandle, id: String) -> Result<(), String> {
 /// validated URL straight to the default browser (no shell involved).
 #[tauri::command]
 fn app_open_external(url: String) -> Result<(), String> {
-    let parsed = url::Url::parse(&url).map_err(|_| "URL tidak valid".to_string())?;
+    open_external_url(&url)
+}
+
+/// Opens a validated http(s) URL in the default browser. Shared by the UI
+/// command and the account-webview link handler in `tabs`.
+pub(crate) fn open_external_url(url: &str) -> Result<(), String> {
+    let parsed = url::Url::parse(url).map_err(|_| "URL tidak valid".to_string())?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Ok(());
     }

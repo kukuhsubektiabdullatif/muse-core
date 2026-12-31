@@ -203,6 +203,30 @@ impl AccountWindows {
             builder = builder.initialization_script(script);
         }
 
+        builder = builder
+            .on_new_window({
+                let app = app.clone();
+                move |url, _| match crate::tabs::classify_link(&url) {
+                    crate::tabs::LinkTarget::InView => tauri::webview::NewWindowResponse::Allow,
+                    crate::tabs::LinkTarget::External => {
+                        crate::tabs::open_link_outside(&app, &url);
+                        tauri::webview::NewWindowResponse::Deny
+                    }
+                    crate::tabs::LinkTarget::Block => tauri::webview::NewWindowResponse::Deny,
+                }
+            })
+            .on_navigation({
+                let app = app.clone();
+                move |url| match crate::tabs::classify_link(url) {
+                    crate::tabs::LinkTarget::InView => true,
+                    crate::tabs::LinkTarget::External => {
+                        crate::tabs::open_link_outside(&app, url);
+                        false
+                    }
+                    crate::tabs::LinkTarget::Block => false,
+                }
+            });
+
         let account_for_tz = spec.account_id.clone();
         builder = builder.on_page_load(move |window, _payload| {
             let app = window.app_handle();

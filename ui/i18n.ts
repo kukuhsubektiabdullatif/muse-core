@@ -556,6 +556,24 @@ export type Dict = {
   quotaRenameSave: string
   quotaRenameCancel: string
   quotaRenameLabel: string
+  mcpTitle: string
+  mcpExplain: string
+  mcpBuiltin: string
+  mcpName: string
+  mcpUrl: string
+  mcpUrlInvalid: string
+  mcpUrlHttps: string
+  mcpUrlLocal: string
+  mcpAuth: string
+  mcpAuthOauth: string
+  mcpAuthKey: string
+  mcpAuthNone: string
+  mcpAccount: string
+  mcpPaste: string
+  mcpAfterPaste: string
+  mcpPasted: string
+  linkOpenedExternal: (host: string) => string
+  linkOpenFailed: (host: string) => string
 }
 
 /** One skill inside a catalog group; `id` is the folder name in the repo. */
@@ -1186,6 +1204,24 @@ const id: Dict = {
   quotaRenameSave: 'Simpan',
   quotaRenameCancel: 'Batal',
   quotaRenameLabel: 'Nama kelompok',
+  mcpTitle: 'MCP & konektor',
+  mcpExplain: 'Connect MCP terjadi di sisi akun Muse, bukan di MuseRoom. MuseRoom tidak menyimpan token MCP dan tidak melewati OAuth resmi.',
+  mcpBuiltin: 'Konektor bawaan Meta: buka Settings > Connectors di dalam chat akun itu. MCP remote: isi di bawah, prompt connect-nya ditempel ke chat akun pilihanmu.',
+  mcpName: 'Nama MCP server',
+  mcpUrl: 'URL MCP (https publik)',
+  mcpUrlInvalid: 'URL tidak valid.',
+  mcpUrlHttps: 'URL harus https.',
+  mcpUrlLocal: 'Alamat lokal tidak bisa dijangkau Muse dari cloud. Pakai URL publik https.',
+  mcpAuth: 'Auth',
+  mcpAuthOauth: 'OAuth (sign in resmi)',
+  mcpAuthKey: 'API key (lewat Secure Vault)',
+  mcpAuthNone: 'Tanpa auth',
+  mcpAccount: 'Akun Muse tujuan',
+  mcpPaste: 'Tempel prompt connect ke chat',
+  mcpAfterPaste: 'Prompt hanya ditempel, belum terkirim. Periksa isinya di kotak chat, lalu tekan Enter sendiri. Sign in OAuth/API key tetap lewat jalur resmi Muse.',
+  mcpPasted: 'Prompt connect ditempel ke chat akun tujuan. Periksa lalu tekan Enter.',
+  linkOpenedExternal: (host) => `Link ${host} dibuka di browser default.`,
+  linkOpenFailed: (host) => `Gagal membuka link ${host} di browser.`,
 }
 
 const en: Dict = {
@@ -1788,6 +1824,24 @@ const en: Dict = {
   quotaRenameSave: 'Save',
   quotaRenameCancel: 'Cancel',
   quotaRenameLabel: 'Group name',
+  mcpTitle: 'MCP & connectors',
+  mcpExplain: 'MCP connects on the Muse account side, not inside MuseRoom. MuseRoom stores no MCP token and never bypasses official OAuth.',
+  mcpBuiltin: 'Built-in Meta connectors: open Settings > Connectors inside that account chat. Remote MCP: fill this in and the connect prompt is pasted into the chosen account chat.',
+  mcpName: 'MCP server name',
+  mcpUrl: 'MCP URL (public https)',
+  mcpUrlInvalid: 'Invalid URL.',
+  mcpUrlHttps: 'URL must be https.',
+  mcpUrlLocal: 'Local addresses cannot be reached by Muse from the cloud. Use a public https URL.',
+  mcpAuth: 'Auth',
+  mcpAuthOauth: 'OAuth (official sign-in)',
+  mcpAuthKey: 'API key (via Secure Vault)',
+  mcpAuthNone: 'No auth',
+  mcpAccount: 'Target Muse account',
+  mcpPaste: 'Paste connect prompt into chat',
+  mcpAfterPaste: 'The prompt is only pasted, not sent. Check it in the chat box, then press Enter yourself. OAuth/API-key sign-in stays on Muse official flow.',
+  mcpPasted: 'Connect prompt pasted into the target account chat. Check it, then press Enter.',
+  linkOpenedExternal: (host) => `Link ${host} opened in your default browser.`,
+  linkOpenFailed: (host) => `Failed to open link ${host} in the browser.`,
 }
 
 

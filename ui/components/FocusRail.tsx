@@ -24,7 +24,7 @@ function fmt(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
 
-export type FocusPanel = 'slot' | 'monitor' | 'skill' | 'vps' | 'pool' | null
+export type FocusPanel = 'slot' | 'monitor' | 'skill' | 'vps' | 'pool' | 'mcp' | null
 
 type RailProps = {
   accounts: Account[]
@@ -186,6 +186,7 @@ export function FocusTopBar(p: TopBarProps): JSX.Element {
             {menuItem('skill', t.skillTitle)}
             {menuItem('vps', t.vpsTitle)}
             {menuItem('pool', t.proxyPool)}
+            {menuItem('mcp', t.mcpTitle)}
             <div className="focus-menu-sep" />
             <button type="button" role="menuitem" className="focus-menu-item" onClick={() => { setMenuOpen(false); p.onOpenSettings() }}>
               {t.settings}

@@ -26,6 +26,7 @@ import { HostkeyModal } from './components/HostkeyModal'
 import { SlotPanel } from './components/SlotPanel'
 import { SessionMonitorPanel } from './components/SessionMonitorPanel'
 import { SkillPanel } from './components/SkillPanel'
+import { McpPanel } from './components/McpPanel'
 import { RouteCheckModal } from './components/RouteCheckModal'
 import { watchTheme } from './theme'
 import { I18nContext } from './I18nContext'
@@ -67,6 +68,7 @@ export function App(): JSX.Element {
   const [slotFocusId, setSlotFocusId] = useState<string | null>(null)
   /** Tab "Skill": katalog prompt, docked like the proxy pool. */
   const [skillOpen, setSkillOpen] = useState(false)
+  const [mcpOpen, setMcpOpen] = useState(false)
   /** Skill "Kirim" yang menunggu akunnya terbuka (diisi setelah route check). */
   const pendingSkillRef = useRef<{ accountId: string; text: string } | null>(null)
   /** Pesan singkat di atas konten (gagal tempel skill ke chat Muse). */
@@ -249,9 +251,9 @@ export function App(): JSX.Element {
       settingsOpen ||
       backupOpen
     window.muse
-      .hideViews(poolOpen || vpsOpen || slotOpen || monitorOpen || skillOpen || modalOverContent || focusOverlay)
+      .hideViews(poolOpen || vpsOpen || slotOpen || monitorOpen || skillOpen || mcpOpen || modalOverContent || focusOverlay)
       .catch(() => undefined)
-  }, [poolOpen, vpsOpen, slotOpen, monitorOpen, skillOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen, focusOverlay])
+  }, [poolOpen, vpsOpen, slotOpen, monitorOpen, skillOpen, mcpOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen, focusOverlay])
 
   // Refresh which accounts have an open standalone Muse window whenever the
   // panel is open or tabs change (the slot detail blocks deleting those).
@@ -287,6 +289,17 @@ export function App(): JSX.Element {
     appNoteTimer.current = window.setTimeout(() => setAppNote(null), 4200)
   }, [])
 
+  // Link eksternal dari chat dibuka di browser default (backend); beri tahu user.
+  useEffect(() => {
+    const offOk = window.muse.onLinkOpenedExternal((host) =>
+      flashAppNote(getDict(appSettingsRef.current.language).linkOpenedExternal(host))
+    )
+    const offErr = window.muse.onLinkOpenFailed((host) =>
+      flashAppNote(getDict(appSettingsRef.current.language).linkOpenFailed(host))
+    )
+    return () => { offOk(); offErr() }
+  }, [flashAppNote])
+
   /** Opens the account's Muse tab (already route-checked or confirmed). */
   const openAccountNow = useCallback(
     async (id: string) => {
@@ -295,6 +308,7 @@ export function App(): JSX.Element {
       setMonitorOpen(false)
       setVpsOpen(false)
       setSkillOpen(false)
+      setMcpOpen(false)
       try {
         await window.muse.showAccount(id)
       } catch (err) {
@@ -338,6 +352,7 @@ export function App(): JSX.Element {
         setMonitorOpen(false)
         setVpsOpen(false)
         setSkillOpen(false)
+      setMcpOpen(false)
         setProxy({ accountId: id, reconnect: true })
         return
       }
@@ -363,6 +378,7 @@ export function App(): JSX.Element {
         setMonitorOpen(false)
         setVpsOpen(false)
         setSkillOpen(false)
+      setMcpOpen(false)
         setRouteCheck(id)
         return
       }
@@ -390,7 +406,7 @@ export function App(): JSX.Element {
   // Satu Fokus keyboard: Ctrl+B dock, Escape tutup panel drawer teratas,
   // angka 1-9 pindah akun (tanpa modifier, tanpa panel/modal terbuka).
   useEffect(() => {
-    const panelOpen = poolOpen || vpsOpen || slotOpen || monitorOpen || skillOpen
+    const panelOpen = poolOpen || vpsOpen || slotOpen || monitorOpen || skillOpen || mcpOpen
     const modalOpen = !!proxy || !!changeIp || !!del || !!vpsHostkey || !!routeCheck || settingsOpen || backupOpen
     const onKey = (e: KeyboardEvent): void => {
       const el = e.target as HTMLElement | null
@@ -409,6 +425,7 @@ export function App(): JSX.Element {
         setSlotOpen(false)
         setMonitorOpen(false)
         setSkillOpen(false)
+      setMcpOpen(false)
         document.getElementById('focus-menu-btn')?.focus()
         return
       }
@@ -420,7 +437,7 @@ export function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [accounts, handleShow, toggleDock, poolOpen, vpsOpen, slotOpen, monitorOpen, skillOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen, focusOverlay])
+  }, [accounts, handleShow, toggleDock, poolOpen, vpsOpen, slotOpen, monitorOpen, skillOpen, mcpOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen, focusOverlay])
 
   /** Route check confirmed: remember it for the session and open the account. */
   const confirmRoute = useCallback(
@@ -466,6 +483,7 @@ export function App(): JSX.Element {
     setSlotOpen(false)
     setMonitorOpen(false)
     setSkillOpen(false)
+      setMcpOpen(false)
     setRouteConfirmed((prev) => new Set(prev).add(current.accountId))
     await window.muse.showAccount(current.accountId)
     setActiveId(current.accountId)
@@ -501,6 +519,7 @@ export function App(): JSX.Element {
       setSlotOpen(false)
       setMonitorOpen(false)
       setSkillOpen(false)
+      setMcpOpen(false)
       setRouteConfirmed((prev) => new Set(prev).add(current.accountId))
       await window.muse.showAccount(current.accountId)
       setActiveId(current.accountId)
@@ -749,6 +768,7 @@ export function App(): JSX.Element {
     setSlotOpen(false)
     setMonitorOpen(false)
     setSkillOpen(false)
+      setMcpOpen(false)
     setPoolOpen((v) => !v)
   }, [])
 
@@ -758,6 +778,7 @@ export function App(): JSX.Element {
     setSlotOpen(false)
     setMonitorOpen(false)
     setSkillOpen(false)
+      setMcpOpen(false)
     setVpsOpen((v) => !v)
   }, [])
 
@@ -767,6 +788,7 @@ export function App(): JSX.Element {
     setVpsOpen(false)
     setMonitorOpen(false)
     setSkillOpen(false)
+      setMcpOpen(false)
     setSlotFocusId(null)
     setSlotOpen((v) => !v)
   }, [])
@@ -777,6 +799,7 @@ export function App(): JSX.Element {
     setVpsOpen(false)
     setSlotOpen(false)
     setSkillOpen(false)
+      setMcpOpen(false)
     setMonitorOpen((v) => !v)
   }, [])
 
@@ -787,6 +810,16 @@ export function App(): JSX.Element {
     setSlotOpen(false)
     setMonitorOpen(false)
     setSkillOpen((v) => !v)
+  }, [])
+
+  /** Panel MCP & konektor, docked like the other panels. */
+  const toggleMcp = useCallback(() => {
+    setPoolOpen(false)
+    setVpsOpen(false)
+    setSlotOpen(false)
+    setMonitorOpen(false)
+    setSkillOpen(false)
+    setMcpOpen((v) => !v)
   }, [])
 
   return (
@@ -859,6 +892,17 @@ export function App(): JSX.Element {
             onSendToAccount={sendSkillToAccount}
           />
         )}
+        {mcpOpen && (
+          <McpPanel
+            onClose={() => setMcpOpen(false)}
+            accounts={accounts}
+            activeId={activeId}
+            onSendToAccount={(id, text) => {
+              setMcpOpen(false)
+              sendSkillToAccount(id, text)
+            }}
+          />
+        )}
         {appNote ? (
           <div className="vps-panel-note err app-note" role="status">
             <span>{appNote}</span>
@@ -871,7 +915,7 @@ export function App(): JSX.Element {
           dockHidden={appSettings.sidebarHidden}
           onToggleDock={toggleDock}
           account={accounts.find((a) => a.id === activeId) ?? null}
-          activePanel={slotOpen ? 'slot' : monitorOpen ? 'monitor' : skillOpen ? 'skill' : vpsOpen ? 'vps' : poolOpen ? 'pool' : null}
+          activePanel={slotOpen ? 'slot' : monitorOpen ? 'monitor' : skillOpen ? 'skill' : vpsOpen ? 'vps' : poolOpen ? 'pool' : mcpOpen ? 'mcp' : null}
           vpsOnline={Object.values(vpsStatuses).some((st) => st.state === 'online')}
           vpsRequired={vps.required}
           split={split}
@@ -883,6 +927,7 @@ export function App(): JSX.Element {
             else if (panel === 'monitor') toggleMonitor()
             else if (panel === 'skill') toggleSkill()
             else if (panel === 'vps') toggleVps()
+            else if (panel === 'mcp') toggleMcp()
             else togglePool()
           }}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -911,7 +956,7 @@ export function App(): JSX.Element {
           />
         ) : null}
 
-        {activeBlockedAccount && !poolOpen && !vpsOpen && !slotOpen && !monitorOpen && !skillOpen && (() => {
+        {activeBlockedAccount && !poolOpen && !vpsOpen && !slotOpen && !monitorOpen && !skillOpen && !mcpOpen && (() => {
           const first = activeBlockedAccount
           const profile = vps.profiles.find((p) => p.id === first.vpsId) ?? null
           const st = first.vpsId ? vpsStatuses[first.vpsId] : undefined

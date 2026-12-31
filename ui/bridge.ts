@@ -119,6 +119,8 @@ const api = {
   showAccount: (id: string): Promise<void> => invoke('accounts_show', { id }),
   /** Tempel teks skill ke kotak chat Muse akun ini (tidak mengirim; user tekan Enter). */
   prefillSkill: (id: string, text: string): Promise<void> => invoke('skill_prefill', { id, text }),
+  onLinkOpenedExternal: (cb: (host: string) => void): (() => void) => on('link:opened-external', cb),
+  onLinkOpenFailed: (cb: (host: string) => void): (() => void) => on('link:open-failed', cb),
   /** Standalone Muse window (header "open window", sidebar ⧉). */
   openInWindow: (id: string): Promise<void> => invoke('accounts_open_window', { id }),
   /** Account ids with at least one standalone Muse window open. */
