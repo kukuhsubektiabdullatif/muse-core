@@ -44,7 +44,18 @@ object Webshare {
                 is JSONObject -> d.keys().asSequence()
                     .mapNotNull { k -> d.optString(k).takeIf { it.isNotBlank() } }
                     .firstOrNull().orEmpty()
-                else -> o.optString("message").ifBlank { o.optString("error") }
+                else -> o.optString("message").ifBlank { o.optString("error") }.ifBlank {
+                    // Error validasi per-field, mis. {"timestamp__gte":["..."]}
+                    o.keys().asSequence().mapNotNull { k ->
+                        val v = o.opt(k)
+                        val msg = when (v) {
+                            is JSONArray -> v.optString(0)
+                            is String -> v
+                            else -> ""
+                        }
+                        if (msg.isNotBlank()) "$k: $msg" else null
+                    }.joinToString("; ")
+                }
             }
         } catch (_: Exception) { "" }
         return sanitize(raw, apiKey)
@@ -199,12 +210,41 @@ object Webshare {
         var usedBytes = 0L
         var projected = false
         var officialOk = false
-        val startIso = periodStart.take(10).ifBlank { "2020-01-01" } + "T00:00:00Z"
-        val endIso = periodEnd.take(10).ifBlank { "2100-01-01" } + "T23:59:59Z"
-        fun statsUrl(forPlanId: String): String = STATS_URL +
-            "?timestamp__gte=" + URLEncoder.encode(startIso, "UTF-8") +
-            "&timestamp__lte=" + URLEncoder.encode(endIso, "UTF-8") +
-            if (forPlanId.isNotBlank()) "&plan_id=" + URLEncoder.encode(forPlanId, "UTF-8") else ""
+        // Rentang harus valid: tanggal subscription kosong/format beda dulu
+        // jadi 2020..2100 dan Webshare menolak HTTP 400. Desktop memakai
+        // tanggal plan apa adanya; Android samakan bila valid, bila tidak
+        // pakai siklus berjalan (31 hari terakhir s.d. hari ini).
+        fun validDate(raw: String): java.time.LocalDate? = try {
+            java.time.LocalDate.parse(raw.take(10))
+        } catch (_: Exception) { null }
+        val today = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
+        val endDate = validDate(periodEnd) ?: today
+        var startDate = validDate(periodStart) ?: endDate.minusDays(31)
+        if (startDate.isAfter(endDate) || startDate.isBefore(endDate.minusDays(62))) {
+            startDate = endDate.minusDays(31)
+        }
+        // Docs resmi (apidocs.webshare.io/proxystats/aggregate):
+        // timestamp__lte tidak boleh setelah subscription.end_date,
+        // timestamp__gte maks 90 hari dan sebelum lte; default-nya
+        // gte=start_date, lte=end_date. Jadi coba TANPA timestamp dulu
+        // (default periode subscription), fallback gte=start &
+        // lte=min(end, sekarang).
+        val lteDate = minOf(endDate, today)
+        val ranges = listOf<Pair<String, String>?>(
+            null,
+            startDate.toString() + "T00:00:00Z" to lteDate.toString() + "T23:59:59Z",
+        ).distinct()
+        fun statsUrl(forPlanId: String, range: Pair<String, String>?): String {
+            val params = mutableListOf<String>()
+            if (range != null) {
+                params += "timestamp__gte=" + URLEncoder.encode(range.first, "UTF-8")
+                params += "timestamp__lte=" + URLEncoder.encode(range.second, "UTF-8")
+            }
+            if (forPlanId.isNotBlank()) {
+                params += "plan_id=" + URLEncoder.encode(forPlanId, "UTF-8")
+            }
+            return STATS_URL + if (params.isEmpty()) "" else "?" + params.joinToString("&")
+        }
         val candidatePlanIds = (listOf(planId) + subs.map { sub2 ->
             when (val p = sub2.opt("plan")) {
                 is Number -> p.toLong().toString()
@@ -216,8 +256,9 @@ object Webshare {
         val attempts = candidatePlanIds + listOf("")
         val statsErrors = mutableListOf<String>()
         for (attemptPlanId in attempts) {
+          for (range in ranges) {
             try {
-                val stats = resultsOf(getJson("stats", statsUrl(attemptPlanId), apiKey)).firstOrNull()
+                val stats = resultsOf(getJson("stats", statsUrl(attemptPlanId, range), apiKey)).firstOrNull()
                 if (stats != null) {
                     val total = numOf(stats, "bandwidth_total", "total_bandwidth", "bandwidth_used", "bandwidth", "usage", "used")
                     val proj = numOf(stats, "bandwidth_projected", "projected_bandwidth")
@@ -234,6 +275,8 @@ object Webshare {
                 statsErrors += (e.message.orEmpty() +
                     if (attemptPlanId.isBlank()) " (tanpa plan_id)" else " (plan_id $attemptPlanId)")
             }
+          }
+          if (officialOk) break
         }
         if (!officialOk) throw FetchException(
             "Pemakaian resmi Webshare belum terbaca. " + statsErrors.joinToString(" | ") +
