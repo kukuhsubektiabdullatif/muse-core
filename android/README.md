@@ -1,5 +1,15 @@
 # MuseRoom Android — tahap 1 uji bukti
 
+![Logo MuseRoom](assets/logo-museroom.svg)
+
+Logo final pilihan Kukuh: tulisan Muse Room putih dan pintu putih di latar
+hitam (`assets/logo-museroom.png`, salinan teks base64 di
+`assets/logo-museroom.png.b64`). Ikon aplikasi pintunya saja, diambil persis
+dari logo final (`assets/museroom-door-icon-exact.png`, base64 di
+`assets/museroom-door-icon-exact.png.b64`), bukan gambar ulang. Adaptive
+icon latar hitam dengan foreground pintu persis itu; file PNG ikon dibuat
+ulang dari base64 saat build karena konektor GitHub hanya bisa push teks.
+
 Aplikasi Android pendamping MuseRoom, sederhana tapi modern
 (graphite-brass Satu Fokus), fitur sama desktop:
 

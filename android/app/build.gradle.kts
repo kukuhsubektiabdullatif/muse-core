@@ -37,3 +37,37 @@ android {
 dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
 }
+
+// Ikon pintu persis potongan logo final Kukuh disimpan sebagai base64 teks
+// (konektor GitHub hanya bisa push teks), didecode ulang jadi PNG ikon
+// sebelum build. Bukan gambar ulang.
+val decodeExactIcon by tasks.registering {
+    doLast {
+        val b64 = file("../assets/museroom-door-icon-exact.png.b64")
+        if (b64.exists()) {
+            val bytes = java.util.Base64.getMimeDecoder()
+                .decode(b64.readText())
+            val src = javax.imageio.ImageIO.read(bytes.inputStream())
+            fun writePng(path: String, size: Int) {
+                val out = file(path)
+                out.parentFile.mkdirs()
+                val img = java.awt.image.BufferedImage(
+                    size, size, java.awt.image.BufferedImage.TYPE_INT_RGB
+                )
+                val g = img.createGraphics()
+                g.drawImage(src, 0, 0, size, size, null)
+                g.dispose()
+                javax.imageio.ImageIO.write(img, "png", out)
+            }
+            writePng("src/main/res/drawable-nodpi/ic_launcher_foreground.png", 432)
+            mapOf(
+                "mdpi" to 48, "hdpi" to 72, "xhdpi" to 96,
+                "xxhdpi" to 144, "xxxhdpi" to 192
+            ).forEach { (dens, size) ->
+                writePng("src/main/res/mipmap-$dens/ic_launcher.png", size)
+                writePng("src/main/res/mipmap-$dens/ic_launcher_round.png", size)
+            }
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(decodeExactIcon) }

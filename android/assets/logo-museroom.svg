@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">
+<rect width="800" height="600" fill="#000000"/>
+<text x="60" y="300" font-family="Arial, Helvetica, sans-serif" font-size="110" font-weight="700" fill="#FFFFFF">Muse</text>
+<text x="65" y="360" font-family="Arial, Helvetica, sans-serif" font-size="44" font-weight="300" letter-spacing="18" fill="#FFFFFF">Room</text>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M565.2,180.0 L691.8,180.0 L691.8,340.1 L565.2,340.1 Z M582.0,196.7 L675.4,196.7 L675.4,340.1 L582.0,340.1 Z"/>
+<path fill="#FFFFFF" d="M596.9,222.7 L660.1,222.7 L660.1,312.0 L596.9,312.0 Z"/>
+<path fill="#FFFFFF" d="M675.4,196.7 L691.8,192.7 L737.8,180.0 L737.8,356.2 L675.4,340.1 Z"/>
+<path fill="#FFFFFF" d="M582.0,340.1 L675.4,340.1 L700.5,380.0 L560.0,380.0 Z"/>
+</svg>
