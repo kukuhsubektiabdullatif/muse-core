@@ -33,25 +33,46 @@ object Webshare {
 
     class FetchException(message: String) : Exception(message)
 
-    private fun getJson(url: String, apiKey: String): Any {
+    private fun sanitize(text: String, apiKey: String): String =
+        text.replace(apiKey, "[API key disembunyikan]").trim().take(300)
+
+    private fun detailOf(text: String, apiKey: String): String {
+        val raw = try {
+            val o = JSONObject(text)
+            when (val d = o.opt("detail")) {
+                is String -> d
+                is JSONObject -> d.keys().asSequence()
+                    .mapNotNull { k -> d.optString(k).takeIf { it.isNotBlank() } }
+                    .firstOrNull().orEmpty()
+                else -> o.optString("message").ifBlank { o.optString("error") }
+            }
+        } catch (_: Exception) { "" }
+        return sanitize(raw, apiKey)
+    }
+
+    private fun getJson(stage: String, url: String, apiKey: String): Any {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 20_000
             setRequestProperty("Authorization", "Token $apiKey")
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "MuseRoom-Android")
         }
         try {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
             if (code !in 200..299) {
+                val detail = detailOf(text, apiKey)
+                val reason = when (code) {
+                    401, 403 -> "API key ditolak Webshare (cek key-nya)"
+                    429 -> "Webshare membatasi permintaan, coba lagi sebentar"
+                    else -> "Webshare menjawab HTTP $code"
+                }
                 throw FetchException(
-                    when (code) {
-                        401, 403 -> "API key ditolak Webshare (cek key-nya)"
-                        429 -> "Webshare membatasi permintaan, coba lagi sebentar"
-                        else -> "Webshare menjawab HTTP $code"
-                    }
+                    "Tahap $stage gagal: $reason (HTTP $code)" +
+                        if (detail.isNotBlank()) ": $detail" else ""
                 )
             }
             val trimmed = text.trim()
@@ -59,7 +80,10 @@ object Webshare {
         } catch (e: FetchException) {
             throw e
         } catch (e: Exception) {
-            throw FetchException("gagal menghubungi Webshare: ${e.javaClass.simpleName}")
+            throw FetchException(
+                "Tahap $stage gagal menghubungi Webshare: " +
+                    sanitize(e.message ?: e.javaClass.simpleName, apiKey)
+            )
         } finally {
             conn.disconnect()
         }
@@ -101,9 +125,13 @@ object Webshare {
      * plan (batas kuota), dan pemakaian resmi. Semua-atau-gagal: pemanggil
      * hanya menyimpan bila fungsi ini berhasil penuh.
      */
-    fun fetchGroup(apiKey: String): FetchedGroup {
+    fun fetchGroup(rawApiKey: String): FetchedGroup {
+        val apiKey = rawApiKey.trim()
+        if (apiKey.isBlank() || apiKey.any { it.isWhitespace() || it.code < 32 || it.code == 127 } ||
+            apiKey.length > 256
+        ) throw FetchException("API key Webshare tidak valid (cek tidak ada spasi di tengah key)")
         // 1. Daftar proxy (10 proxy kelompok ini).
-        val listAny = getJson(LIST_URL, apiKey)
+        val listAny = getJson("proxy list", LIST_URL, apiKey)
         val proxies = resultsOf(listAny).mapNotNull { o ->
             val host = strOf(o, "proxy_address", "host", "address")
             val port = numOf(o, "port", "proxy_port")?.toInt() ?: 0
@@ -114,11 +142,11 @@ object Webshare {
                 password = strOf(o, "password"),
             )
         }
-        if (proxies.isEmpty()) throw FetchException("daftar proxy Webshare kosong")
+        if (proxies.isEmpty()) throw FetchException("Tahap proxy list gagal: daftar proxy Webshare kosong")
 
         // 2. Langganan: id plan skalar di field "plan", tanggal periode.
-        val subs = resultsOf(getJson(SUBSCRIPTION_URL, apiKey))
-        if (subs.isEmpty()) throw FetchException("langganan Webshare tidak ditemukan")
+        val subs = resultsOf(getJson("subscription", SUBSCRIPTION_URL, apiKey))
+        if (subs.isEmpty()) throw FetchException("Tahap subscription gagal: langganan Webshare tidak ditemukan")
         val sub = subs.firstOrNull {
             strOf(it, "status").equals("active", true) || it.optBoolean("is_active")
         } ?: subs.first()
@@ -132,55 +160,94 @@ object Webshare {
         val periodEnd = strOf(sub, "end_date", "period_end", "expires_at")
 
         // 3. Detail plan: bandwidth_limit dalam GB (0 = tidak terbaca).
+        // Gagal detail dicoba lewat daftar plan, sama seperti desktop;
+        // errornya disimpan untuk ditampilkan bila kuota tetap 0.
         var quotaBytes = 0L
+        var planError = ""
+        fun quotaFrom(obj: JSONObject?): Long {
+            if (obj == null) return 0L
+            val limit = numOf(obj, "bandwidth_limit", "bandwidth_gb", "bandwidth", "limit", "quota")
+            return if (limit != null && limit > 0) {
+                if (limit > 10_000) limit.toLong()
+                else (limit * 1024.0 * 1024.0 * 1024.0).toLong()
+            } else 0L
+        }
         if (planId.isNotBlank()) {
             try {
-                val detail = getJson(PLAN_DETAIL_URL + planId + "/", apiKey)
-                val planObj = resultsOf(detail).firstOrNull()
-                if (planObj != null) {
-                    val limit = numOf(planObj, "bandwidth_limit", "bandwidth_gb", "bandwidth", "limit", "quota")
-                    if (limit != null && limit > 0) {
-                        quotaBytes = if (limit > 10_000) limit.toLong()
-                        else (limit * 1024.0 * 1024.0 * 1024.0).toLong()
-                    }
-                }
+                quotaBytes = quotaFrom(resultsOf(getJson("plan", PLAN_DETAIL_URL + planId + "/", apiKey)).firstOrNull())
             } catch (e: FetchException) {
-                // Kuota belum terbaca bukan alasan menggagalkan kelompok;
-                // UI menampilkan "kuota belum terbaca", bukan angka karangan.
+                planError = e.message.orEmpty()
+            }
+            if (quotaBytes <= 0L) {
+                try {
+                    val plans = resultsOf(getJson("plan", PLAN_DETAIL_URL, apiKey))
+                    quotaBytes = quotaFrom(plans.firstOrNull { strOf(it, "id") == planId })
+                    if (quotaBytes <= 0L) {
+                        quotaBytes = plans.map { quotaFrom(it) }.firstOrNull { it > 0 } ?: 0L
+                    }
+                } catch (e: FetchException) {
+                    planError = listOf(planError, e.message.orEmpty())
+                        .filter { it.isNotBlank() }.joinToString("; ")
+                }
             }
         }
 
         // 4. Pemakaian resmi periode ini (termasuk pemakaian luar MuseRoom).
+        // Subscription bisa membawa plan lama yang stats-nya ditolak
+        // ("You do not have access to the target plan"); desktop mencoba
+        // tiap plan lalu terakhir tanpa plan_id. Android samakan.
         var usedBytes = 0L
         var projected = false
         var officialOk = false
         val startIso = periodStart.take(10).ifBlank { "2020-01-01" } + "T00:00:00Z"
         val endIso = periodEnd.take(10).ifBlank { "2100-01-01" } + "T23:59:59Z"
-        val statsUrl = STATS_URL +
+        fun statsUrl(forPlanId: String): String = STATS_URL +
             "?timestamp__gte=" + URLEncoder.encode(startIso, "UTF-8") +
             "&timestamp__lte=" + URLEncoder.encode(endIso, "UTF-8") +
-            if (planId.isNotBlank()) "&plan_id=$planId" else ""
-        try {
-            val stats = resultsOf(getJson(statsUrl, apiKey)).firstOrNull()
-            if (stats != null) {
-                val total = numOf(stats, "bandwidth_total", "total_bandwidth", "bandwidth_used", "bandwidth", "usage", "used")
-                val proj = numOf(stats, "bandwidth_projected", "projected_bandwidth")
-                when {
-                    total != null -> { usedBytes = total.toLong(); officialOk = true }
-                    proj != null -> { usedBytes = proj.toLong(); projected = true; officialOk = true }
-                }
+            if (forPlanId.isNotBlank()) "&plan_id=" + URLEncoder.encode(forPlanId, "UTF-8") else ""
+        val candidatePlanIds = (listOf(planId) + subs.map { sub2 ->
+            when (val p = sub2.opt("plan")) {
+                is Number -> p.toLong().toString()
+                is String -> p
+                is JSONObject -> strOf(p, "id")
+                else -> ""
             }
-        } catch (e: FetchException) {
-            if (planId.isBlank()) throw e
-            // Coba tanpa plan_id, sama seperti fallback desktop.
-            val retryUrl = STATS_URL +
-                "?timestamp__gte=" + URLEncoder.encode(startIso, "UTF-8") +
-                "&timestamp__lte=" + URLEncoder.encode(endIso, "UTF-8")
-            val stats = resultsOf(getJson(retryUrl, apiKey)).firstOrNull()
-            val total = stats?.let { numOf(it, "bandwidth_total", "total_bandwidth", "bandwidth_used", "bandwidth", "usage", "used") }
-            if (total != null) { usedBytes = total.toLong(); officialOk = true }
+        }).filter { it.isNotBlank() }.distinct()
+        val attempts = candidatePlanIds + listOf("")
+        val statsErrors = mutableListOf<String>()
+        for (attemptPlanId in attempts) {
+            try {
+                val stats = resultsOf(getJson("stats", statsUrl(attemptPlanId), apiKey)).firstOrNull()
+                if (stats != null) {
+                    val total = numOf(stats, "bandwidth_total", "total_bandwidth", "bandwidth_used", "bandwidth", "usage", "used")
+                    val proj = numOf(stats, "bandwidth_projected", "projected_bandwidth")
+                    when {
+                        total != null -> { usedBytes = total.toLong(); officialOk = true }
+                        proj != null -> { usedBytes = proj.toLong(); projected = true; officialOk = true }
+                    }
+                }
+                if (officialOk) break
+                statsErrors += "Tahap stats" +
+                    (if (attemptPlanId.isBlank()) " (tanpa plan_id)" else " (plan_id $attemptPlanId)") +
+                    ": pemakaian resmi belum terbaca dari respons"
+            } catch (e: FetchException) {
+                statsErrors += (e.message.orEmpty() +
+                    if (attemptPlanId.isBlank()) " (tanpa plan_id)" else " (plan_id $attemptPlanId)")
+            }
         }
-        if (!officialOk) throw FetchException("pemakaian resmi Webshare belum terbaca")
+        if (!officialOk) throw FetchException(
+            "Pemakaian resmi Webshare belum terbaca. " + statsErrors.joinToString(" | ") +
+                if (planError.isNotBlank()) " | $planError" else ""
+        )
+        if (quotaBytes <= 0L) {
+            // Angka resmi terbaca tapi batas kuota tidak: tampilkan sebabnya
+            // penuh, jangan simpan kelompok setengah terbaca (sama desktop).
+            throw FetchException(
+                "Pemakaian resmi terbaca, tapi batas kuota plan belum terbaca." +
+                    if (planError.isNotBlank()) " $planError"
+                    else " Tahap plan: bandwidth_limit kosong/0 di detail dan daftar plan."
+            )
+        }
 
         return FetchedGroup(
             proxies = proxies,

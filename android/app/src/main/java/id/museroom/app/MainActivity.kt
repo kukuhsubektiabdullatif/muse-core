@@ -380,7 +380,10 @@ class MainActivity : Activity() {
                         }
                     } catch (e: Exception) {
                         runOnUiThread {
-                            toast("Gagal tambah kelompok: ${e.message ?: e.javaClass.simpleName}")
+                            errorDialog(
+                                "Gagal tambah kelompok",
+                                e.message ?: e.javaClass.simpleName
+                            )
                         }
                     }
                 }
@@ -443,7 +446,11 @@ class MainActivity : Activity() {
                     Store.save(this, fresh)
                 }
                 runOnUiThread {
-                    toast("Sinkron ${group.name} gagal, angka lama tetap tampil")
+                    errorDialog(
+                        "Sinkron ${group.name} gagal",
+                        (e.message ?: e.javaClass.simpleName) +
+                            "\n\nAngka lama tetap tampil."
+                    )
                     render()
                 }
             }
@@ -476,6 +483,15 @@ class MainActivity : Activity() {
                 render()
             }
             .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Error panjang tampil penuh di dialog, bukan toast terpotong. */
+    private fun errorDialog(titleText: String, message: String) {
+        AlertDialog.Builder(this)
+            .setTitle(titleText)
+            .setMessage(message)
+            .setPositiveButton("Tutup", null)
             .show()
     }
 
