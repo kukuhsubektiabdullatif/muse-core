@@ -1,0 +1,204 @@
+package id.museroom.app
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+
+/** Satu proxy dari satu kelompok Webshare. Password terenkripsi Keystore. */
+data class ProxyEntry(
+    val id: String,
+    val groupId: String,
+    val host: String,
+    val port: Int,
+    val username: String,
+    val sealedPassword: String,
+    val stale: Boolean = false,
+) {
+    fun label(): String = "$host:$port"
+    fun canonicalKey(): String = "http://$username@$host:$port"
+}
+
+/** Satu kelompok = satu akun Webshare = satu API key = satu jatah kuota. */
+data class QuotaGroup(
+    val id: String,
+    var name: String,
+    val sealedKey: String,
+    val apiKeyHash: String,
+    var usedBytes: Long = 0,
+    var quotaBytes: Long = 0,
+    var projected: Boolean = false,
+    var periodStart: String = "",
+    var periodEnd: String = "",
+    var updatedAtUnix: Long = 0,
+    var officialOk: Boolean = false,
+    var lastError: String = "",
+    var needsKey: Boolean = false,
+) {
+    fun remainingBytes(): Long = (quotaBytes - usedBytes).coerceAtLeast(0)
+    fun percent(): Int =
+        if (quotaBytes > 0) ((usedBytes * 100) / quotaBytes).toInt().coerceIn(0, 999) else 0
+}
+
+/** Satu akun Muse = satu slot proses Android. */
+data class Account(
+    val id: String,
+    var name: String,
+    val slot: Int,
+    var proxyId: String = "",
+    var localCycleBytes: Long = 0,
+    var localTodayBytes: Long = 0,
+    var localDay: String = "",
+)
+
+/**
+ * Penyimpanan file JSON di filesDir. Proses utama menulis; proses slot
+ * membaca dan menulis berkas pemakaian lokalnya sendiri, jadi tidak ada
+ * perebutan tulis antarproses pada berkas yang sama.
+ */
+object Store {
+    private fun file(ctx: Context) = File(ctx.filesDir, "museroom-data.json")
+
+    data class Data(
+        val groups: MutableList<QuotaGroup> = mutableListOf(),
+        val proxies: MutableList<ProxyEntry> = mutableListOf(),
+        val accounts: MutableList<Account> = mutableListOf(),
+    )
+
+    @Synchronized
+    fun load(ctx: Context): Data {
+        val f = file(ctx)
+        if (!f.exists()) return Data()
+        return try {
+            val root = JSONObject(f.readText())
+            val data = Data()
+            root.optJSONArray("groups")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    data.groups += QuotaGroup(
+                        id = o.getString("id"),
+                        name = o.optString("name"),
+                        sealedKey = o.optString("sealedKey"),
+                        apiKeyHash = o.optString("apiKeyHash"),
+                        usedBytes = o.optLong("usedBytes"),
+                        quotaBytes = o.optLong("quotaBytes"),
+                        projected = o.optBoolean("projected"),
+                        periodStart = o.optString("periodStart"),
+                        periodEnd = o.optString("periodEnd"),
+                        updatedAtUnix = o.optLong("updatedAtUnix"),
+                        officialOk = o.optBoolean("officialOk"),
+                        lastError = o.optString("lastError"),
+                        needsKey = o.optBoolean("needsKey"),
+                    )
+                }
+            }
+            root.optJSONArray("proxies")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    data.proxies += ProxyEntry(
+                        id = o.getString("id"),
+                        groupId = o.optString("groupId"),
+                        host = o.optString("host"),
+                        port = o.optInt("port"),
+                        username = o.optString("username"),
+                        sealedPassword = o.optString("sealedPassword"),
+                        stale = o.optBoolean("stale"),
+                    )
+                }
+            }
+            root.optJSONArray("accounts")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    data.accounts += Account(
+                        id = o.getString("id"),
+                        name = o.optString("name"),
+                        slot = o.optInt("slot"),
+                        proxyId = o.optString("proxyId"),
+                        localCycleBytes = o.optLong("localCycleBytes"),
+                        localTodayBytes = o.optLong("localTodayBytes"),
+                        localDay = o.optString("localDay"),
+                    )
+                }
+            }
+            data
+        } catch (e: Exception) {
+            Data()
+        }
+    }
+
+    @Synchronized
+    fun save(ctx: Context, data: Data) {
+        val root = JSONObject()
+        root.put("groups", JSONArray().apply {
+            data.groups.forEach { g ->
+                put(JSONObject().apply {
+                    put("id", g.id); put("name", g.name)
+                    put("sealedKey", g.sealedKey); put("apiKeyHash", g.apiKeyHash)
+                    put("usedBytes", g.usedBytes); put("quotaBytes", g.quotaBytes)
+                    put("projected", g.projected)
+                    put("periodStart", g.periodStart); put("periodEnd", g.periodEnd)
+                    put("updatedAtUnix", g.updatedAtUnix)
+                    put("officialOk", g.officialOk); put("lastError", g.lastError)
+                    put("needsKey", g.needsKey)
+                })
+            }
+        })
+        root.put("proxies", JSONArray().apply {
+            data.proxies.forEach { p ->
+                put(JSONObject().apply {
+                    put("id", p.id); put("groupId", p.groupId)
+                    put("host", p.host); put("port", p.port)
+                    put("username", p.username)
+                    put("sealedPassword", p.sealedPassword); put("stale", p.stale)
+                })
+            }
+        })
+        root.put("accounts", JSONArray().apply {
+            data.accounts.forEach { a ->
+                put(JSONObject().apply {
+                    put("id", a.id); put("name", a.name); put("slot", a.slot)
+                    put("proxyId", a.proxyId)
+                    put("localCycleBytes", a.localCycleBytes)
+                    put("localTodayBytes", a.localTodayBytes)
+                    put("localDay", a.localDay)
+                })
+            }
+        })
+        val tmp = File(ctx.filesDir, "museroom-data.json.tmp")
+        tmp.writeText(root.toString())
+        tmp.renameTo(file(ctx))
+    }
+
+    /** Pemakaian lokal per akun ditulis proses slot ke berkasnya sendiri. */
+    fun writeUsage(ctx: Context, accountId: String, cycleBytes: Long, todayBytes: Long, day: String) {
+        try {
+            File(ctx.filesDir, "usage-$accountId.json").writeText(
+                JSONObject().apply {
+                    put("cycleBytes", cycleBytes)
+                    put("todayBytes", todayBytes)
+                    put("day", day)
+                }.toString()
+            )
+        } catch (e: Exception) {
+            // Hitungan lokal gagal ditulis bukan alasan crash.
+        }
+    }
+
+    fun readUsage(ctx: Context, accountId: String): Triple<Long, Long, String>? = try {
+        val f = File(ctx.filesDir, "usage-$accountId.json")
+        if (!f.exists()) null else {
+            val o = JSONObject(f.readText())
+            Triple(o.optLong("cycleBytes"), o.optLong("todayBytes"), o.optString("day"))
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    fun sha256Hex(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    fun newId(prefix: String): String =
+        prefix + "-" + java.util.UUID.randomUUID().toString().take(8)
+}

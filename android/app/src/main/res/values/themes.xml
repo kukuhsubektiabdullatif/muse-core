@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MuseRoom" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#171A1E</item>
+        <item name="android:statusBarColor">#171A1E</item>
+        <item name="android:navigationBarColor">#171A1E</item>
+        <item name="android:colorAccent">#E8B34B</item>
+    </style>
+</resources>

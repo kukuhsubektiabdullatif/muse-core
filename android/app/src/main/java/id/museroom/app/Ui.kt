@@ -1,0 +1,96 @@
+package id.museroom.app
+
+import android.app.Application
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/** Palet graphite-brass Satu Fokus, sederhana tapi modern. */
+object Palette {
+    const val BG = 0xFF171A1E.toInt()
+    const val SURFACE = 0xFF1F2329.toInt()
+    const val SURFACE2 = 0xFF262C34.toInt()
+    const val TEXT = 0xFFF2EFE9.toInt()
+    const val MUTED = 0xFFA7ADB6.toInt()
+    const val ACCENT = 0xFFE8B34B.toInt()
+    const val ON_ACCENT = 0xFF1B1608.toInt()
+    const val DANGER = 0xFFE0655A.toInt()
+    const val OK = 0xFF7BC47F.toInt()
+}
+
+fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+fun card(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
+    orientation = LinearLayout.VERTICAL
+    background = GradientDrawable().apply {
+        setColor(Palette.SURFACE)
+        cornerRadius = ctx.dp(16).toFloat()
+    }
+    setPadding(ctx.dp(16), ctx.dp(14), ctx.dp(16), ctx.dp(14))
+    layoutParams = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { bottomMargin = ctx.dp(12) }
+}
+
+fun title(ctx: Context, text: String, size: Float = 20f): TextView = TextView(ctx).apply {
+    this.text = text
+    textSize = size
+    setTextColor(Palette.TEXT)
+    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+}
+
+fun body(ctx: Context, text: String, muted: Boolean = false, size: Float = 14f): TextView =
+    TextView(ctx).apply {
+        this.text = text
+        textSize = size
+        setTextColor(if (muted) Palette.MUTED else Palette.TEXT)
+    }
+
+fun accentButton(ctx: Context, text: String, onClick: () -> Unit): Button = Button(ctx).apply {
+    this.text = text
+    isAllCaps = false
+    setTextColor(Palette.ON_ACCENT)
+    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    background = GradientDrawable().apply {
+        setColor(Palette.ACCENT)
+        cornerRadius = ctx.dp(12).toFloat()
+    }
+    setOnClickListener { onClick() }
+}
+
+fun ghostButton(ctx: Context, text: String, onClick: () -> Unit): Button = Button(ctx).apply {
+    this.text = text
+    isAllCaps = false
+    setTextColor(Palette.TEXT)
+    background = GradientDrawable().apply {
+        setColor(Palette.SURFACE2)
+        cornerRadius = ctx.dp(12).toFloat()
+    }
+    setOnClickListener { onClick() }
+}
+
+fun row(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
+    orientation = LinearLayout.HORIZONTAL
+    layoutParams = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    )
+}
+
+fun spacer(ctx: Context, heightDp: Int): View = View(ctx).apply {
+    layoutParams = LinearLayout.LayoutParams(1, ctx.dp(heightDp))
+}
+
+fun fmtBytes(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
+    bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    else -> "%.2f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
+}
+
+class MuseRoomApp : Application()

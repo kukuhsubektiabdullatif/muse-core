@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Izin minimal: internet + notifikasi saja. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:name=".MuseRoomApp"
+        android:label="MuseRoom"
+        android:theme="@style/Theme.MuseRoom"
+        android:usesCleartextTraffic="false"
+        android:allowBackup="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MuseRoom">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Satu akun satu proses: ProxyController berlaku per proses,
+             jadi tiap slot bisa memakai proxy-nya sendiri bersamaan.
+             Tidak ada batas angka akun bangun; tidur/bangun kondisional
+             mengikuti tekanan memori HP (onTrimMemory + LMK Android). -->
+        <activity
+            android:name=".Slot1Activity"
+            android:process=":slot1"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MuseRoom" />
+        <activity
+            android:name=".Slot2Activity"
+            android:process=":slot2"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MuseRoom" />
+        <activity
+            android:name=".Slot3Activity"
+            android:process=":slot3"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MuseRoom" />
+        <activity
+            android:name=".Slot4Activity"
+            android:process=":slot4"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MuseRoom" />
+        <activity
+            android:name=".Slot5Activity"
+            android:process=":slot5"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MuseRoom" />
+        <activity
+            android:name=".Slot6Activity"
+            android:process=":slot6"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MuseRoom" />
+        <activity
+            android:name=".Slot7Activity"
+            android:process=":slot7"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MuseRoom" />
+        <activity
+            android:name=".Slot8Activity"
+            android:process=":slot8"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MuseRoom" />
+    </application>
+</manifest>
