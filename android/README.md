@@ -1,4 +1,4 @@
-# MuseRoom Android — tahap 1 uji bukti
+# MuseRoom Android
 
 ![Logo MuseRoom](assets/logo-museroom.svg)
 
@@ -41,3 +41,14 @@ GitHub Actions workflow `build-android.yml` menghasilkan artifact
 `museroom-android-apk` berisi APK debug sideload. Rilis resmi nanti
 ditandatangani keystore Kukuh lewat GitHub Secrets, keystore tidak pernah
 masuk repo.
+
+## UI/UX dan sesi
+
+Keputusan riset pola account manager premium, perbaikan sesi persisten
+(URL chat terakhir dipulihkan, domain auth Meta tetap di dalam WebView),
+dan penjelasan jujur batasan region ada di `RENCANA-UI-UX.md`. Ringkasnya:
+beranda kartu akun ringkas dengan avatar inisial dan status Bangun/Tidur,
+satu aksi utama Buka chat, aksi sekunder di menu, kelompok kuota ringkas
+dengan detail proxy satu ketukan di dalam, pencarian bila isi banyak, dan
+keadaan kosong yang mengajar langkah pertama. Proxy US tidak mengubah
+region akun yang sudah terkunci; MuseRoom tidak melakukan spoofing region.

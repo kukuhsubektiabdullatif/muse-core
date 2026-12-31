@@ -2,12 +2,17 @@ package id.museroom.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -19,15 +24,18 @@ import androidx.webkit.WebViewFeature
 import java.util.concurrent.Executors
 
 /**
- * Beranda MuseRoom Android: akun dan kelompok kuota, sama desktop.
- * Tambah API key Webshare memunculkan 10 proxy otomatis; tambah lagi,
- * kelompok baru lagi. Meter resmi dari Webshare, pemakaian lokal per Muse
- * di bawahnya. Tanpa batas angka akun bangun.
+ * Beranda MuseRoom Android, pola account manager premium yang sederhana:
+ * kartu akun ringkas (avatar inisial, status bangun/tidur ditulis, kelompok
+ * dan sisa kuota, IP keluar terakhir, pemakaian lokal), satu aksi utama
+ * Buka chat, aksi sekunder di menu. Kelompok kuota ringkas di beranda;
+ * daftar proxy mentah hanya di detail kelompok. Tambah akun dan tambah
+ * kelompok selalu terlihat. Pencarian muncul bila isi sudah banyak.
  */
 class MainActivity : Activity() {
 
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var container: LinearLayout
+    private var query: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,9 +60,16 @@ class MainActivity : Activity() {
         if (::container.isInitialized) render()
     }
 
+    private fun awakeSlots(): Set<Int> {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val procs = am.runningAppProcesses ?: return emptySet()
+        return procs.mapNotNull { p ->
+            Regex(":slot(\\d+)$").find(p.processName)?.groupValues?.get(1)?.toIntOrNull()
+        }.toSet()
+    }
+
     private fun render() {
         val data = Store.load(this)
-        // Gabungkan pemakaian lokal terbaru dari proses slot.
         data.accounts.forEach { a ->
             Store.readUsage(this, a.id)?.let { (cycle, todayBytes, day) ->
                 a.localCycleBytes = cycle
@@ -62,75 +77,169 @@ class MainActivity : Activity() {
                 a.localDay = day
             }
         }
+        val awake = awakeSlots()
+        val q = query.trim().lowercase()
+        val accounts = data.accounts.filter { q.isBlank() || it.name.lowercase().contains(q) }
+        val groups = data.groups.filter { q.isBlank() || it.name.lowercase().contains(q) }
         container.removeAllViews()
 
-        container.addView(title(this, "MuseRoom", 26f))
-        container.addView(body(this, "Satu akun satu ruangan, proxy dan kuotanya sendiri.", muted = true))
-        container.addView(spacer(this, 16))
+        // Kepala: nama aplikasi + info, tanpa panel uji bukti memenuhi layar.
+        val head = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val headText = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        headText.addView(title(this, "MuseRoom", 26f))
+        headText.addView(body(this, "Satu akun satu ruangan, proxy dan kuotanya sendiri.", muted = true, size = 13f))
+        head.addView(headText)
+        head.addView(iconButton(this, "ⓘ", "Tentang dan bantuan") { showInfo() })
+        container.addView(head)
+        container.addView(spacer(this, 14))
+
+        // Aksi tambah selalu jelas dan terpisah dari membuka akun.
+        val addRow = row(this)
+        addRow.addView(accentButton(this, "+ Tambah akun") { addAccount(data) }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        addRow.addView(ghostButton(this, "+ Kelompok Webshare") { addGroup(data) }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { leftMargin = dp(8) }
+        })
+        container.addView(addRow)
+        container.addView(spacer(this, 14))
+
+        if (data.accounts.size + data.groups.size > 4) {
+            val search = EditText(this).apply {
+                hint = "Cari akun atau kelompok"
+                setText(query)
+                setSelection(text.length)
+                setTextColor(Palette.TEXT)
+                setHintTextColor(Palette.MUTED)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Palette.SURFACE)
+                    cornerRadius = dp(12).toFloat()
+                }
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(14) }
+                addTextChangedListener(object : TextWatcher {
+                    override fun afterTextChanged(s: Editable?) {
+                        val v = s?.toString().orEmpty()
+                        if (v != query) { query = v; render() }
+                    }
+                    override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                    override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                })
+            }
+            container.addView(search)
+            if (search.hasFocus() || query.isNotBlank()) {
+                search.requestFocus()
+                search.setSelection(search.text.length)
+            }
+        }
 
         // --- Akun ---
         container.addView(title(this, "Akun", 18f))
         container.addView(spacer(this, 8))
         if (data.accounts.isEmpty()) {
             val c = card(this)
-            c.addView(body(this, "Belum ada akun. Tambah akun pertama, lalu kunci satu proxy ke akun itu.", muted = true))
-            container.addView(c)
-        }
-        data.accounts.forEach { account ->
-            val proxy = data.proxies.firstOrNull { it.id == account.proxyId }
-            val group = data.groups.firstOrNull { it.id == proxy?.groupId }
-            val c = card(this)
-            c.addView(title(this, account.name, 17f))
+            c.addView(title(this, "Mulai dari sini", 16f))
+            c.addView(spacer(this, 6))
             c.addView(body(
                 this,
-                when {
+                "1. Tambah kelompok Webshare, 10 proxy muncul otomatis.\n" +
+                    "2. Tambah akun, beri nama yang mudah dikenali.\n" +
+                    "3. Kunci satu proxy ke akun itu lewat menu kartu akun.\n" +
+                    "4. Ketuk Buka chat dan login sekali. Sesudah itu sesi dan " +
+                    "chat terakhir tersimpan, keluar-masuk tidak mengulang dari awal.",
+                muted = true, size = 13f
+            ))
+            container.addView(c)
+        } else if (accounts.isEmpty()) {
+            val c = card(this)
+            c.addView(body(this, "Tidak ada akun yang cocok dengan pencarian.", muted = true))
+            container.addView(c)
+        }
+        accounts.forEach { account ->
+            val proxy = data.proxies.firstOrNull { it.id == account.proxyId }
+            val group = data.groups.firstOrNull { it.id == proxy?.groupId }
+            val state = Store.readState(this, account.id)
+            val isAwake = account.slot in awake
+            val c = card(this)
+            c.isClickable = true
+            c.setOnClickListener { openAccount(account) }
+
+            val top = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            top.addView(avatar(this, account.name))
+            val mid = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { leftMargin = dp(12) }
+            }
+            mid.addView(title(this, account.name, 17f))
+            mid.addView(body(
+                this,
+                (if (isAwake) "● Bangun" else "○ Tidur") + " · " + when {
                     proxy == null -> "belum dikunci ke proxy"
-                    group != null -> "${group.name} · ${proxy.label()}"
-                    else -> proxy.label()
+                    group != null && group.officialOk && group.quotaBytes > 0 ->
+                        "${group.name} sisa ${fmtBytes(group.remainingBytes())}"
+                    group != null -> "${group.name} · kuota belum terbaca"
+                    else -> "proxy tanpa kelompok"
+                },
+                muted = true, size = 13f
+            ).apply {
+                if (isAwake) setTextColor(Palette.OK)
+            })
+            top.addView(mid)
+            top.addView(iconButton(this, "⋮", "Menu akun ${account.name}") {
+                accountMenu(data, account, isAwake)
+            })
+            c.addView(top)
+            c.addView(spacer(this, 8))
+            c.addView(body(
+                this,
+                buildString {
+                    if (state.exitIp.isNotBlank()) append("IP keluar terakhir ${state.exitIp} · ")
+                    append("lokal hari ini ${fmtBytes(account.localTodayBytes)}")
+                    append(" · siklus ${fmtBytes(account.localCycleBytes)}")
                 },
                 muted = true, size = 13f
             ))
-            c.addView(body(
-                this,
-                "pemakaian lokal: hari ini ${fmtBytes(account.localTodayBytes)} · siklus ${fmtBytes(account.localCycleBytes)}",
-                muted = true, size = 13f
-            ))
             c.addView(spacer(this, 10))
-            val r = row(this)
-            r.addView(accentButton(this, "Buka chat") { openAccount(account) }.apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            r.addView(ghostButton(this, "Ganti proxy") { pickProxy(data, account) }.apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { leftMargin = dp(8) }
-            })
-            c.addView(r)
+            c.addView(accentButton(this, "Buka chat") { openAccount(account) })
             container.addView(c)
         }
-        container.addView(ghostButton(this, "+ Tambah akun") { addAccount(data) })
-        container.addView(spacer(this, 20))
+        container.addView(spacer(this, 12))
 
-        // --- Kelompok kuota ---
+        // --- Kelompok kuota ringkas, detail dibuka bila perlu ---
         container.addView(title(this, "Kelompok kuota", 18f))
         container.addView(spacer(this, 8))
         if (data.groups.isEmpty()) {
             val c = card(this)
             c.addView(body(
                 this,
-                "Belum ada kelompok. Tambah API key Webshare, 10 proxy-nya muncul otomatis " +
-                    "beserta meteran resminya.",
-                muted = true
+                "Belum ada kelompok. Ketuk + Kelompok Webshare di atas, tempel API key, " +
+                    "10 proxy dan meteran resminya muncul otomatis.",
+                muted = true, size = 13f
             ))
             container.addView(c)
-        }
-        data.groups.forEach { group ->
-            val proxies = data.proxies.filter { it.groupId == group.id }
+        } else if (groups.isEmpty()) {
             val c = card(this)
-            val head = row(this)
-            head.addView(title(this, group.name, 17f).apply {
+            c.addView(body(this, "Tidak ada kelompok yang cocok dengan pencarian.", muted = true))
+            container.addView(c)
+        }
+        groups.forEach { group ->
+            val proxies = data.proxies.filter { it.groupId == group.id }
+            val free = proxies.count { p -> data.accounts.none { it.proxyId == p.id } }
+            val c = card(this)
+            c.isClickable = true
+            c.setOnClickListener { groupDetail(data, group) }
+            val headRow = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            headRow.addView(title(this, group.name, 17f).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            head.addView(title(
+            headRow.addView(title(
                 this,
                 if (group.officialOk && group.quotaBytes > 0) fmtBytes(group.remainingBytes())
                 else "belum terbaca",
@@ -145,7 +254,14 @@ class MainActivity : Activity() {
                     }
                 )
             })
-            c.addView(head)
+            headRow.addView(iconButton(this, "⋮", "Menu kelompok ${group.name}") {
+                groupMenu(data, group)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = dp(8) }
+            })
+            c.addView(headRow)
             c.addView(body(
                 this,
                 if (group.officialOk && group.quotaBytes > 0) {
@@ -173,9 +289,11 @@ class MainActivity : Activity() {
             val localTotal = data.accounts
                 .filter { a -> proxies.any { it.id == a.proxyId } }
                 .sumOf { it.localCycleBytes }
+            c.addView(spacer(this, 6))
             c.addView(body(
                 this,
-                "${proxies.size} proxy · pemakaian lokal Muse siklus ini ${fmtBytes(localTotal)}",
+                "${proxies.size} proxy · $free bebas · pemakaian lokal Muse ${fmtBytes(localTotal)}" +
+                    " · ketuk untuk detail",
                 muted = true, size = 13f
             ))
             if (group.needsKey) {
@@ -185,49 +303,137 @@ class MainActivity : Activity() {
             } else if (group.lastError.isNotBlank()) {
                 c.addView(body(this, group.lastError, muted = true, size = 12f))
             }
-            c.addView(spacer(this, 10))
-            proxies.forEach { p ->
-                val holder = data.accounts.firstOrNull { it.proxyId == p.id }
-                c.addView(body(
-                    this,
-                    "${p.label()}  ·  " + (holder?.name ?: "bebas") + if (p.stale) "  ·  diganti" else "",
-                    muted = holder == null, size = 13f
-                ))
-            }
-            c.addView(spacer(this, 10))
-            val r = row(this)
-            r.addView(ghostButton(this, "Refresh") { refreshGroup(data, group) }.apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            r.addView(ghostButton(this, "Ganti nama") { renameGroup(data, group) }.apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { leftMargin = dp(8) }
-            })
-            r.addView(ghostButton(this, "Hapus") { deleteGroup(data, group) }.apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { leftMargin = dp(8) }
-            })
-            c.addView(r)
             container.addView(c)
         }
-        container.addView(accentButton(this, "+ Tambah kelompok Webshare") { addGroup(data) })
-        container.addView(spacer(this, 20))
+    }
 
-        // --- Uji bukti ---
-        val proof = card(this)
-        proof.addView(title(this, "Uji bukti tahap 1", 16f))
-        val webViewVersion = WebViewCompat.getCurrentWebViewPackage(this)?.versionName ?: "tidak diketahui"
-        proof.addView(body(
+    private fun accountMenu(data: Store.Data, account: Account, isAwake: Boolean) {
+        val items = mutableListOf("Ganti proxy", "Ganti nama")
+        if (isAwake) items += "Tidurkan"
+        items += "Hapus akun"
+        AlertDialog.Builder(this)
+            .setTitle(account.name)
+            .setItems(items.toTypedArray()) { _, which ->
+                when (items[which]) {
+                    "Ganti proxy" -> pickProxy(data, account)
+                    "Ganti nama" -> renameAccount(data, account)
+                    "Tidurkan" -> sleepAccount(account)
+                    "Hapus akun" -> deleteAccount(data, account)
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun groupMenu(data: Store.Data, group: QuotaGroup) {
+        val items = arrayOf("Lihat detail proxy", "Refresh kuota", "Ganti nama", "Hapus kelompok")
+        AlertDialog.Builder(this)
+            .setTitle(group.name)
+            .setItems(items) { _, which ->
+                when (items[which]) {
+                    "Lihat detail proxy" -> groupDetail(data, group)
+                    "Refresh kuota" -> refreshGroup(data, group)
+                    "Ganti nama" -> renameGroup(data, group)
+                    "Hapus kelompok" -> deleteGroup(data, group)
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Detail kelompok: di sinilah daftar proxy mentah layak tampil. */
+    private fun groupDetail(data: Store.Data, group: QuotaGroup) {
+        val proxies = data.proxies.filter { it.groupId == group.id }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        box.addView(body(
             this,
-            "WebView HP: $webViewVersion\n" +
-                "Proxy override per proses: " +
-                (if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) "didukung" else "tidak didukung") +
-                "\nBuktikan: kunci dua akun ke dua proxy berbeda, buka keduanya, " +
-                "IP keluar di kepala chat harus berbeda dan sesuai proxy masing-masing. " +
-                "Login akun cadangan di satu akun tidak boleh muncul di akun lain.",
+            if (group.officialOk && group.quotaBytes > 0) {
+                "Sisa resmi ${fmtBytes(group.remainingBytes())} dari ${fmtBytes(group.quotaBytes)}" +
+                    " · terpakai ${fmtBytes(group.usedBytes)} (${group.percent()}%)" +
+                    " · reset ${group.periodEnd.take(10)}"
+            } else "Angka resmi belum terbaca · reset ${group.periodEnd.take(10)}",
             muted = true, size = 13f
         ))
-        container.addView(proof)
+        box.addView(spacer(this, 10))
+        proxies.forEach { p ->
+            val holder = data.accounts.firstOrNull { it.proxyId == p.id }
+            box.addView(body(
+                this,
+                "${p.label()}  ·  " + (holder?.name ?: "bebas") + if (p.stale) "  ·  diganti" else "",
+                muted = holder == null, size = 13f
+            ))
+        }
+        val scroll = ScrollView(this).apply { addView(box) }
+        AlertDialog.Builder(this)
+            .setTitle(group.name)
+            .setView(scroll)
+            .setPositiveButton("Refresh kuota") { _, _ -> refreshGroup(data, group) }
+            .setNeutralButton("Ganti nama") { _, _ -> renameGroup(data, group) }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun showInfo() {
+        val webViewVersion = WebViewCompat.getCurrentWebViewPackage(this)?.versionName ?: "tidak diketahui"
+        AlertDialog.Builder(this)
+            .setTitle("Tentang MuseRoom")
+            .setMessage(
+                "Satu akun satu ruangan: sesi login, proxy, dan kuota tiap akun terpisah. " +
+                    "Login sekali per akun; chat terakhir dipulihkan saat akun dibuka lagi.\n\n" +
+                    "Status Bangun artinya proses akun sedang hidup di HP. Tidur artinya " +
+                    "prosesnya berhenti menghemat memori, sesinya tetap tersimpan dan " +
+                    "membuka akun membangunkannya tanpa login ulang. Tidak ada batas " +
+                    "angka akun bangun; HP yang menentukan lewat tekanan memori.\n\n" +
+                    "Angka sisa resmi berasal langsung dari Webshare dan mencakup " +
+                    "pemakaian di luar MuseRoom. Pemakaian lokal adalah hitungan " +
+                    "MuseRoom di HP ini per akun.\n\n" +
+                    "WebView HP: $webViewVersion · proxy per proses: " +
+                    (if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) "didukung" else "tidak didukung")
+            )
+            .setPositiveButton("Tutup", null)
+            .show()
+    }
+
+    private fun sleepAccount(account: Account) {
+        sendBroadcast(Intent(AccountActivity.ACTION_SLEEP).apply {
+            setPackage(packageName)
+            putExtra(AccountActivity.EXTRA_ACCOUNT_ID, account.id)
+        })
+        toast("${account.name} ditidurkan, sesinya tetap tersimpan")
+        container.postDelayed({ render() }, 600)
+    }
+
+    private fun renameAccount(data: Store.Data, account: Account) {
+        inputDialog("Ganti nama akun", "Nama akun", initial = account.name) { name ->
+            if (name.isBlank()) return@inputDialog
+            account.name = name
+            Store.save(this, data)
+            render()
+        }
+    }
+
+    private fun deleteAccount(data: Store.Data, account: Account) {
+        AlertDialog.Builder(this)
+            .setTitle("Hapus akun ${account.name}?")
+            .setMessage(
+                "Kartu akun, hitungan lokal, dan sesi login di slot ini dihapus. " +
+                    "Proxy-nya bebas lagi untuk akun lain."
+            )
+            .setPositiveButton("Hapus") { _, _ ->
+                sendBroadcast(Intent(AccountActivity.ACTION_CLEAR_SESSION).apply {
+                    setPackage(packageName)
+                    putExtra(AccountActivity.EXTRA_ACCOUNT_ID, account.id)
+                })
+                data.accounts.removeAll { it.id == account.id }
+                Store.save(this, data)
+                Store.deleteAccountFiles(this, account.id)
+                render()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
     }
 
     private fun openAccount(account: Account) {
@@ -244,15 +450,17 @@ class MainActivity : Activity() {
         startActivity(Intent(this, cls).apply {
             putExtra(AccountActivity.EXTRA_ACCOUNT_ID, account.id)
             putExtra(AccountActivity.EXTRA_ACCOUNT_NAME, account.name)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         })
     }
 
     private fun inputDialog(
-        titleText: String, hint: String, password: Boolean = false, onOk: (String) -> Unit
+        titleText: String, hint: String, password: Boolean = false,
+        initial: String = "", onOk: (String) -> Unit
     ) {
         val input = EditText(this).apply {
             this.hint = hint
+            if (initial.isNotBlank()) { setText(initial); setSelection(text.length) }
             if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setTextColor(Palette.TEXT)
             setHintTextColor(Palette.MUTED)
@@ -458,7 +666,7 @@ class MainActivity : Activity() {
     }
 
     private fun renameGroup(data: Store.Data, group: QuotaGroup) {
-        inputDialog("Ganti nama kelompok", group.name) { name ->
+        inputDialog("Ganti nama kelompok", "Nama kelompok", initial = group.name) { name ->
             if (name.isBlank()) return@inputDialog
             if (data.groups.any { it.id != group.id && it.name.equals(name, true) }) {
                 toast("Nama kelompok sudah dipakai")

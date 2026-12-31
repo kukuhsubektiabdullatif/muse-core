@@ -195,6 +195,57 @@ object Store {
         null
     }
 
+    /** Keadaan terakhir akun: URL chat, IP keluar, waktu dibuka. Ditulis proses slot. */
+    data class AccountState(
+        val lastUrl: String = "",
+        val exitIp: String = "",
+        val lastOpenedUnix: Long = 0,
+        val awake: Boolean = false,
+    )
+
+    fun writeState(ctx: Context, accountId: String, state: AccountState) {
+        try {
+            File(ctx.filesDir, "state-$accountId.json").writeText(
+                JSONObject().apply {
+                    put("lastUrl", state.lastUrl)
+                    put("exitIp", state.exitIp)
+                    put("lastOpenedUnix", state.lastOpenedUnix)
+                    put("awake", state.awake)
+                }.toString()
+            )
+        } catch (e: Exception) {
+        }
+    }
+
+    fun readState(ctx: Context, accountId: String): AccountState = try {
+        val f = File(ctx.filesDir, "state-$accountId.json")
+        if (!f.exists()) AccountState() else {
+            val o = JSONObject(f.readText())
+            AccountState(
+                lastUrl = o.optString("lastUrl"),
+                exitIp = o.optString("exitIp"),
+                lastOpenedUnix = o.optLong("lastOpenedUnix"),
+                awake = o.optBoolean("awake"),
+            )
+        }
+    } catch (e: Exception) {
+        AccountState()
+    }
+
+    /** Pemilik sesi terakhir per slot, supaya slot bekas akun lain dibersihkan dulu. */
+    fun readSlotOwner(ctx: Context, slot: Int): String = try {
+        File(ctx.filesDir, "slot-owner-$slot.txt").readText().trim()
+    } catch (e: Exception) { "" }
+
+    fun writeSlotOwner(ctx: Context, slot: Int, accountId: String) {
+        try { File(ctx.filesDir, "slot-owner-$slot.txt").writeText(accountId) } catch (e: Exception) { }
+    }
+
+    fun deleteAccountFiles(ctx: Context, accountId: String) {
+        File(ctx.filesDir, "usage-$accountId.json").delete()
+        File(ctx.filesDir, "state-$accountId.json").delete()
+    }
+
     fun sha256Hex(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }

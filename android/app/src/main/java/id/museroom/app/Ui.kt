@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.view.Gravity
 
 /** Palet graphite-brass Satu Fokus, sederhana tapi modern. */
 object Palette {
@@ -94,3 +95,34 @@ fun fmtBytes(bytes: Long): String = when {
 }
 
 class MuseRoomApp : Application()
+
+/** Avatar inisial lingkaran, pola account switcher premium. */
+fun avatar(ctx: Context, name: String, sizeDp: Int = 44): TextView = TextView(ctx).apply {
+    text = name.trim().take(1).uppercase().ifBlank { "?" }
+    textSize = 18f
+    gravity = Gravity.CENTER
+    setTextColor(Palette.ON_ACCENT)
+    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    background = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(Palette.ACCENT)
+    }
+    layoutParams = LinearLayout.LayoutParams(ctx.dp(sizeDp), ctx.dp(sizeDp))
+}
+
+/** Tombol ikon/teks kecil untuk menu sekunder, target sentuh tetap besar. */
+fun iconButton(ctx: Context, text: String, desc: String, onClick: () -> Unit): Button =
+    Button(ctx).apply {
+        this.text = text
+        contentDescription = desc
+        isAllCaps = false
+        textSize = 18f
+        setTextColor(Palette.TEXT)
+        background = GradientDrawable().apply {
+            setColor(Palette.SURFACE2)
+            cornerRadius = ctx.dp(12).toFloat()
+        }
+        minWidth = ctx.dp(48)
+        minHeight = ctx.dp(48)
+        setOnClickListener { onClick() }
+    }
