@@ -19,6 +19,10 @@ Aplikasi Android pendamping MuseRoom, sederhana tapi modern
   (termasuk pemakaian di luar MuseRoom), plus pemakaian lokal per Muse.
 - Satu akun satu proses Android (`:slot1` sampai `:slot8`), jadi tiap akun
   proxy-nya sendiri bersamaan dan sesi loginnya terpisah.
+- Akun bisa dipilih **Tanpa proxy (ikut jaringan/VPN HP)** saat tambah
+  akun atau ganti proxy, untuk akun yang hidup di VPN HP. Membuka akun
+  itu membersihkan proxy override prosesnya; pemakaian lokal jalur ini
+  tidak dihitung. MuseRoom tidak menyediakan VPN sendiri.
 - Tanpa batas angka akun bangun. Tidur/bangun kondisional mengikuti
   tekanan memori HP (`onTrimMemory` kritis + Low Memory Killer Android);
   membuka akun tidur membangunkannya tanpa login ulang.

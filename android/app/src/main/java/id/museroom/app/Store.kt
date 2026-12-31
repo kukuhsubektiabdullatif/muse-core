@@ -47,6 +47,8 @@ data class Account(
     var name: String,
     val slot: Int,
     var proxyId: String = "",
+    /** Pilihan sadar: tanpa proxy, ikut jaringan/VPN HP. Beda dari belum dikunci. */
+    var noProxy: Boolean = false,
     var localCycleBytes: Long = 0,
     var localTodayBytes: Long = 0,
     var localDay: String = "",
@@ -115,6 +117,7 @@ object Store {
                         name = o.optString("name"),
                         slot = o.optInt("slot"),
                         proxyId = o.optString("proxyId"),
+                        noProxy = o.optBoolean("noProxy"),
                         localCycleBytes = o.optLong("localCycleBytes"),
                         localTodayBytes = o.optLong("localTodayBytes"),
                         localDay = o.optString("localDay"),
@@ -159,6 +162,7 @@ object Store {
                 put(JSONObject().apply {
                     put("id", a.id); put("name", a.name); put("slot", a.slot)
                     put("proxyId", a.proxyId)
+                    put("noProxy", a.noProxy)
                     put("localCycleBytes", a.localCycleBytes)
                     put("localTodayBytes", a.localTodayBytes)
                     put("localDay", a.localDay)

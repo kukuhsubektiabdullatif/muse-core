@@ -2,6 +2,7 @@ package id.museroom.app
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
 import android.content.Context
@@ -62,6 +63,9 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     private var localDay: String = ""
     private var state = Store.AccountState()
     private var localPort: Int = 0
+    /** Jalur yang sedang terpasang di proses ini, untuk deteksi ganti jalur. */
+    private var appliedRoute: String = ""
+
     private var errorPanel: LinearLayout? = null
     private var loadingBar: ProgressBar? = null
     @Volatile private var foreground = false
@@ -111,7 +115,10 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
 
         val data = Store.load(this)
         val account = data.accounts.firstOrNull { it.id == accountId }
-        val proxy = data.proxies.firstOrNull { it.id == account?.proxyId }
+        val noProxy = account?.noProxy == true
+        appliedRoute = if (noProxy) "tanpa-proxy" else account?.proxyId.orEmpty()
+        val proxy = if (noProxy) null
+            else data.proxies.firstOrNull { it.id == account?.proxyId }
         val group = data.groups.firstOrNull { it.id == proxy?.groupId }
 
         val saved = Store.readUsage(this, accountId)
@@ -151,8 +158,10 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             "${group.name} sisa ${fmtBytes(group.remainingBytes())} · reset ${group.periodEnd.take(10)}"
         } else if (group != null) {
             "${group.name} · kuota belum terbaca"
+        } else if (noProxy) {
+            "Tanpa proxy (ikut jaringan/VPN HP)"
         } else {
-            "tanpa proxy kelompok"
+            "belum dikunci ke proxy"
         }
         titles.addView(body(this, pillText, muted = true, size = 12f))
         val ipLine = body(
@@ -166,6 +175,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             hideError()
             webView?.reload()
         })
+        header.addView(iconButton(this, "⋮", "Ganti proxy") { pickRouteInChat() })
         root.addView(header)
 
         loadingBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -284,9 +294,17 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     }
                 }
             } else {
-                ipLine.text = "IP keluar: langsung (tanpa proxy)"
-                wv.loadUrl(state.lastUrl.takeIf { isRestorable(it) } ?: "https://muse.ai")
-                checkExitIp(0, ipLine)
+                // Tanpa proxy: bersihkan override proses ini dulu (bisa
+                // sisa jalur proxy sebelumnya), baru muat lewat jaringan/
+                // VPN HP apa adanya. Pemakaian lokal tidak dihitung di
+                // jalur ini karena tidak lewat forwarder.
+                ipLine.text = "IP keluar: memeriksa (ikut jaringan/VPN HP)…"
+                clearProxyOverride {
+                    runOnUiThread {
+                        wv.loadUrl(state.lastUrl.takeIf { isRestorable(it) } ?: "https://muse.ai")
+                        checkExitIp(0, ipLine)
+                    }
+                }
             }
         }
 
@@ -312,8 +330,16 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val id = intent.getStringExtra(EXTRA_ACCOUNT_ID).orEmpty()
-        // Akun sama dibuka lagi: cukup ke depan, jangan muat ulang dari awal.
-        if (id.isNotBlank() && id != accountId) recreate()
+        if (id.isNotBlank() && id != accountId) {
+            recreate()
+            return
+        }
+        // Akun sama dibuka lagi: cukup ke depan, jangan muat ulang dari
+        // awal, kecuali jalurnya diganti dari beranda (proxy <-> tanpa
+        // proxy) selagi proses ini hidup. Override lama harus diganti.
+        val account = Store.load(this).accounts.firstOrNull { it.id == accountId }
+        val route = if (account?.noProxy == true) "tanpa-proxy" else account?.proxyId.orEmpty()
+        if (route != appliedRoute) recreate()
     }
 
     private fun isTrusted(host: String): Boolean {
@@ -355,12 +381,86 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             webView?.loadUrl(url)
         })
         panel.addView(spacer(this, 8))
-        panel.addView(ghostButton(this, "Kembali ke beranda untuk ganti proxy") { goHome() })
+        panel.addView(ghostButton(this, "Ganti proxy") { hideError(); pickRouteInChat() })
         panel.visibility = View.VISIBLE
     }
 
     private fun hideError() {
         errorPanel?.visibility = View.GONE
+    }
+
+
+    /** Ganti proxy dari dalam chat: pilihan sama seperti beranda,
+     *  termasuk tanpa proxy ikut VPN HP. Sesudah ganti, activity dibuat
+     *  ulang supaya override proses ini sesuai jalur baru; sesi login dan
+     *  URL chat terakhir tetap karena data slot tidak disentuh. */
+    private fun pickRouteInChat() {
+        val data = Store.load(this)
+        val account = data.accounts.firstOrNull { it.id == accountId } ?: return
+        fun finish() {
+            Store.save(this, data)
+            persistAll()
+            Toast.makeText(this, "Jalur diganti, memuat ulang chat…", Toast.LENGTH_SHORT).show()
+            recreate()
+        }
+        val labels = mutableListOf(
+            "Tanpa proxy (ikut jaringan/VPN HP)" +
+                if (account.noProxy) " · dipakai akun ini" else ""
+        )
+        labels += data.proxies.map { p ->
+            val group = data.groups.firstOrNull { it.id == p.groupId }
+            val holder = data.accounts.firstOrNull { it.proxyId == p.id && it.id != account.id }
+            "${group?.name ?: "-"} · ${p.label()}" +
+                when {
+                    p.id == account.proxyId -> " · dipakai akun ini"
+                    holder != null -> " · dipakai ${holder.name}"
+                    else -> " · bebas"
+                }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Jalur jaringan untuk ${account.name}")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == 0) {
+                    if (account.noProxy) return@setItems
+                    account.proxyId = ""
+                    account.noProxy = true
+                    finish()
+                } else {
+                    val chosen = data.proxies[which - 1]
+                    if (chosen.id == account.proxyId) return@setItems
+                    val holder = data.accounts.firstOrNull {
+                        it.proxyId == chosen.id && it.id != account.id
+                    }
+                    if (holder == null) {
+                        account.proxyId = chosen.id
+                        account.noProxy = false
+                        finish()
+                    } else {
+                        AlertDialog.Builder(this)
+                            .setTitle("Proxy dipakai ${holder.name}")
+                            .setMessage(
+                                "Pakai bersama, atau timpa supaya ${holder.name} " +
+                                    "kehilangan proxy ini?"
+                            )
+                            .setPositiveButton("Pakai bersama") { _, _ ->
+                                account.proxyId = chosen.id
+                                account.noProxy = false
+                                finish()
+                            }
+                            .setNegativeButton("Timpa") { _, _ ->
+                                holder.proxyId = ""
+                                holder.noProxy = false
+                                account.proxyId = chosen.id
+                                account.noProxy = false
+                                finish()
+                            }
+                            .setNeutralButton("Batal", null)
+                            .show()
+                    }
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
     }
 
     private fun goHome() {
@@ -385,6 +485,15 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         )
     }
 
+    /** Lepas proxy override proses ini; jaringan kembali ikut HP/VPN. */
+    private fun clearProxyOverride(done: () -> Unit) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            done()
+            return
+        }
+        ProxyController.getInstance().clearProxyOverride({ it.run() }, { done() })
+    }
+
     /** Bukti IP keluar lewat jalur akun ini, disimpan untuk beranda. */
     private fun checkExitIp(localPort: Int, line: android.widget.TextView) {
         io.execute {
@@ -399,7 +508,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 conn.disconnect()
                 state = state.copy(exitIp = ip)
                 persistState()
-                "IP keluar: $ip" + if (localPort > 0) " (lewat proxy akun ini)" else " (langsung)"
+                "IP keluar: $ip" + if (localPort > 0) " (lewat proxy akun ini)" else " (ikut jaringan/VPN HP)"
             } catch (e: Exception) {
                 "IP keluar: gagal diperiksa (${e.javaClass.simpleName})"
             }

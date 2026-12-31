@@ -150,7 +150,8 @@ class MainActivity : Activity() {
                 this,
                 "1. Tambah kelompok Webshare, 10 proxy muncul otomatis.\n" +
                     "2. Tambah akun, beri nama yang mudah dikenali.\n" +
-                    "3. Kunci satu proxy ke akun itu lewat menu kartu akun.\n" +
+                    "3. Kunci satu proxy ke akun itu, atau pilih Tanpa proxy " +
+                    "supaya akun ikut jaringan/VPN HP.\n" +
                     "4. Ketuk Buka chat dan login sekali. Sesudah itu sesi dan " +
                     "chat terakhir tersimpan, keluar-masuk tidak mengulang dari awal.",
                 muted = true, size = 13f
@@ -181,6 +182,7 @@ class MainActivity : Activity() {
             mid.addView(body(
                 this,
                 (if (isAwake) "● Bangun" else "○ Tidur") + " · " + when {
+                    account.noProxy -> "Tanpa proxy (ikut jaringan/VPN HP)"
                     proxy == null -> "belum dikunci ke proxy"
                     group != null && group.officialOk && group.quotaBytes > 0 ->
                         "${group.name} sisa ${fmtBytes(group.remainingBytes())}"
@@ -201,8 +203,12 @@ class MainActivity : Activity() {
                 this,
                 buildString {
                     if (state.exitIp.isNotBlank()) append("IP keluar terakhir ${state.exitIp} · ")
-                    append("lokal hari ini ${fmtBytes(account.localTodayBytes)}")
-                    append(" · siklus ${fmtBytes(account.localCycleBytes)}")
+                    if (account.noProxy) {
+                        append("pemakaian lokal tidak dihitung (tanpa proxy)")
+                    } else {
+                        append("lokal hari ini ${fmtBytes(account.localTodayBytes)}")
+                        append(" · siklus ${fmtBytes(account.localCycleBytes)}")
+                    }
                 },
                 muted = true, size = 13f
             ))
@@ -315,7 +321,7 @@ class MainActivity : Activity() {
             .setTitle(account.name)
             .setItems(items.toTypedArray()) { _, which ->
                 when (items[which]) {
-                    "Ganti proxy" -> pickProxy(data, account)
+                    "Ganti proxy" -> pickRoute(data, account)
                     "Ganti nama" -> renameAccount(data, account)
                     "Tidurkan" -> sleepAccount(account)
                     "Hapus akun" -> deleteAccount(data, account)
@@ -482,18 +488,29 @@ class MainActivity : Activity() {
             if (name.isBlank()) return@inputDialog
             val used = data.accounts.map { it.slot }.toSet()
             val slot = (1..8).first { it !in used }
-            data.accounts += Account(id = Store.newId("akun"), name = name, slot = slot)
-            Store.save(this, data)
-            render()
+            val account = Account(id = Store.newId("akun"), name = name, slot = slot)
+            // Pilihan jalur sejak awal: proxy kelompok, atau tanpa proxy
+            // ikut jaringan/VPN HP (mis. akun yang hidup di VPN).
+            pickRoute(data, account, isNew = true)
         }
     }
 
-    private fun pickProxy(data: Store.Data, account: Account) {
-        if (data.proxies.isEmpty()) {
-            Toast.makeText(this, "Tambah kelompok Webshare dulu", Toast.LENGTH_LONG).show()
-            return
+    /**
+     * Pilihan jalur jaringan akun: tanpa proxy (ikut jaringan/VPN HP)
+     * selalu ada, lalu proxy dari kelompok Webshare. Dipakai saat tambah
+     * akun (isNew, akun baru disimpan sesudah pilihan) dan ganti proxy.
+     */
+    private fun pickRoute(data: Store.Data, account: Account, isNew: Boolean = false) {
+        fun finish() {
+            if (isNew && data.accounts.none { it.id == account.id }) data.accounts += account
+            Store.save(this, data)
+            render()
         }
-        val labels = data.proxies.map { p ->
+        val labels = mutableListOf(
+            "Tanpa proxy (ikut jaringan/VPN HP)" +
+                if (account.noProxy) " · dipakai akun ini" else ""
+        )
+        labels += data.proxies.map { p ->
             val group = data.groups.firstOrNull { it.id == p.groupId }
             val holder = data.accounts.firstOrNull { it.proxyId == p.id && it.id != account.id }
             "${group?.name ?: "-"} · ${p.label()}" +
@@ -502,34 +519,51 @@ class MainActivity : Activity() {
                     holder != null -> " · dipakai ${holder.name}"
                     else -> " · bebas"
                 }
-        }.toTypedArray()
+        }
+        if (isNew) labels += "Belum dikunci (atur nanti)"
         AlertDialog.Builder(this)
-            .setTitle("Kunci proxy untuk ${account.name}")
-            .setItems(labels) { _, which ->
-                val chosen = data.proxies[which]
-                val holder = data.accounts.firstOrNull { it.proxyId == chosen.id && it.id != account.id }
-                if (holder == null) {
-                    account.proxyId = chosen.id
-                    Store.save(this, data)
-                    render()
-                } else {
-                    // Tidak ada timpa diam-diam.
-                    AlertDialog.Builder(this)
-                        .setTitle("Proxy dipakai ${holder.name}")
-                        .setMessage("Pakai bersama, atau timpa supaya ${holder.name} kehilangan proxy ini?")
-                        .setPositiveButton("Pakai bersama") { _, _ ->
-                            account.proxyId = chosen.id
-                            Store.save(this, data)
-                            render()
+            .setTitle("Jalur jaringan untuk ${account.name}")
+            .setItems(labels.toTypedArray()) { _, which ->
+                when {
+                    which == 0 -> {
+                        account.proxyId = ""
+                        account.noProxy = true
+                        finish()
+                    }
+                    isNew && which == labels.lastIndex -> finish()
+                    else -> {
+                        val chosen = data.proxies[which - 1]
+                        val holder = data.accounts.firstOrNull {
+                            it.proxyId == chosen.id && it.id != account.id
                         }
-                        .setNegativeButton("Timpa") { _, _ ->
-                            holder.proxyId = ""
+                        if (holder == null) {
                             account.proxyId = chosen.id
-                            Store.save(this, data)
-                            render()
+                            account.noProxy = false
+                            finish()
+                        } else {
+                            // Tidak ada timpa diam-diam.
+                            AlertDialog.Builder(this)
+                                .setTitle("Proxy dipakai ${holder.name}")
+                                .setMessage(
+                                    "Pakai bersama, atau timpa supaya ${holder.name} " +
+                                        "kehilangan proxy ini?"
+                                )
+                                .setPositiveButton("Pakai bersama") { _, _ ->
+                                    account.proxyId = chosen.id
+                                    account.noProxy = false
+                                    finish()
+                                }
+                                .setNegativeButton("Timpa") { _, _ ->
+                                    holder.proxyId = ""
+                                    holder.noProxy = false
+                                    account.proxyId = chosen.id
+                                    account.noProxy = false
+                                    finish()
+                                }
+                                .setNeutralButton("Batal", null)
+                                .show()
                         }
-                        .setNeutralButton("Batal", null)
-                        .show()
+                    }
                 }
             }
             .setNegativeButton("Batal", null)
@@ -684,7 +718,7 @@ class MainActivity : Activity() {
             .setMessage("Proxy kelompok ini dilepas dari akun yang memakainya. Akun dan sesinya tetap.")
             .setPositiveButton("Hapus") { _, _ ->
                 val removedIds = data.proxies.filter { it.groupId == group.id }.map { it.id }.toSet()
-                data.accounts.forEach { if (it.proxyId in removedIds) it.proxyId = "" }
+                data.accounts.forEach { if (it.proxyId in removedIds) { it.proxyId = ""; it.noProxy = false } }
                 data.proxies.removeAll { it.groupId == group.id }
                 data.groups.removeAll { it.id == group.id }
                 Store.save(this, data)
