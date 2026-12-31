@@ -1,3 +1,7 @@
+import java.awt.image.BufferedImage
+import java.util.Base64
+import javax.imageio.ImageIO
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -45,19 +49,19 @@ val decodeExactIcon by tasks.registering {
     doLast {
         val b64 = file("../assets/museroom-door-icon-exact.png.b64")
         if (b64.exists()) {
-            val bytes = java.util.Base64.getMimeDecoder()
+            val bytes = Base64.getMimeDecoder()
                 .decode(b64.readText())
-            val src = javax.imageio.ImageIO.read(bytes.inputStream())
+            val src = ImageIO.read(bytes.inputStream())
             fun writePng(path: String, size: Int) {
                 val out = file(path)
                 out.parentFile.mkdirs()
-                val img = java.awt.image.BufferedImage(
-                    size, size, java.awt.image.BufferedImage.TYPE_INT_RGB
+                val img = BufferedImage(
+                    size, size, BufferedImage.TYPE_INT_RGB
                 )
                 val g = img.createGraphics()
                 g.drawImage(src, 0, 0, size, size, null)
                 g.dispose()
-                javax.imageio.ImageIO.write(img, "png", out)
+                ImageIO.write(img, "png", out)
             }
             writePng("src/main/res/drawable-nodpi/ic_launcher_foreground.png", 432)
             mapOf(
