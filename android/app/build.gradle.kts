@@ -98,29 +98,41 @@ tasks.named("preBuild") { dependsOn(buildWireproxy) }
 // sebelum build. Piksel logo tidak diubah, bukan gambar ulang.
 val decodeLogoAndGuide by tasks.registering {
     doLast {
-        fun decodeTo(b64Path: String, outPath: String) {
-            val b64 = file(b64Path)
-            if (!b64.exists()) return
-            val out = file(outPath)
+        val lockupB64 = file("../assets/logo-lockup-crop.png.b64")
+        if (lockupB64.exists()) {
+            val out = file("src/main/assets/logo_lockup.png")
             out.parentFile.mkdirs()
-            out.writeBytes(Base64.getMimeDecoder().decode(b64.readText()))
+            out.writeBytes(Base64.getMimeDecoder().decode(lockupB64.readText()))
         }
-        decodeTo("../assets/logo-lockup-crop.png.b64", "src/main/assets/logo_lockup.png")
-        decodeTo("../assets/museroom-door-icon-exact.png.b64", "src/main/assets/logo_door.png")
+        val doorB64 = file("../assets/museroom-door-icon-exact.png.b64")
+        if (doorB64.exists()) {
+            val out = file("src/main/assets/logo_door.png")
+            out.parentFile.mkdirs()
+            out.writeBytes(Base64.getMimeDecoder().decode(doorB64.readText()))
+        }
         val zipB64 = file("../assets/guide-images.zip.b64")
         if (zipB64.exists()) {
             val bytes = Base64.getMimeDecoder().decode(zipB64.readText())
-            val guideDir = file("src/main/assets/guide").apply { mkdirs() }
-            java.util.zip.ZipInputStream(bytes.inputStream()).use { zip ->
-                var entry = zip.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory) {
-                        val out = File(guideDir, File(entry.name).name)
-                        out.writeBytes(zip.readBytes())
+            val guideDir = file("src/main/assets/guide")
+            guideDir.mkdirs()
+            val zip = java.util.zip.ZipInputStream(bytes.inputStream())
+            var entry = zip.nextEntry
+            while (entry != null) {
+                val current = entry
+                if (!current.isDirectory) {
+                    val out = java.io.File(guideDir, java.io.File(current.name).name)
+                    val buffer = ByteArray(8192)
+                    out.outputStream().use { sink ->
+                        var read = zip.read(buffer)
+                        while (read > 0) {
+                            sink.write(buffer, 0, read)
+                            read = zip.read(buffer)
+                        }
                     }
-                    entry = zip.nextEntry
                 }
+                entry = zip.nextEntry
             }
+            zip.close()
         }
     }
 }
