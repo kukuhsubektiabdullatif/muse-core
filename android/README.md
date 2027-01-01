@@ -71,3 +71,5 @@ region akun yang sudah terkunci; MuseRoom tidak melakukan spoofing region.
   seperti ditinggal (task terpisah per slot + ruangan terakhir diingat).
   Tombol kembali in-app ke dashboard dihormati: sesudah itu ikon
   membuka dashboard. Recents menampilkan kartu per akun berlabel nama.
+
+Logo lockup asli + panduan 5 tab bergambar (2027-01-01).
