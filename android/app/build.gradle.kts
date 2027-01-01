@@ -98,6 +98,7 @@ tasks.named("preBuild") { dependsOn(buildWireproxy) }
 // sebelum build. Piksel logo tidak diubah, bukan gambar ulang.
 val decodeLogoAndGuide by tasks.registering {
     doLast {
+        try {
         val lockupB64 = file("../assets/logo-lockup-crop.png.b64")
         if (lockupB64.exists()) {
             val out = file("src/main/assets/logo_lockup.png")
@@ -133,6 +134,11 @@ val decodeLogoAndGuide by tasks.registering {
                 entry = zip.nextEntry
             }
             zip.close()
+        }
+        println("::notice title=decode::logo dan panduan terdecode")
+        } catch (e: Exception) {
+            println("::error title=decode::" + e.javaClass.name + " " + e.message)
+            throw e
         }
     }
 }
