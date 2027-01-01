@@ -61,6 +61,8 @@ data class Account(
     var noProxy: Boolean = false,
     /** Profil VPN terpilih; non-kosong berarti jalur VPN (menang atas proxy). */
     var vpnId: String = "",
+    /** Centang "Jangan tidurkan otomatis" untuk akun utama. */
+    var keepAwake: Boolean = false,
     var localCycleBytes: Long = 0,
     var localTodayBytes: Long = 0,
     var localDay: String = "",
@@ -132,6 +134,7 @@ object Store {
                         proxyId = o.optString("proxyId"),
                         noProxy = o.optBoolean("noProxy"),
                         vpnId = o.optString("vpnId"),
+                        keepAwake = o.optBoolean("keepAwake"),
                         localCycleBytes = o.optLong("localCycleBytes"),
                         localTodayBytes = o.optLong("localTodayBytes"),
                         localDay = o.optString("localDay"),
@@ -189,6 +192,7 @@ object Store {
                     put("proxyId", a.proxyId)
                     put("noProxy", a.noProxy)
                     put("vpnId", a.vpnId)
+                    put("keepAwake", a.keepAwake)
                     put("localCycleBytes", a.localCycleBytes)
                     put("localTodayBytes", a.localTodayBytes)
                     put("localDay", a.localDay)
@@ -239,6 +243,11 @@ object Store {
         val exitIp: String = "",
         val lastOpenedUnix: Long = 0,
         val awake: Boolean = false,
+        /** Status hidup Muse sebenarnya: "", "working", "approval". */
+        val liveKind: String = "",
+        val liveStatus: String = "",
+        /** Kapan proses akun ini bangun (untuk tenggang auto tidur). */
+        val awakeSinceUnix: Long = 0,
     )
 
     fun writeState(ctx: Context, accountId: String, state: AccountState) {
@@ -249,6 +258,9 @@ object Store {
                     put("exitIp", state.exitIp)
                     put("lastOpenedUnix", state.lastOpenedUnix)
                     put("awake", state.awake)
+                    put("liveKind", state.liveKind)
+                    put("liveStatus", state.liveStatus)
+                    put("awakeSinceUnix", state.awakeSinceUnix)
                 }.toString()
             )
         } catch (e: Exception) {
@@ -264,6 +276,9 @@ object Store {
                 exitIp = o.optString("exitIp"),
                 lastOpenedUnix = o.optLong("lastOpenedUnix"),
                 awake = o.optBoolean("awake"),
+                liveKind = o.optString("liveKind"),
+                liveStatus = o.optString("liveStatus"),
+                awakeSinceUnix = o.optLong("awakeSinceUnix"),
             )
         }
     } catch (e: Exception) {
@@ -307,6 +322,21 @@ object Store {
     fun readLastRoom(ctx: Context): String = try {
         File(ctx.filesDir, "last-room.txt").readText().trim()
     } catch (e: Exception) { "" }
+
+    // --- Pengaturan auto tidur (prefs "ui") ---
+    fun autoSleepOn(ctx: Context): Boolean =
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("autoSleep", true)
+    fun autoSleepMax(ctx: Context): Int =
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("autoSleepMax", 3).coerceIn(2, 5)
+    fun autoSleepGraceMin(ctx: Context): Int =
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("autoSleepGrace", 10)
+    fun setAutoSleep(ctx: Context, on: Boolean? = null, max: Int? = null, grace: Int? = null) {
+        val e = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit()
+        if (on != null) e.putBoolean("autoSleep", on)
+        if (max != null) e.putInt("autoSleepMax", max.coerceIn(2, 5))
+        if (grace != null) e.putInt("autoSleepGrace", grace)
+        e.apply()
+    }
 
     fun sha256Hex(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))

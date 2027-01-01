@@ -74,9 +74,25 @@ class MainActivity : Activity() {
         render()
     }
 
+    private val autoSleepHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val autoSleepTick = object : Runnable {
+        override fun run() {
+            checkAutoSleep()
+            if (::container.isInitialized) render()
+            autoSleepHandler.postDelayed(this, 60_000)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (::container.isInitialized) render()
+        autoSleepHandler.removeCallbacks(autoSleepTick)
+        autoSleepHandler.postDelayed(autoSleepTick, 60_000)
+    }
+
+    override fun onPause() {
+        autoSleepHandler.removeCallbacks(autoSleepTick)
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -202,8 +218,8 @@ class MainActivity : Activity() {
                 this,
                 "1. Tambah proxy, 10 proxy muncul otomatis.\n" +
                     "2. Tambah akun, beri nama yang mudah dikenali.\n" +
-                    "3. Kunci satu proxy ke akun itu, atau pilih Tanpa proxy " +
-                    "supaya akun ikut jaringan/VPN HP.\n" +
+                    "3. Kunci satu proxy ke akun itu, atau pilih Jaringan HP " +
+                    "supaya akun ikut internet HP apa adanya.\n" +
                     "4. Ketuk baris akun dan login sekali. Sesudah itu sesi dan " +
                     "chat terakhir tersimpan, keluar-masuk tidak mengulang dari awal.",
                 muted = true, size = 13f
@@ -224,78 +240,141 @@ class MainActivity : Activity() {
             c.isClickable = true
             c.setOnClickListener { openAccount(account) }
 
-            val top = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            top.addView(museAvatar(this, account.id, 40))
+            // Tata letak presisi sesuai Kukuh: nama di atas avatar,
+            // VPN/Proxy/Jaringan HP · status dijejerkan sebaris di kanan
+            // avatar paling atas dan terbesar, lalu label jalur dipotong,
+            // IP saja, kalimat pemakaian awam. Tinggi baris dikunci
+            // supaya kartu tidak melompat saat status berubah.
+            val routeWord = when {
+                vpn != null -> "VPN"
+                account.noProxy -> "Jaringan HP"
+                proxy != null -> "Proxy"
+                else -> "Belum dikunci"
+            }
+            val routeColor = when {
+                vpn != null -> Palette.ACCENT
+                account.noProxy -> Palette.OK
+                proxy != null -> 0xFFF2994A.toInt()
+                else -> Palette.DANGER
+            }
+            val statusWord = when {
+                !isAwake -> "Tidur"
+                state.liveKind == "approval" -> "Butuh persetujuan"
+                state.liveKind == "working" -> "Sedang bekerja"
+                else -> "Bangun"
+            }
+            val statusColor = when (statusWord) {
+                "Tidur" -> Palette.MUTED
+                "Butuh persetujuan" -> Palette.GOLD
+                else -> Palette.OK
+            }
+            val shortLabel = when {
+                vpn != null -> shortName(vpn.name)
+                account.noProxy -> "Jaringan HP"
+                proxy != null -> shortName(group?.name ?: "Proxy")
+                else -> "atur lewat menu ⋮"
+            }
+            val usageLine = when {
+                vpn != null ->
+                    if (account.localTodayBytes > 0)
+                        "Data lewat VPN hari ini ${fmtBytes(account.localTodayBytes)}" else ""
+                proxy != null ->
+                    if (account.localTodayBytes > 0)
+                        "Kuota proxy terpakai hari ini ${fmtBytes(account.localTodayBytes)}" else ""
+                account.noProxy ->
+                    if (account.localTodayBytes > 0)
+                        "Data HP/Wi-Fi hari ini ${fmtBytes(account.localTodayBytes)}" else ""
+                else -> ""
+            }
+
+            val top = row(this).apply { gravity = Gravity.TOP }
+            // Kolom kiri presisi: nama tepat di atas avatar, rata tengah.
+            val leftCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            leftCol.addView(title(this, account.name, 15f).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(20)
+                )
+            })
+            val avatarWrap = android.widget.FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
+                    .apply { topMargin = dp(4); gravity = Gravity.CENTER_HORIZONTAL }
+            }
+            avatarWrap.addView(museAvatar(this, account.id, 58))
+            avatarWrap.addView(android.view.View(this).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(statusColor)
+                    setStroke(dp(2), Palette.SURFACE)
+                }
+                layoutParams = android.widget.FrameLayout.LayoutParams(dp(14), dp(14)).apply {
+                    gravity = Gravity.BOTTOM or Gravity.END
+                }
+            })
+            leftCol.addView(avatarWrap)
+            top.addView(leftCol)
+
             val mid = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { leftMargin = dp(12) }
+                    .apply { leftMargin = dp(14) }
             }
-            mid.addView(title(this, account.name, 16f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-            mid.addView(body(
-                this,
-                (if (isAwake) "● Bangun" else "○ Tidur") + " · " + when {
-                    vpn != null -> "VPN ${vpn.name} · ${vpn.endpoint}"
-                    account.noProxy -> "Tanpa proxy (ikut jaringan/VPN HP)"
-                    proxy == null -> "belum dikunci ke proxy"
-                    group != null && group.officialOk && group.quotaBytes > 0 ->
-                        "${group.name} sisa ${fmtBytes(group.remainingBytes())}"
-                    group != null -> "${group.name} · kuota belum terbaca"
-                    else -> "proxy manual"
-                },
-                muted = true, size = 13f
-            ).apply {
-                if (isAwake) setTextColor(Palette.OK)
+            // Baris 1: jalur · status sebaris, paling besar.
+            mid.addView(android.widget.TextView(this).apply {
+                text = android.text.SpannableString("$routeWord · $statusWord").apply {
+                    setSpan(
+                        android.text.style.ForegroundColorSpan(routeColor),
+                        0, routeWord.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                    setSpan(
+                        android.text.style.ForegroundColorSpan(statusColor),
+                        routeWord.length + 3, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                textSize = 20f
+                typeface = android.graphics.Typeface.create(
+                    android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD
+                )
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(26)
+                )
+            })
+            // Baris 2: label jalur dipotong beberapa huruf depan saja.
+            mid.addView(body(this, shortLabel, muted = true, size = 14f).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(20)
+                )
+            })
+            // Baris 3: IP yang muncul, tanpa label teknis.
+            mid.addView(body(this, state.exitIp, muted = true, size = 14f).apply {
+                maxLines = 1
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(20)
+                )
+            })
+            // Baris 4: pemakaian bahasa awam.
+            mid.addView(body(this, usageLine, muted = true, size = 13f).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(18)
+                )
             })
             top.addView(mid)
             top.addView(iconButton(this, "⋮", "Menu akun ${account.name}") {
                 accountMenu(data, account, isAwake)
             })
             c.addView(top)
-            c.addView(spacer(this, 8))
-            val chipRow = row(this)
-            chipRow.addView(chip(this, when {
-                vpn != null -> "VPN"
-                account.noProxy -> "Tanpa proxy"
-                proxy != null -> "Proxy ${group?.name ?: ""}".trim()
-                else -> "Belum dikunci"
-            }, when {
-                vpn != null -> Palette.ACCENT
-                account.noProxy -> Palette.MUTED
-                proxy != null -> Palette.GOLD
-                else -> Palette.DANGER
-            }))
-            chipRow.addView(chip(this, if (isAwake) "● Bangun" else "○ Tidur",
-                if (isAwake) Palette.OK else Palette.MUTED).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { leftMargin = dp(8) }
-            })
-            c.addView(chipRow)
-            c.addView(spacer(this, 6))
-            c.addView(body(
-                this,
-                buildString {
-                    if (state.exitIp.isNotBlank()) append("IP keluar terakhir ${state.exitIp} · ")
-                    if (account.noProxy && vpn == null) {
-                        append("pemakaian lokal tidak dihitung (tanpa proxy)")
-                    } else {
-                        append("lokal hari ini ${fmtBytes(account.localTodayBytes)}")
-                        append(" · siklus ${fmtBytes(account.localCycleBytes)}")
-                    }
-                },
-                muted = true, size = 13f
-            ))
-            Store.readSpeed(this, account.id)?.let { sp ->
-                if (sp.error.isBlank() && sp.atUnix > 0) {
-                    c.addView(body(
-                        this,
-                        "Tes terakhir: unduh ${"%.1f".format(sp.downloadMbps)} Mbps · " +
-                            "unggah ${"%.1f".format(sp.uploadMbps)} Mbps · ping ${sp.pingMs} ms",
-                        muted = true, size = 13f
-                    ))
-                }
-            }
             container.addView(c)
         }
         container.addView(spacer(this, 12))
@@ -353,11 +432,10 @@ class MainActivity : Activity() {
             c.addView(body(
                 this,
                 if (group.officialOk && group.quotaBytes > 0) {
-                    "sisa resmi Webshare · terpakai ${fmtBytes(group.usedBytes)} (${group.percent()}%)" +
-                        (if (group.projected) " proyeksi" else "") +
-                        " · reset ${group.periodEnd.take(10)}"
+                    "Proxy · sisa ${fmtBytes(group.remainingBytes())} · " +
+                        "kembali penuh ${group.periodEnd.take(10)}"
                 } else {
-                    "resmi belum terbaca · reset ${group.periodEnd.take(10)}"
+                    "Proxy · sisa kuota belum terbaca"
                 },
                 muted = true, size = 13f
             ))
@@ -374,14 +452,10 @@ class MainActivity : Activity() {
                     )
                 })
             }
-            val localTotal = data.accounts
-                .filter { a -> proxies.any { it.id == a.proxyId } }
-                .sumOf { it.localCycleBytes }
             c.addView(spacer(this, 6))
             c.addView(body(
                 this,
-                "${proxies.size} proxy · $free bebas · pemakaian lokal Muse ${fmtBytes(localTotal)}" +
-                    " · ketuk untuk detail",
+                "${proxies.size} proxy · $free bebas · ketuk untuk detail",
                 muted = true, size = 13f
             ))
             if (group.needsKey) {
@@ -410,10 +484,10 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            mid.addView(title(this, vpn.name, 16f).apply { maxLines = 1 })
+            mid.addView(title(this, shortName(vpn.name), 16f).apply { maxLines = 1 })
             mid.addView(body(
                 this,
-                "WireGuard · ${vpn.endpoint} · " + (holder?.let { "dipakai ${it.name}" } ?: "bebas"),
+                "VPN · " + (holder?.let { "dipakai ${it.name}" } ?: "bebas"),
                 muted = true, size = 13f
             ))
             top.addView(mid)
@@ -440,8 +514,96 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Nama jalur dipotong beberapa huruf depan saja: VPN002… */
+    private fun shortName(name: String): String {
+        val clean = name.removeSuffix(".conf").trim()
+        return if (clean.length > 8) clean.take(8) + "…" else clean
+    }
+
+    /** Detail teknis akun: semua yang dibuang dari kartu awam ada di sini. */
+    private fun accountDetail(data: Store.Data, account: Account, isAwake: Boolean) {
+        val vpn = data.vpns.firstOrNull { it.id == account.vpnId }
+        val proxy = data.proxies.firstOrNull { it.id == account.proxyId }
+        val group = data.groups.firstOrNull { it.id == proxy?.groupId }
+        val state = Store.readState(this, account.id)
+        val speed = Store.readSpeed(this, account.id)
+        val text = buildString {
+            append("Status: ${if (isAwake) "Bangun" else "Tidur"}")
+            if (state.liveStatus.isNotBlank()) append(" · ${state.liveStatus}")
+            append("\n")
+            when {
+                vpn != null -> append("Jalur: VPN ${vpn.name}\nServer: ${vpn.endpoint}\n")
+                account.noProxy -> append("Jalur: Jaringan HP (internet HP apa adanya)\n")
+                proxy != null -> append("Jalur: Proxy ${group?.name ?: ""} · ${proxy.label()}\n")
+                else -> append("Jalur: belum dikunci\n")
+            }
+            if (state.exitIp.isNotBlank()) append("IP yang muncul: ${state.exitIp}\n")
+            append("Data terpakai hari ini: ${fmtBytes(account.localTodayBytes)}\n")
+            append("Total sejak jalur ini dipasang: ${fmtBytes(account.localCycleBytes)}\n")
+            if (group != null && group.officialOk && group.quotaBytes > 0) {
+                append(
+                    "Sisa kuota grup ${group.name}: ${fmtBytes(group.remainingBytes())}" +
+                        ", kembali penuh ${group.periodEnd.take(10)}\n"
+                )
+            }
+            if (speed != null && speed.error.isBlank() && speed.atUnix > 0) {
+                append(
+                    "Tes kecepatan terakhir: unduh ${"%.1f".format(speed.downloadMbps)} Mbps · " +
+                        "unggah ${"%.1f".format(speed.uploadMbps)} Mbps · ping ${speed.pingMs} ms\n"
+                )
+            }
+            append(
+                "Auto tidur: " + when {
+                    account.keepAwake -> "akun ini dikecualikan (jangan tidurkan otomatis)"
+                    Store.autoSleepOn(this@MainActivity) ->
+                        "menyala, maksimal ${Store.autoSleepMax(this@MainActivity)} akun bangun, " +
+                            "tenggang ${Store.autoSleepGraceMin(this@MainActivity)} menit"
+                    else -> "mati, akun bangun terus sampai ditidurkan manual"
+                }
+            )
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Detail teknis ${account.name}")
+            .setMessage(text)
+            .setPositiveButton("Tutup", null)
+            .show()
+    }
+
+    /**
+     * Auto tidur: switch di Pengaturan (halaman ⓘ). Nyala = bila akun
+     * bangun melebihi batas, yang paling lama tidak disentuh dan sudah
+     * lewat tenggang ditidurkan satu per pemeriksaan. Tidak pernah:
+     * sedang bekerja, butuh persetujuan, bercentang jangan tidurkan,
+     * belum lewat tenggang. Mati = bangun terus sampai manual.
+     */
+    private fun checkAutoSleep() {
+        if (!Store.autoSleepOn(this)) return
+        val data = Store.load(this)
+        val awake = awakeSlots()
+        val awakeAccounts = data.accounts.filter { it.slot in awake }
+        val excess = awakeAccounts.size - Store.autoSleepMax(this)
+        if (excess <= 0) return
+        val now = System.currentTimeMillis() / 1000
+        val graceSec = Store.autoSleepGraceMin(this) * 60L
+        val candidate = awakeAccounts
+            .filter { !it.keepAwake }
+            .map { it to Store.readState(this, it.id) }
+            .filter { (_, st) ->
+                st.liveKind != "working" && st.liveKind != "approval" &&
+                    now - maxOf(st.awakeSinceUnix, st.lastOpenedUnix) >= graceSec &&
+                    st.awakeSinceUnix > 0 && now - st.awakeSinceUnix >= graceSec
+            }
+            .minByOrNull { (_, st) -> st.lastOpenedUnix }
+            ?: return
+        sleepAccount(candidate.first)
+    }
+
     private fun accountMenu(data: Store.Data, account: Account, isAwake: Boolean) {
-        val items = mutableListOf("Tes kecepatan", "Ganti jalur (proxy/VPN)", "Ganti avatar", "Ganti nama")
+        val items = mutableListOf(
+            "Tes kecepatan", "Ganti jalur (proxy/VPN)", "Ganti avatar", "Ganti nama",
+            "Detail teknis",
+            if (account.keepAwake) "✓ Jangan tidurkan otomatis" else "Jangan tidurkan otomatis"
+        )
         if (isAwake) items += "Tidurkan"
         items += "Hapus akun"
         optionDialog(
@@ -453,6 +615,17 @@ class MainActivity : Activity() {
                     "Ganti jalur (proxy/VPN)" -> pickRoute(data, account)
                     "Ganti avatar" -> pickAvatar(account)
                     "Ganti nama" -> renameAccount(data, account)
+                    "Detail teknis" -> accountDetail(data, account, isAwake)
+                    "Jangan tidurkan otomatis", "✓ Jangan tidurkan otomatis" -> {
+                        account.keepAwake = !account.keepAwake
+                        Store.save(this, data)
+                        toast(
+                            if (account.keepAwake)
+                                "${account.name} tidak akan ditidurkan otomatis"
+                            else "${account.name} boleh ditidurkan otomatis"
+                        )
+                        render()
+                    }
                     "Tidurkan" -> sleepAccount(account)
                     "Hapus akun" -> deleteAccount(data, account)
                 }
@@ -653,9 +826,9 @@ class MainActivity : Activity() {
             Store.save(this, data)
             render()
         }
-        // Urutan label: tanpa proxy, profil VPN, proxy Webshare, belum dikunci.
+        // Urutan label: Jaringan HP, profil VPN, proxy Webshare, belum dikunci.
         val labels = mutableListOf(
-            "Tanpa proxy (ikut jaringan/VPN HP)" +
+            "Jaringan HP" +
                 if (account.noProxy && account.vpnId.isBlank()) " · dipakai akun ini" else ""
         )
         labels += data.vpns.map { v ->
@@ -679,8 +852,8 @@ class MainActivity : Activity() {
         if (isNew) labels += "Belum dikunci (atur nanti)"
         val options = mutableListOf(
             DialogOption(
-                "Tanpa proxy",
-                "Ikut jaringan/VPN HP" +
+                "Jaringan HP",
+                "Ikut internet HP apa adanya" +
                     if (account.noProxy && account.vpnId.isBlank()) " · dipakai akun ini" else "",
                 selected = account.noProxy && account.vpnId.isBlank()
             )
@@ -1055,7 +1228,7 @@ class MainActivity : Activity() {
         val routeLabel = when {
             vpn != null -> "VPN ${vpn.name}"
             proxy != null -> "Proxy ${proxy.label()}"
-            else -> "Tanpa proxy"
+            else -> "Jaringan HP"
         }
         val warn = if (proxy != null)
             "\n\nJalur ini proxy Webshare: tes memakai sekitar 7 MB kuota kelompoknya."

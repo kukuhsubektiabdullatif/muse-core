@@ -41,7 +41,7 @@ object GuideContent {
                 "mengikuti kekuatan HP.",
             listOf(
                 GuideStep("Di beranda, ketuk + Tambah akun.", "pakai-1-beranda.jpg", "Beranda MuseRoom"),
-                GuideStep("Beri nama yang mudah dikenali, lalu pasang jalurnya: proxy Webshare, VPN, atau Tanpa proxy (ikut jaringan/VPN HP).", "pakai-2-tambah-akun.jpg", "Tambah akun"),
+                GuideStep("Beri nama yang mudah dikenali, lalu pasang jalurnya: proxy Webshare, VPN, atau Jaringan HP (internet HP apa adanya).", "pakai-2-tambah-akun.jpg", "Tambah akun"),
                 GuideStep("Jalur bisa diganti kapan pun lewat menu akun, Ganti jalur. Opsi terpakai berbingkai dan bercentang.", "pakai-3-jalur.jpg", "Ganti jalur"),
                 GuideStep("Ketuk baris akun dan login sekali. Kepala chat sempit menunjukkan nama akun dan IP keluar jalurnya.", "pakai-4-chat.jpg", "Chat akun, IP keluar"),
                 GuideStep("Tekan Home lalu ketuk ikon MuseRoom: kembali ke chat seperti ditinggal, bukan dashboard.", "pakai-5-kembali.jpg", "Kembali ke chat"),
@@ -155,6 +155,87 @@ class AboutActivity : Activity() {
         container.addView(pdfRow)
         container.addView(spacer(this, 18))
 
+        // Pengaturan auto tidur: switch global + batas + tenggang.
+        // Mati = akun bangun terus sampai ditidurkan manual.
+        val settings = card(this)
+        settings.addView(title(this, "Pengaturan", 16f))
+        settings.addView(spacer(this, 8))
+        val autoRow = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val autoTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        autoTexts.addView(body(this, "Auto tidur", size = 15f))
+        autoTexts.addView(body(
+            this,
+            "Bila akun bangun melebihi batas, yang paling lama tidak " +
+                "disentuh ditidurkan otomatis. Mati berarti akun bangun " +
+                "terus sampai kamu tidurkan sendiri.",
+            muted = true, size = 13f
+        ))
+        autoRow.addView(autoTexts)
+        autoRow.addView(android.widget.Switch(this).apply {
+            isChecked = Store.autoSleepOn(this@AboutActivity)
+            contentDescription = "Switch auto tidur"
+            setOnCheckedChangeListener { _, checked ->
+                Store.setAutoSleep(this@AboutActivity, on = checked)
+                recreate()
+            }
+        })
+        settings.addView(autoRow)
+        if (Store.autoSleepOn(this)) {
+            settings.addView(spacer(this, 10))
+            settings.addView(ghostButton(
+                this, "Maksimal akun bangun: ${Store.autoSleepMax(this)}"
+            ) {
+                optionDialog(
+                    this, "Maksimal akun bangun",
+                    (2..5).map {
+                        DialogOption("$it akun", selected = it == Store.autoSleepMax(this))
+                    }
+                ) { which ->
+                    Store.setAutoSleep(this, max = which + 2)
+                    recreate()
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            })
+            settings.addView(spacer(this, 8))
+            settings.addView(ghostButton(
+                this, "Tenggang sebelum tidur: ${Store.autoSleepGraceMin(this)} menit"
+            ) {
+                val choices = listOf(5, 10, 15, 30)
+                optionDialog(
+                    this, "Tenggang sebelum tidur",
+                    choices.map {
+                        DialogOption(
+                            "$it menit",
+                            "akun baru bangun diberi waktu dulu",
+                            selected = it == Store.autoSleepGraceMin(this)
+                        )
+                    }
+                ) { which ->
+                    Store.setAutoSleep(this, grace = choices[which])
+                    recreate()
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            })
+            settings.addView(spacer(this, 6))
+            settings.addView(body(
+                this,
+                "Akun yang sedang bekerja, menunggu persetujuan, atau " +
+                    "bercentang Jangan tidurkan otomatis tidak pernah " +
+                    "ditidurkan otomatis.",
+                muted = true, size = 13f
+            ))
+        }
+        container.addView(settings)
+
         val webViewVersion = WebViewCompat.getCurrentWebViewPackage(this)?.versionName
             ?: "tidak diketahui"
         val c = card(this)
@@ -167,7 +248,7 @@ class AboutActivity : Activity() {
                 "Status Bangun artinya proses akun sedang hidup di HP. Tidur artinya " +
                 "prosesnya berhenti menghemat memori, sesinya tetap tersimpan dan " +
                 "membuka akun membangunkannya tanpa login ulang. Tidak ada batas " +
-                "angka akun bangun; HP yang menentukan lewat tekanan memori.\n\n" +
+                "angka akun bangun dari HP; auto tidur di Pengaturan yang mengatur.\n\n" +
                 "Angka sisa resmi berasal langsung dari Webshare dan mencakup " +
                 "pemakaian di luar MuseRoom. Pemakaian lokal adalah hitungan " +
                 "MuseRoom di HP ini per akun.\n\n" +

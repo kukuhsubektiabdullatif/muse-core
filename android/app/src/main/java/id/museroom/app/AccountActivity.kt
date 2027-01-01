@@ -86,7 +86,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     private var pendingDecision: String = ""
     private var pendingApprovalId: String = ""
     private var approvalWatcherStarted = false
-    private var avatarCaptureTries = 0
+    private var liveTick = 0
 
     private val sleepReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -168,9 +168,12 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             localCycle = saved.first
             localToday = if (saved.third == localDay) saved.second else 0
         }
-        state = Store.readState(this, accountId).copy(
+        val prevState = Store.readState(this, accountId)
+        state = prevState.copy(
             lastOpenedUnix = System.currentTimeMillis() / 1000,
             awake = true,
+            awakeSinceUnix = if (prevState.awake && prevState.awakeSinceUnix > 0)
+                prevState.awakeSinceUnix else System.currentTimeMillis() / 1000,
         )
         persistState()
 
@@ -240,7 +243,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         } else if (vpn != null) {
             "VPN ${vpn.name}"
         } else if (noProxy) {
-            "tanpa proxy · VPN HP"
+            "Jaringan HP"
         } else {
             "belum dikunci"
         }
@@ -327,7 +330,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     rememberUrl(url)
                     CookieManager.getInstance().flush()
                     startApprovalWatcher()
-                    captureAvatarSoon()
+                    pollLive()
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -743,7 +746,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         }
         // Urutan label: tanpa proxy, profil VPN, lalu proxy Webshare.
         val labels = mutableListOf(
-            "Tanpa proxy (ikut jaringan/VPN HP)" +
+            "Jaringan HP" +
                 if (account.noProxy && account.vpnId.isBlank()) " · dipakai akun ini" else ""
         )
         labels += data.vpns.map { v ->
@@ -766,7 +769,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         }
         val options = mutableListOf(
             DialogOption(
-                "Tanpa proxy",
+                    "Jaringan HP",
                 "Ikut jaringan/VPN HP" +
                     if (account.noProxy && account.vpnId.isBlank()) " · dipakai akun ini" else "",
                 selected = account.noProxy && account.vpnId.isBlank()
@@ -1017,42 +1020,46 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
      * "Selalu izinkan" ditekan otomatis dan dicatat.
      */
     /**
-     * Tangkap avatar akun ini dari halaman Muse yang login di slot ini,
-     * supaya kartu dashboard dan pengalih akun menampilkan avatar Muse
-     * akun itu sendiri, bukan logo MuseRoom. Dicoba beberapa kali karena
-     * halaman SPA menggambar avatar sesudah muat awal. Avatar pilihan
-     * manual dari galeri tidak ditimpa tangkapan otomatis.
+     * Cermin avatar hidup + status Muse sebenarnya, dipanggil berkala
+     * selama akun bangun: frame maskot dan teks statusnya ditulis ke
+     * cache avatar + state akun, dashboard menampilkannya. Idle pose-nya
+     * sama seperti di dalam; sedang bekerja frame berganti mengikuti
+     * animasi di dalam. Avatar pilihan manual tidak ditimpa frame.
      */
-    private fun captureAvatarSoon() {
-        if (avatarCaptureTries >= 4) return
-        if (getSharedPreferences("ui", MODE_PRIVATE)
-                .getBoolean("avatar-manual-$accountId", false)) return
-        avatarCaptureTries++
-        approvalHandler.postDelayed({ captureAvatar() }, 2500)
-    }
-
-    private fun captureAvatar() {
+    private fun pollLive() {
         val wv = webView ?: return
         if (!routeReady) return
-        wv.evaluateJavascript(Avatar.CAPTURE_JS) { result ->
-            val mode = result?.trim('"').orEmpty()
-            if (mode == "none" || mode == "busy") {
-                captureAvatarSoon()
-                return@evaluateJavascript
-            }
-            // Hasil canvas/fetch dibaca dari window.__mrAvatar.
+        liveTick++
+        // Frame tiap putaran saat bekerja; saat idle cukup sesekali,
+        // status tetap dibaca tiap putaran pemantau (4 detik).
+        wv.evaluateJavascript(Avatar.LIVE_JS) { _ ->
             approvalHandler.postDelayed({
-                wv.evaluateJavascript("window.__mrAvatar || ''") { raw ->
-                    val dataUrl = try {
-                        org.json.JSONTokener(raw ?: "\"\"").nextValue().toString()
-                    } catch (e: Exception) { "" }
-                    if (dataUrl.startsWith("data:image")) {
-                        io.execute { Avatar.saveDataUrl(this, accountId, dataUrl) }
-                    } else {
-                        captureAvatarSoon()
+                wv.evaluateJavascript("window.__mrLive || ''") { raw ->
+                    try {
+                        val text = org.json.JSONTokener(raw ?: "\"\"").nextValue().toString()
+                        if (text.isBlank()) return@evaluateJavascript
+                        val o = org.json.JSONObject(text)
+                        val kind = o.optString("kind")
+                        val status = o.optString("status")
+                        val img = o.optString("img")
+                        val manual = getSharedPreferences("ui", MODE_PRIVATE)
+                            .getBoolean("avatar-manual-$accountId", false)
+                        if (!manual && img.startsWith("data:image") &&
+                            (kind == "working" || liveTick % 4 == 1)
+                        ) {
+                            io.execute { Avatar.saveDataUrl(this, accountId, img) }
+                        }
+                        if (state.liveKind != "approval" &&
+                            (state.liveKind != kind || state.liveStatus != status)
+                        ) {
+                            state = state.copy(liveKind = kind, liveStatus = status)
+                            persistState()
+                        }
+                    } catch (e: Exception) {
+                        // Halaman berubah struktur: dashboard pakai frame terakhir.
                     }
                 }
-            }, 1200)
+            }, 900)
         }
     }
 
@@ -1062,6 +1069,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         val tick = object : Runnable {
             override fun run() {
                 pollApprovals()
+                pollLive()
                 approvalHandler.postDelayed(this, 4000)
             }
         }
@@ -1104,6 +1112,10 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 val raw = org.json.JSONArray(
                     org.json.JSONTokener(result ?: "[]").nextValue().toString()
                 )
+                if (raw.length() == 0 && state.liveKind == "approval") {
+                    state = state.copy(liveKind = "", liveStatus = "")
+                    persistState()
+                }
                 for (i in 0 until raw.length()) {
                     val card = raw.getJSONObject(i)
                     val id = card.optString("id")
@@ -1133,6 +1145,10 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                         )
                         applyApprovalDecision(id, Approvals.DECIDE_ALLOW) { }
                     } else {
+                        state = state.copy(
+                            liveKind = "approval", liveStatus = "Butuh persetujuan"
+                        )
+                        persistState()
                         Approvals.notifyApproval(
                             this, slot, accountId, accountName, id, kind, title, detail
                         )
