@@ -254,6 +254,7 @@ fun optionDialog(
     ctx: Context,
     titleText: String,
     options: List<DialogOption>,
+    onCancel: (() -> Unit)? = null,
     onPick: (Int) -> Unit
 ) {
     val box = LinearLayout(ctx).apply {
@@ -325,7 +326,8 @@ fun optionDialog(
     dialog = android.app.AlertDialog.Builder(ctx)
         .setTitle(titleText)
         .setView(scroll)
-        .setNegativeButton("Batal", null)
+        .setNegativeButton("Batal") { _, _ -> onCancel?.invoke() }
+        .setOnCancelListener { onCancel?.invoke() }
         .create()
     dialog.show()
 }

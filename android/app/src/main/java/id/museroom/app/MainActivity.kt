@@ -551,6 +551,13 @@ class MainActivity : Activity() {
                 else -> append("Jalur: belum dikunci\n")
             }
             if (state.exitIp.isNotBlank()) append("IP yang muncul: ${state.exitIp}\n")
+            append("Zona waktu & bahasa: " + when (account.localeMode) {
+                "hp" -> "ikut HP"
+                "manual" -> "manual · " +
+                    (LocaleProfile.byCode(account.localePreset)?.label ?: account.localePreset)
+                else -> "otomatis ikut negara jalur · " +
+                    LocaleProfile.shortLabel(account, state.exitCountry)
+            } + "\n")
             append("Data terpakai hari ini: ${fmtBytes(account.localTodayBytes)}\n")
             append("Total sejak jalur ini dipasang: ${fmtBytes(account.localCycleBytes)}\n")
             if (group != null && group.officialOk && group.quotaBytes > 0) {
@@ -614,7 +621,8 @@ class MainActivity : Activity() {
 
     private fun accountMenu(data: Store.Data, account: Account, isAwake: Boolean) {
         val items = mutableListOf(
-            "Tes kecepatan", "Ganti jalur (proxy/VPN)", "Ganti avatar", "Ganti nama",
+            "Tes kecepatan", "Ganti jalur (proxy/VPN)", "Zona waktu & bahasa",
+            "Ganti avatar", "Ganti nama",
             "Detail teknis",
             if (account.keepAwake) "✓ Jangan tidurkan otomatis" else "Jangan tidurkan otomatis"
         )
@@ -627,6 +635,7 @@ class MainActivity : Activity() {
                 when (items[which]) {
                     "Tes kecepatan" -> speedTest(data, account, isAwake)
                     "Ganti jalur (proxy/VPN)" -> pickRoute(data, account)
+                    "Zona waktu & bahasa" -> localeDialog(data, account)
                     "Ganti avatar" -> pickAvatar(account)
                     "Ganti nama" -> renameAccount(data, account)
                     "Detail teknis" -> accountDetail(data, account, isAwake)
@@ -643,6 +652,42 @@ class MainActivity : Activity() {
                     "Tidurkan" -> sleepAccount(account)
                     "Hapus akun" -> deleteAccount(data, account)
                 }
+        }
+    }
+
+    /** Zona waktu & bahasa per akun: Otomatis ikut negara jalur
+     *  (bawaan), Ikut HP, atau Manual preset negara. Geolokasi tetap
+     *  mati permanen. Berlaku saat akun dibuka lagi. */
+    private fun localeDialog(data: Store.Data, account: Account) {
+        val country = Store.readState(this, account.id).exitCountry
+        val autoLabel = LocaleProfile.byCode(country)?.let {
+            "Otomatis ikut negara jalur · sekarang ${it.label}"
+        } ?: "Otomatis ikut negara jalur"
+        val opts = mutableListOf(
+            DialogOption(autoLabel, "zona & bahasa mengikuti IP akun ini",
+                selected = account.localeMode == "auto"),
+            DialogOption("Ikut HP", "zona & bahasa HP apa adanya",
+                selected = account.localeMode == "hp"),
+        )
+        LocaleProfile.presets.forEach { preset ->
+            opts += DialogOption("Manual · ${preset.label}", "",
+                selected = account.localeMode == "manual" &&
+                    account.localePreset == preset.code)
+        }
+        optionDialog(this, "Zona waktu & bahasa ${account.name}", opts) { which ->
+            when (which) {
+                0 -> account.localeMode = "auto"
+                1 -> account.localeMode = "hp"
+                else -> {
+                    account.localeMode = "manual"
+                    account.localePreset = LocaleProfile.presets[which - 2].code
+                }
+            }
+            Store.save(this, data)
+            toast("Zona waktu & bahasa ${account.name}: " +
+                LocaleProfile.shortLabel(account, country) +
+                ". Berlaku saat akun dibuka lagi.")
+            render()
         }
     }
 

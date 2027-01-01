@@ -63,10 +63,75 @@ data class Account(
     var vpnId: String = "",
     /** Centang "Jangan tidurkan otomatis" untuk akun utama. */
     var keepAwake: Boolean = false,
+    /** Zona waktu & bahasa akun: "auto" ikut negara jalur (bawaan),
+     *  "hp" ikut HP, "manual" preset pilihan Kukuh. */
+    var localeMode: String = "auto",
+    var localePreset: String = "",
     var localCycleBytes: Long = 0,
     var localTodayBytes: Long = 0,
     var localDay: String = "",
 )
+
+/** Preset zona waktu + bahasa per negara jalur. Geolokasi tidak pernah
+ *  diaktifkan (kebocoran lokasi asli); hanya sinyal zona/bahasa ini. */
+data class LocalePreset(val code: String, val label: String, val timeZone: String, val language: String)
+
+object LocaleProfile {
+    val presets = listOf(
+        LocalePreset("JP", "Jepang · Tokyo · 日本語", "Asia/Tokyo", "ja-JP"),
+        LocalePreset("ID", "Indonesia · Jakarta · Indonesia", "Asia/Jakarta", "id-ID"),
+        LocalePreset("SG", "Singapura · English", "Asia/Singapore", "en-SG"),
+        LocalePreset("US", "Amerika · New York · English", "America/New_York", "en-US"),
+        LocalePreset("GB", "Inggris · London · English", "Europe/London", "en-GB"),
+        LocalePreset("NL", "Belanda · Amsterdam · Nederlands", "Europe/Amsterdam", "nl-NL"),
+        LocalePreset("DE", "Jerman · Berlin · Deutsch", "Europe/Berlin", "de-DE"),
+        LocalePreset("FR", "Prancis · Paris · Français", "Europe/Paris", "fr-FR"),
+        LocalePreset("KR", "Korea · Seoul · 한국어", "Asia/Seoul", "ko-KR"),
+        LocalePreset("AU", "Australia · Sydney · English", "Australia/Sydney", "en-AU"),
+        LocalePreset("MY", "Malaysia · Kuala Lumpur · Melayu", "Asia/Kuala_Lumpur", "ms-MY"),
+        LocalePreset("TH", "Thailand · Bangkok · ไทย", "Asia/Bangkok", "th-TH"),
+        LocalePreset("VN", "Vietnam · Ho Chi Minh · Tiếng Việt", "Asia/Ho_Chi_Minh", "vi-VN"),
+        LocalePreset("PH", "Filipina · Manila · English", "Asia/Manila", "en-PH"),
+        LocalePreset("IN", "India · Kolkata · English", "Asia/Kolkata", "en-IN"),
+        LocalePreset("CA", "Kanada · Toronto · English", "America/Toronto", "en-CA"),
+        LocalePreset("CH", "Swiss · Zurich · Deutsch", "Europe/Zurich", "de-CH"),
+        LocalePreset("SE", "Swedia · Stockholm · Svenska", "Europe/Stockholm", "sv-SE"),
+        LocalePreset("ES", "Spanyol · Madrid · Español", "Europe/Madrid", "es-ES"),
+        LocalePreset("IT", "Italia · Roma · Italiano", "Europe/Rome", "it-IT"),
+        LocalePreset("BR", "Brasil · Sao Paulo · Português", "America/Sao_Paulo", "pt-BR"),
+        LocalePreset("MX", "Meksiko · Mexico City · Español", "America/Mexico_City", "es-MX"),
+        LocalePreset("AE", "UEA · Dubai · العربية", "Asia/Dubai", "ar-AE"),
+        LocalePreset("TR", "Turki · Istanbul · Türkçe", "Europe/Istanbul", "tr-TR"),
+        LocalePreset("PL", "Polandia · Warsawa · Polski", "Europe/Warsaw", "pl-PL"),
+        LocalePreset("FI", "Finlandia · Helsinki · Suomi", "Europe/Helsinki", "fi-FI"),
+        LocalePreset("NO", "Norwegia · Oslo · Norsk", "Europe/Oslo", "nb-NO"),
+        LocalePreset("DK", "Denmark · Kopenhagen · Dansk", "Europe/Copenhagen", "da-DK"),
+        LocalePreset("IE", "Irlandia · Dublin · English", "Europe/Dublin", "en-IE"),
+        LocalePreset("NZ", "Selandia Baru · Auckland · English", "Pacific/Auckland", "en-NZ"),
+        LocalePreset("HK", "Hong Kong · 中文", "Asia/Hong_Kong", "zh-HK"),
+        LocalePreset("TW", "Taiwan · Taipei · 中文", "Asia/Taipei", "zh-TW"),
+    )
+    fun byCode(code: String): LocalePreset? =
+        presets.firstOrNull { it.code.equals(code, ignoreCase = true) }
+
+    /** Preset efektif akun: null = ikut HP apa adanya. Auto tanpa negara
+     *  terdeteksi juga null (belum diketahui, jangan mengarang). */
+    fun effective(account: Account?, exitCountry: String): LocalePreset? = when (account?.localeMode) {
+        "hp" -> null
+        "manual" -> byCode(account.localePreset)
+        else -> byCode(exitCountry)
+    }
+
+    fun shortLabel(account: Account?, exitCountry: String): String {
+        val p = effective(account, exitCountry)
+        return when {
+            p != null -> p.timeZone.substringAfterLast('/') + " · " + p.language
+            account?.localeMode == "hp" -> "ikut HP"
+            account?.localeMode == "manual" -> "manual"
+            else -> "zona otomatis…"
+        }
+    }
+}
 
 /**
  * Penyimpanan file JSON di filesDir. Proses utama menulis; proses slot
@@ -135,6 +200,8 @@ object Store {
                         noProxy = o.optBoolean("noProxy"),
                         vpnId = o.optString("vpnId"),
                         keepAwake = o.optBoolean("keepAwake"),
+                        localeMode = o.optString("localeMode", "auto"),
+                        localePreset = o.optString("localePreset"),
                         localCycleBytes = o.optLong("localCycleBytes"),
                         localTodayBytes = o.optLong("localTodayBytes"),
                         localDay = o.optString("localDay"),
@@ -193,6 +260,8 @@ object Store {
                     put("noProxy", a.noProxy)
                     put("vpnId", a.vpnId)
                     put("keepAwake", a.keepAwake)
+                    put("localeMode", a.localeMode)
+                    put("localePreset", a.localePreset)
                     put("localCycleBytes", a.localCycleBytes)
                     put("localTodayBytes", a.localTodayBytes)
                     put("localDay", a.localDay)
@@ -251,6 +320,9 @@ object Store {
         /** Port forwarder lokal akun bangun (0 = tidak ada), untuk tes
          *  kecepatan langsung dari beranda tanpa broadcast antarproses. */
         val forwarderPort: Int = 0,
+        /** Kode negara IP keluar terakhir (JP/US/...), untuk zona &
+         *  bahasa otomatis mengikuti negara jalur. */
+        val exitCountry: String = "",
     )
 
     fun writeState(ctx: Context, accountId: String, state: AccountState) {
@@ -265,6 +337,7 @@ object Store {
                     put("liveStatus", state.liveStatus)
                     put("awakeSinceUnix", state.awakeSinceUnix)
                     put("forwarderPort", state.forwarderPort)
+                    put("exitCountry", state.exitCountry)
                 }.toString()
             )
         } catch (e: Exception) {

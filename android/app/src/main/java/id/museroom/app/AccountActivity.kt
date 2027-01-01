@@ -111,6 +111,12 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     private var cameraPhotoUri: Uri? = null
     private var cameraPhotoFile: File? = null
     private var pendingPermissionRequest: PermissionRequest? = null
+    private var cameraVideoUri: Uri? = null
+    private var cameraVideoFile: File? = null
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var accountRef: Account? = null
+    private var ipLineRef: android.widget.TextView? = null
     private var workingStreak = 0
     private var idleStreak = 0
     private var wasWorking = false
@@ -179,6 +185,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
 
         val data = Store.load(this)
         val account = data.accounts.firstOrNull { it.id == accountId }
+        accountRef = account
         val vpn = data.vpns.firstOrNull { it.id == account?.vpnId }
         val noProxy = vpn == null && account?.noProxy == true
         appliedRoute = when {
@@ -277,13 +284,15 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         }
         val ipLine = body(
             this,
-            pillText + if (state.exitIp.isNotBlank()) " · IP ${state.exitIp}" else " · IP …",
+            pillText + if (state.exitIp.isNotBlank()) " · IP ${state.exitIp}" else " · IP …" +
+                " · " + LocaleProfile.shortLabel(account, state.exitCountry),
             muted = true, size = 11f,
         ).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         titles.addView(ipLine)
+        ipLineRef = ipLine
         header.addView(titles)
         header.addView(smallIconButton(this, "↻", "Muat ulang") {
             if (routeReady) { hideError(); webView?.reload() }
@@ -318,7 +327,12 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
+            // Geolokasi tetap mati permanen: GPS asli = kebocoran lokasi
+            // yang bertentangan dengan IP jalur akun.
+            @Suppress("DEPRECATION")
+            settings.setGeolocationEnabled(false)
             addJavascriptInterface(DownloadBridge(), "MuseRoomDownload")
+            addJavascriptInterface(ShareBridge(), "MuseRoomShare")
             setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
                 handleDownload(url, userAgent, contentDisposition, mimeType)
             }
@@ -340,44 +354,31 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 ): Boolean {
                     this@AccountActivity.filePathCallback?.onReceiveValue(null)
                     this@AccountActivity.filePathCallback = filePathCallback
-                    cameraPhotoUri = null
-                    cameraPhotoFile = null
-                    return try {
-                        val content = fileChooserParams.createIntent().apply {
-                            if (fileChooserParams.mode ==
-                                FileChooserParams.MODE_OPEN_MULTIPLE) {
-                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                            }
-                        }
-                        val accepts = fileChooserParams.acceptTypes
-                            .filter { it.isNotBlank() }
-                        val wantsImage = accepts.isEmpty() || accepts.any {
-                            it == "*/*" || it.startsWith("image/")
-                        }
-                        val initial = mutableListOf<Intent>()
-                        if (wantsImage || fileChooserParams.isCaptureEnabled) {
-                            cameraIntent()?.let { initial.add(it) }
-                        }
-                        val chooser = Intent.createChooser(content, "Pilih lampiran")
-                        if (initial.isNotEmpty()) {
-                            chooser.putExtra(
-                                Intent.EXTRA_INITIAL_INTENTS,
-                                initial.toTypedArray()
-                            )
-                        }
-                        @Suppress("DEPRECATION")
-                        startActivityForResult(chooser, REQ_FILE_CHOOSER)
-                        true
-                    } catch (e: Exception) {
-                        this@AccountActivity.filePathCallback = null
-                        filePathCallback.onReceiveValue(null)
-                        Toast.makeText(
-                            this@AccountActivity,
-                            "Pemilih berkas tidak tersedia di HP ini",
-                            Toast.LENGTH_LONG
-                        ).show()
-                        false
+                    cameraPhotoUri = null; cameraPhotoFile = null
+                    cameraVideoUri = null; cameraVideoFile = null
+                    val accepts = fileChooserParams.acceptTypes.filter { it.isNotBlank() }
+                    val any = accepts.isEmpty() || accepts.any { it == "*/*" }
+                    val wantsImage = any || accepts.any { it.startsWith("image/") }
+                    val wantsVideo = any || accepts.any { it.startsWith("video/") }
+                    val multi = fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                    // Menu 4 pilihan persis aplikasi Muse asli:
+                    // Kamera, Foto, Video, File (yang cocok saja).
+                    val choices = mutableListOf<Pair<String, String>>()
+                    if (wantsImage || fileChooserParams.isCaptureEnabled)
+                        choices += "Kamera" to "Ambil foto sekarang"
+                    if (wantsImage) choices += "Foto" to "Pilih foto dari galeri"
+                    if (wantsVideo) choices += "Video" to "Rekam baru atau pilih video"
+                    choices += "File" to "Pilih berkas apa saja"
+                    if (choices.size == 1) {
+                        launchAttachment(choices[0].first, multi, accepts)
+                        return true
                     }
+                    optionDialog(
+                        this@AccountActivity, "Lampiran",
+                        choices.map { DialogOption(it.first, it.second) },
+                        onCancel = { cancelFileChooser() }
+                    ) { which -> launchAttachment(choices[which].first, multi, accepts) }
+                    return true
                 }
 
                 // Mikrofon/kamera halaman (getUserMedia): tanpa ini
@@ -419,6 +420,34 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     }
                 }
 
+                // Video layar penuh.
+                override fun onShowCustomView(
+                    view: View, callback: WebChromeClient.CustomViewCallback
+                ) {
+                    if (customView != null) { callback.onCustomViewHidden(); return }
+                    customView = view
+                    customViewCallback = callback
+                    val decor = window.decorView as FrameLayout
+                    decor.addView(view, FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT))
+                    @Suppress("DEPRECATION")
+                    window.decorView.systemUiVisibility =
+                        View.SYSTEM_UI_FLAG_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                }
+
+                override fun onHideCustomView() {
+                    val v = customView ?: return
+                    (window.decorView as FrameLayout).removeView(v)
+                    customView = null
+                    customViewCallback?.onCustomViewHidden()
+                    customViewCallback = null
+                    @Suppress("DEPRECATION")
+                    window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+                }
+
                 // Link target=_blank / window.open (termasuk connect OAuth):
                 // tangkap URL-nya dan terapkan kebijakan link yang sama.
                 override fun onCreateWindow(
@@ -444,6 +473,10 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 }
             }
             webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    injectLocale(view)
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView, request: WebResourceRequest
                 ): Boolean = handleLink(request.url)
@@ -683,7 +716,11 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         persistState()
         hideError()
         wv.visibility = View.VISIBLE
-        wv.loadUrl(state.lastUrl.takeIf { isRestorable(it) } ?: "https://muse.ai")
+        val preset = LocaleProfile.effective(accountRef, state.exitCountry)
+        val headers = if (preset != null)
+            mapOf("Accept-Language" to preset.language + "," + preset.language.substringBefore('-') + ";q=0.9")
+            else emptyMap()
+        wv.loadUrl(state.lastUrl.takeIf { isRestorable(it) } ?: "https://muse.ai", headers)
     }
 
     private fun showError(message: String) {
@@ -740,13 +777,14 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     }
 
     private fun chatMenu() {
-        val items = arrayOf("Ganti jalur (proxy/VPN)", "Pasang MCP", "Log persetujuan")
+        val items = arrayOf("Ganti jalur (proxy/VPN)", "Zona waktu & bahasa", "Pasang MCP", "Log persetujuan")
         optionDialog(
             this, accountName.ifBlank { "Chat" },
             items.map { DialogOption(it) }
         ) { which ->
                 when (items[which]) {
                     "Ganti jalur (proxy/VPN)" -> pickRouteInChat()
+                    "Zona waktu & bahasa" -> localeDialogInChat()
                     "Pasang MCP" -> mcpDialog()
                     "Log persetujuan" -> AlertDialog.Builder(this)
                         .setTitle("Log persetujuan")
@@ -765,6 +803,14 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     private fun handleLink(url: Uri): Boolean {
         if (!routeReady) return true
         val scheme = url.scheme?.lowercase().orEmpty()
+        if (scheme in setOf("tel", "mailto", "sms", "smsto", "geo")) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, url))
+            } catch (e: Exception) {
+                Toast.makeText(this, "Tidak ada aplikasi untuk link $scheme", Toast.LENGTH_SHORT).show()
+            }
+            return true
+        }
         if (scheme != "http" && scheme != "https") {
             Toast.makeText(this, "Link $scheme ditolak", Toast.LENGTH_SHORT).show()
             return true
@@ -909,7 +955,8 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
      *  URL chat terakhir tetap karena data slot tidak disentuh. */
     private fun pickRouteInChat() {
         val data = Store.load(this)
-        val account = data.accounts.firstOrNull { it.id == accountId } ?: return
+        val account = data.accounts.firstOrNull { it.id == accountId }
+        accountRef = account ?: return
         fun finish() {
             Store.save(this, data)
             persistAll()
@@ -1075,25 +1122,115 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         ProxyController.getInstance().clearProxyOverride({ it.run() }, { done() })
     }
 
-    /** Bukti IP keluar lewat jalur akun ini, disimpan untuk beranda. */
+    /** Bukti IP + negara keluar lewat jalur akun ini, disimpan untuk
+     *  beranda dan zona/bahasa otomatis mengikuti negara jalur. */
     private fun checkExitIp(localPort: Int, line: android.widget.TextView) {
         io.execute {
-            val text = try {
+            var text = "IP gagal diperiksa"
+            try {
                 val proxy = if (localPort > 0) {
                     Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", localPort))
                 } else Proxy.NO_PROXY
-                val conn = URL("https://api.ipify.org").openConnection(proxy) as HttpURLConnection
-                conn.connectTimeout = 15_000
-                conn.readTimeout = 15_000
-                val ip = conn.inputStream.bufferedReader().readText().trim()
-                conn.disconnect()
-                state = state.copy(exitIp = ip)
+                var ip = ""; var country = ""
+                try {
+                    val conn = URL("https://ipapi.co/json/").openConnection(proxy) as HttpURLConnection
+                    conn.connectTimeout = 15_000; conn.readTimeout = 15_000
+                    conn.setRequestProperty("User-Agent", "MuseRoom")
+                    val body = conn.inputStream.bufferedReader().readText()
+                    conn.disconnect()
+                    val o = JSONObject(body)
+                    ip = o.optString("ip"); country = o.optString("country_code")
+                } catch (e: Exception) { }
+                if (ip.isBlank()) {
+                    val conn = URL("https://api.ipify.org").openConnection(proxy) as HttpURLConnection
+                    conn.connectTimeout = 15_000; conn.readTimeout = 15_000
+                    ip = conn.inputStream.bufferedReader().readText().trim()
+                    conn.disconnect()
+                }
+                val countryChanged = country.isNotBlank() && country != state.exitCountry
+                state = state.copy(
+                    exitIp = ip,
+                    exitCountry = if (country.isNotBlank()) country else state.exitCountry
+                )
                 persistState()
-                "IP $ip"
-            } catch (e: Exception) {
-                "IP gagal diperiksa"
-            }
+                text = "IP $ip · " + LocaleProfile.shortLabel(accountRef, state.exitCountry)
+                if (countryChanged) {
+                    // Negara jalur baru terdeteksi: pasang zona/bahasa
+                    // otomatisnya ke halaman yang sedang terbuka.
+                    runOnUiThread { webView?.let { injectLocale(it) } }
+                }
+            } catch (e: Exception) { }
             runOnUiThread { line.text = text }
+        }
+    }
+
+    /** Sinyal zona waktu + bahasa halaman mengikuti preset efektif akun.
+     *  Geolokasi tidak disentuh (tetap mati). */
+    private fun injectLocale(wv: WebView) {
+        val preset = LocaleProfile.effective(accountRef, state.exitCountry) ?: return
+        val tz = JSONObject.quote(preset.timeZone)
+        val lang = JSONObject.quote(preset.language)
+        val js = """
+        (function(){
+          try {
+            Object.defineProperty(navigator, 'language', {get: function(){ return $lang; }});
+            Object.defineProperty(navigator, 'languages', {get: function(){ return [$lang, $lang.split('-')[0]]; }});
+          } catch(e) {}
+          try {
+            if (!window.__mrIntl) {
+              window.__mrIntl = Intl.DateTimeFormat;
+              var Orig = window.__mrIntl;
+              Intl.DateTimeFormat = function(locales, options) {
+                options = options || {};
+                if (!options.timeZone && window.__mrTz) options.timeZone = window.__mrTz;
+                return new Orig(locales || window.__mrLang, options);
+              };
+              Intl.DateTimeFormat.prototype = Orig.prototype;
+              Intl.DateTimeFormat.supportedLocalesOf = Orig.supportedLocalesOf;
+            }
+            window.__mrTz = $tz;
+            window.__mrLang = $lang;
+          } catch(e) {}
+        })()
+        """.trimIndent()
+        try { wv.evaluateJavascript(js, null) } catch (e: Exception) { }
+    }
+
+    /** Atur zona waktu & bahasa akun ini dari dalam chat. */
+    private fun localeDialogInChat() {
+        val data = Store.load(this)
+        val account = data.accounts.firstOrNull { it.id == accountId } ?: return
+        showLocaleDialog(account) { mode, preset ->
+            account.localeMode = mode
+            account.localePreset = preset
+            Store.save(this, data)
+            accountRef = account
+            Toast.makeText(this, "Zona waktu & bahasa diganti, memuat ulang chat…", Toast.LENGTH_SHORT).show()
+            persistAll()
+            recreate()
+        }
+    }
+
+    fun showLocaleDialog(account: Account, onSave: (String, String) -> Unit) {
+        val autoLabel = LocaleProfile.byCode(state.exitCountry)?.let {
+            "Otomatis ikut negara jalur · sekarang ${it.label}"
+        } ?: "Otomatis ikut negara jalur"
+        val opts = mutableListOf(
+            DialogOption(autoLabel, "zona & bahasa mengikuti IP akun ini",
+                selected = account.localeMode == "auto"),
+            DialogOption("Ikut HP", "zona & bahasa HP apa adanya",
+                selected = account.localeMode == "hp"),
+        )
+        LocaleProfile.presets.forEach { p ->
+            opts += DialogOption("Manual · ${p.label}", "",
+                selected = account.localeMode == "manual" && account.localePreset == p.code)
+        }
+        optionDialog(this, "Zona waktu & bahasa ${account.name}", opts) { which ->
+            when (which) {
+                0 -> onSave("auto", account.localePreset)
+                1 -> onSave("hp", account.localePreset)
+                else -> onSave("manual", LocaleProfile.presets[which - 2].code)
+            }
         }
     }
 
@@ -1181,6 +1318,10 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (customView != null) {
+            webView?.webChromeClient?.onHideCustomView()
+            return
+        }
         val wv = webView
         if (wv != null && wv.canGoBack()) wv.goBack() else goHome()
     }
@@ -1597,6 +1738,102 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         }
     }
 
+    private fun cancelFileChooser() {
+        val cb = filePathCallback
+        filePathCallback = null
+        cb?.onReceiveValue(null)
+    }
+
+    /** Jalankan pilihan menu + : Kamera/Foto/Video/File. */
+    private fun launchAttachment(choice: String, multi: Boolean, accepts: List<String>) {
+        try {
+            when (choice) {
+                "Kamera" -> {
+                    val intent = cameraIntent()
+                    if (intent == null) {
+                        Toast.makeText(this, "Kamera tidak tersedia", Toast.LENGTH_LONG).show()
+                        cancelFileChooser(); return
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_FILE_CHOOSER)
+                }
+                "Foto" -> pickFiles("image/*", multi)
+                "Video" -> optionDialog(
+                    this, "Video",
+                    listOf(
+                        DialogOption("Rekam video baru", "pakai kamera HP"),
+                        DialogOption("Pilih dari galeri", "video yang sudah ada")
+                    ),
+                    onCancel = { cancelFileChooser() }
+                ) { which ->
+                    if (which == 0) recordVideo() else pickFiles("video/*", multi)
+                }
+                else -> pickFiles(
+                    if (accepts.size == 1 && accepts[0] != "*/*") accepts[0] else "*/*",
+                    multi
+                )
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Pemilih berkas tidak tersedia di HP ini", Toast.LENGTH_LONG).show()
+            cancelFileChooser()
+        }
+    }
+
+    private fun pickFiles(type: String, multi: Boolean) {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            this.type = type
+            if (multi) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(
+            Intent.createChooser(intent, "Pilih lampiran"), REQ_FILE_CHOOSER)
+    }
+
+    private fun recordVideo() {
+        try {
+            val dir = File(cacheDir, "kamera").apply { mkdirs() }
+            val file = File(dir, "video-${System.currentTimeMillis()}.mp4")
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(MediaStore.ACTION_VIDEO_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (intent.resolveActivity(packageManager) == null) {
+                Toast.makeText(this, "Kamera video tidak tersedia", Toast.LENGTH_LONG).show()
+                cancelFileChooser(); return
+            }
+            cameraVideoFile = file; cameraVideoUri = uri
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_FILE_CHOOSER)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Rekam video tidak bisa dibuka", Toast.LENGTH_LONG).show()
+            cancelFileChooser()
+        }
+    }
+
+    /** Bridge berbagi: navigator.share halaman -> lembar berbagi Android. */
+    inner class ShareBridge {
+        @JavascriptInterface
+        fun share(title: String, text: String, url: String) {
+            runOnUiThread {
+                val body = listOf(text, url).filter { it.isNotBlank() }.joinToString("\n")
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+                    putExtra(Intent.EXTRA_TEXT, body)
+                }
+                try {
+                    startActivity(Intent.createChooser(intent, "Bagikan"))
+                } catch (e: Exception) {
+                    Toast.makeText(this@AccountActivity,
+                        "Tidak ada aplikasi untuk berbagi", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -1621,6 +1858,12 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 val uri = cameraPhotoUri
                 if (f != null && uri != null && f.exists() && f.length() > 0) {
                     picked.add(uri)
+                }
+                val vf = cameraVideoFile
+                val vuri = cameraVideoUri
+                if (picked.isEmpty() && vf != null && vuri != null &&
+                    vf.exists() && vf.length() > 0) {
+                    picked.add(vuri)
                 }
             }
             if (picked.isNotEmpty()) results = picked.toTypedArray()
@@ -1689,9 +1932,18 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
      * disimpan lewat bridge, karena WebView tidak mengunduhnya sendiri.
      */
     private fun injectPageFixes(wv: WebView) {
+        injectLocale(wv)
         val js = """
         (function(){
           if (window.__mrFix) return; window.__mrFix = 1;
+          try {
+            navigator.canShare = function(){ return true; };
+            navigator.share = function(data) {
+              data = data || {};
+              MuseRoomShare.share(data.title || '', data.text || '', data.url || '');
+              return Promise.resolve();
+            };
+          } catch(e) {}
           document.addEventListener('keydown', function(e){
             if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
             var el = e.target;

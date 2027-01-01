@@ -45,7 +45,8 @@ object GuideContent {
                 GuideStep("Jalur bisa diganti kapan pun lewat menu akun, Ganti jalur. Opsi terpakai berbingkai dan bercentang.", "pakai-3-jalur.jpg", "Ganti jalur"),
                 GuideStep("Ketuk baris akun dan login sekali. Kepala chat sempit menunjukkan nama akun dan IP keluar jalurnya.", "pakai-4-chat.jpg", "Chat akun, IP keluar"),
                 GuideStep("Tekan Home lalu ketuk ikon MuseRoom: kembali ke chat seperti ditinggal, bukan dashboard.", "pakai-5-kembali.jpg", "Kembali ke chat"),
-                GuideStep("Menu akun berisi Buka chat, Ganti jalur, Tes kecepatan, Tidurkan/Bangunkan, dan Hapus akun.", "pakai-6-menu.jpg", "Menu akun"),
+                GuideStep("Menu akun berisi Buka chat, Ganti jalur, Zona waktu & bahasa, Tes kecepatan, Tidurkan/Bangunkan, dan Hapus akun.", "pakai-6-menu.jpg", "Menu akun"),
+                GuideStep("Zona waktu & bahasa bawaan Otomatis mengikuti negara jalur akun (VPN Jepang berarti Tokyo dan bahasa Jepang). Bisa diganti Manual atau Ikut HP di menu titik tiga akun. Lokasi GPS tidak pernah dipakai.", "pakai-6-menu.jpg", "Zona waktu & bahasa"),
                 GuideStep("Tes kecepatan mengukur unduh, unggah, ping, dan IP lewat jalur akun itu sendiri.", "pakai-7-tes.jpg", "Tes kecepatan"),
                 GuideStep("Switch matahari/bulan mengganti tema Terang/Gelap. Tombol (i) membuka Tentang dan Panduan ini.", "pakai-8-tema-info.jpg", "Tema dan (i)"),
             )
