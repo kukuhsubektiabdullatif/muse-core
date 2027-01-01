@@ -78,12 +78,7 @@ echo "::notice title=wireproxy::smoke OK, proxy HTTP lokal mendengar"
 kill "$WP_PID" 2>/dev/null || true
 
 stage="cross-build-arm64"
-mkdir -p "$APP_DIR/src/main/jniLibs/arm64-v8a" "$APP_DIR/src/main/jniLibs/x86_64"
+mkdir -p "$APP_DIR/src/main/jniLibs/arm64-v8a"
 CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags "-s -w" \
   -o "$APP_DIR/src/main/jniLibs/arm64-v8a/libwireproxy.so" ./cmd/wireproxy
-stage="cross-build-x86_64"
-CGO_ENABLED=0 GOOS=android GOARCH=amd64 go build -trimpath -ldflags "-s -w" \
-  -o "$APP_DIR/src/main/jniLibs/x86_64/libwireproxy.so" ./cmd/wireproxy
-ls -la "$APP_DIR/src/main/jniLibs/arm64-v8a/libwireproxy.so" \
-       "$APP_DIR/src/main/jniLibs/x86_64/libwireproxy.so"
-echo "::notice title=wireproxy::cross-build arm64+x86_64 selesai"
+echo "::notice title=wireproxy::cross-build arm64 selesai"
