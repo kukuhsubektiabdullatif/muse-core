@@ -22,6 +22,22 @@ cd "$SRC"
 stage="checkout-terpin"
 git checkout e00074911d2e8b23bac6b74703fa1a2b522cff2b
 
+stage="patch-android-landlock"
+# Landlock (sandbox Linux wireproxy) tidak cocok di Android/SELinux:
+# lock()/lockNetwork() dilewati hanya bila env MUSEROOM_NO_LANDLOCK=1
+# dipasang aplikasi. Di luar itu perilaku upstream utuh.
+python3 - <<'PYEOF'
+import pathlib
+p = pathlib.Path("cmd/wireproxy/main.go")
+s = p.read_text()
+s = s.replace("func lock(stage string, roFilles ...string) {",
+  'func lock(stage string, roFilles ...string) {\n\tif os.Getenv("MUSEROOM_NO_LANDLOCK") == "1" { return }', 1)
+s = s.replace("func lockNetwork(sections []wireproxy.RoutineSpawner, infoAddr *string) {",
+  'func lockNetwork(sections []wireproxy.RoutineSpawner, infoAddr *string) {\n\tif os.Getenv("MUSEROOM_NO_LANDLOCK") == "1" { return }', 1)
+assert s.count("MUSEROOM_NO_LANDLOCK") == 2, "patch landlock tidak menempel"
+p.write_text(s)
+PYEOF
+
 stage="build-smoke-linux"
 CGO_ENABLED=0 go build -trimpath -o /tmp/wireproxy-linux ./cmd/wireproxy
 
@@ -47,19 +63,43 @@ GO
 mapfile -t KEYS < <(go run /tmp/wireproxy-keygen.go)
 [ "${#KEYS[@]}" -ge 4 ]
 
+# Bentuk ternormalisasi conf ala Proton: alamat+DNS IPv4/IPv6,
+# AllowedIPs tunggal 0.0.0.0/0, ::/0, MTU 1280, keepalive.
 cat > /tmp/wireproxy-smoke.conf <<CONF
 [Interface]
 PrivateKey = ${KEYS[0]}
-Address = 10.200.200.2/32
-DNS = 1.1.1.1
+Address = 10.2.0.2/32, 2a07:b944::2:2/128
+MTU = 1280
+DNS = 10.2.0.1, 2a07:b944::2:1
 [Peer]
 PublicKey = ${KEYS[3]}
-AllowedIPs = 0.0.0.0/0
 Endpoint = 127.0.0.1:51820
+AllowedIPs = 0.0.0.0/0, ::/0
 PersistentKeepalive = 25
 [http]
 BindAddress = 127.0.0.1:25345
 CONF
+# Configtest bentuk mentah Proton (komentar + AllowedIPs ganda) juga
+# harus terbaca parser; aplikasi menormalisasinya sebelum runtime.
+cat > /tmp/wireproxy-proton-raw.conf <<CONF
+# Key for dummy
+[Interface]
+PrivateKey = ${KEYS[0]}
+Address = 10.2.0.2/32, 2a07:b944::2:2/128
+DNS = 10.2.0.1, 2a07:b944::2:1
+[Peer]
+PublicKey = ${KEYS[3]}
+Endpoint = 127.0.0.1:51820
+# For Windows
+AllowedIPs = 0.0.0.0/1, 128.0.0.0/1, ::/1, 8000::/1
+# For Linux, Android, routers, etc.
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25
+[http]
+BindAddress = 127.0.0.1:25346
+CONF
+MUSEROOM_NO_LANDLOCK=1 /tmp/wireproxy-linux -n -c /tmp/wireproxy-proton-raw.conf
+echo "::notice title=wireproxy::configtest conf ala Proton OK"
 
 stage="smoke-proxy-lokal"
 /tmp/wireproxy-linux -c /tmp/wireproxy-smoke.conf > /tmp/wireproxy-smoke.log 2>&1 &

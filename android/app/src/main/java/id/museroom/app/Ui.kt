@@ -174,3 +174,97 @@ fun museAvatar(ctx: Context, seed: String, sizeDp: Int = 40): ImageView {
         layoutParams = LinearLayout.LayoutParams(ctx.dp(sizeDp), ctx.dp(sizeDp))
     }
 }
+
+/** Satu opsi di dialog pilihan: judul, keterangan kecil, tanda terpilih. */
+data class DialogOption(
+    val label: String,
+    val detail: String = "",
+    val selected: Boolean = false,
+    val danger: Boolean = false
+)
+
+/**
+ * Dialog pilihan konsisten MuseRoom: tiap opsi kotak berwarna sendiri
+ * dengan garis tepi, spasi antar opsi, opsi terpilih berbingkai aksen
+ * dan tanda centang. Mengganti daftar polos bawaan yang opsi-opsinya
+ * menempel tanpa pemisah.
+ */
+fun optionDialog(
+    ctx: Context,
+    titleText: String,
+    options: List<DialogOption>,
+    onPick: (Int) -> Unit
+) {
+    val box = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(ctx.dp(20), ctx.dp(14), ctx.dp(20), ctx.dp(6))
+    }
+    lateinit var dialog: android.app.AlertDialog
+    options.forEachIndexed { index, opt ->
+        val item = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable().apply {
+                cornerRadius = ctx.dp(14).toFloat()
+                setColor(if (opt.selected) 0xFF3A3220.toInt() else Palette.SURFACE2)
+                setStroke(
+                    ctx.dp(if (opt.selected) 2 else 1),
+                    when {
+                        opt.selected -> Palette.ACCENT
+                        opt.danger -> Palette.DANGER
+                        else -> 0xFF3A424D.toInt()
+                    }
+                )
+            }
+            setPadding(ctx.dp(16), ctx.dp(14), ctx.dp(16), ctx.dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = ctx.dp(10) }
+            setOnClickListener {
+                dialog.dismiss()
+                onPick(index)
+            }
+        }
+        val texts = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+        texts.addView(TextView(ctx).apply {
+            text = opt.label
+            textSize = 16f
+            setTextColor(if (opt.danger) Palette.DANGER else Palette.TEXT)
+            if (opt.selected) typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        if (opt.detail.isNotBlank()) {
+            texts.addView(TextView(ctx).apply {
+                text = opt.detail
+                textSize = 13f
+                setTextColor(if (opt.selected) Palette.ACCENT else Palette.MUTED)
+                setPadding(0, ctx.dp(3), 0, 0)
+            })
+        }
+        item.addView(texts)
+        if (opt.selected) {
+            item.addView(TextView(ctx).apply {
+                text = "✓"
+                textSize = 20f
+                setTextColor(Palette.ACCENT)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setPadding(ctx.dp(10), 0, 0, 0)
+            })
+        }
+        box.addView(item)
+    }
+    val scroll = android.widget.ScrollView(ctx).apply { addView(box) }
+    dialog = android.app.AlertDialog.Builder(ctx)
+        .setTitle(titleText)
+        .setView(scroll)
+        .setNegativeButton("Batal", null)
+        .create()
+    dialog.show()
+}

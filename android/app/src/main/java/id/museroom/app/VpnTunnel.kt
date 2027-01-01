@@ -75,12 +75,26 @@ class VpnTunnel(
                     "Pakai jalur proxy atau tanpa proxy dulu."
             )
         }
+        // Percobaan 1: conf ternormalisasi apa adanya (IPv6 dipertahankan).
+        // Percobaan 2 bila proses mati: varian IPv4 saja. Keduanya tetap
+        // di dalam tunnel; tidak ada fallback keluar VPN.
+        var lastError: IllegalStateException? = null
+        for (ipv4Only in listOf(false, true)) {
+            try {
+                return startOnce(confText, info, ipv4Only)
+            } catch (e: IllegalStateException) {
+                lastError = e
+                stop()
+            }
+        }
+        throw lastError ?: IllegalStateException("Tunnel VPN gagal mulai.")
+    }
+
+    private fun startOnce(confText: String, info: WireGuardConf.Info, ipv4Only: Boolean): Int {
+        val binary = File(ctx.applicationInfo.nativeLibraryDir, "libwireproxy.so")
         val port = freePort()
-        // Buang bagian proxy/tunnel bawaan berkas bila ada, lalu tempel
-        // proxy HTTP lokal kita. [Interface]/[Peer] dipertahankan apa adanya.
-        val cleaned = stripProxySections(confText)
         val runtime = buildString {
-            append(cleaned.trimEnd()).append("\n\n")
+            append(normalizeConf(confText, ipv4Only).trimEnd()).append("\n\n")
             append("[http]\n")
             append("BindAddress = 127.0.0.1:").append(port).append("\n")
         }
@@ -92,7 +106,16 @@ class VpnTunnel(
         runtimeFile = file
 
         val proc = ProcessBuilder(binary.absolutePath, "-c", file.absolutePath)
+            .directory(dir)
             .redirectErrorStream(true)
+            .apply {
+                environment()["HOME"] = dir.absolutePath
+                environment()["TMPDIR"] = dir.absolutePath
+                // Landlock wireproxy tidak cocok di Android/SELinux MIUI:
+                // patch build membaca env ini dan melewati lock().
+                environment()["MUSEROOM_NO_LANDLOCK"] = "1"
+                environment()["GOTRACEBACK"] = "single"
+            }
             .start()
         process = proc
         Thread {
@@ -116,8 +139,11 @@ class VpnTunnel(
         val deadline = System.currentTimeMillis() + 12_000
         while (System.currentTimeMillis() < deadline) {
             if (!proc.isAlive) {
+                Thread.sleep(300) // beri thread log menyelesaikan baris terakhir
+                val code = try { proc.exitValue() } catch (e: Exception) { -1 }
                 throw IllegalStateException(
-                    "Tunnel VPN berhenti saat mulai (endpoint ${info.endpoint}). " +
+                    "Tunnel VPN berhenti saat mulai (endpoint ${info.endpoint}, " +
+                        "kode keluar $code${if (ipv4Only) ", varian IPv4" else ""}). " +
                         tailSummary()
                 )
             }
@@ -135,8 +161,9 @@ class VpnTunnel(
 
     private fun tailSummary(): String {
         val tail = synchronized(logTail) { logTail.toString().trim() }
-        val last = tail.lineSequence().lastOrNull { it.isNotBlank() } ?: return ""
-        return "Pesan terakhir: ${last.take(160)}"
+        val lines = tail.lineSequence().filter { it.isNotBlank() }.toList()
+        if (lines.isEmpty()) return "Tidak ada pesan dari tunnel."
+        return "Pesan tunnel: " + lines.takeLast(3).joinToString(" | ") { it.take(120) }
     }
 
     fun stop() {
@@ -148,6 +175,63 @@ class VpnTunnel(
 
     private fun freePort(): Int =
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+
+    /**
+     * Normalisasi .conf penyedia (mis. Proton) untuk wireproxy:
+     * - buang komentar dan section proxy bawaan;
+     * - kunci ganda dalam satu section (Proton menulis AllowedIPs dua
+     *   kali: split Windows lalu 0.0.0.0/0, ::/0 Android) -> ambil yang
+     *   terakhir saja, parser INI wireproxy bisa mengambil yang pertama;
+     * - AllowedIPs dipaksa satu baris sesuai keluarga alamat interface;
+     * - MTU 1280 bila belum ada (aman untuk jaringan seluler);
+     * - varian ipv4Only membuang alamat/DNS IPv6 untuk percobaan kedua.
+     */
+    private fun normalizeConf(text: String, ipv4Only: Boolean): String {
+        val dropSections = setOf("socks5", "http", "tcpclienttunnel", "tcpservertunnel", "stdiotunnel", "sni")
+        val order = mutableListOf<Pair<String, String>>()
+        val values = linkedMapOf<Pair<String, String>, String>()
+        var section = ""
+        var hasV6 = false
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore('#').trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("[") && line.endsWith("]")) {
+                section = line.trim('[', ']').trim()
+                continue
+            }
+            if (section.lowercase() in dropSections) continue
+            val eq = line.indexOf('=')
+            if (eq <= 0) continue
+            val key = line.substring(0, eq).trim()
+            var value = line.substring(eq + 1).trim()
+            if (key.equals("Address", true) || key.equals("DNS", true)) {
+                val parts = value.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                if (parts.any { ':' in it }) hasV6 = true
+                if (ipv4Only) value = parts.filter { ':' !in it }.joinToString(", ")
+                if (value.isBlank()) continue
+            }
+            val id = section.lowercase() to key.lowercase()
+            if (id !in values) order.add(section to key)
+            values[id] = value
+        }
+        val out = StringBuilder()
+        var current = ""
+        for ((sec, key) in order) {
+            if (key.equals("AllowedIPs", true)) continue
+            if (sec != current) { out.append("[").append(sec).append("]\n"); current = sec }
+            out.append(key).append(" = ").append(values[sec.lowercase() to key.lowercase()]).append("\n")
+            if (sec.equals("Interface", true) && key.equals("Address", true) &&
+                values.keys.none { it == ("interface" to "mtu") }) {
+                out.append("MTU = 1280\n")
+            }
+            if (sec.equals("Peer", true) && key.equals("Endpoint", true)) {
+                out.append("AllowedIPs = ")
+                    .append(if (hasV6 && !ipv4Only) "0.0.0.0/0, ::/0" else "0.0.0.0/0")
+                    .append("\n")
+            }
+        }
+        return out.toString()
+    }
 
     /** Hapus section [Socks5]/[http]/tunnel dari .conf impor supaya hanya
      *  proxy lokal MuseRoom yang terbuka, bukan bind bawaan berkas. */

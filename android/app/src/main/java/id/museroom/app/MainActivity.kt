@@ -365,9 +365,7 @@ class MainActivity : Activity() {
             ))
             top.addView(mid)
             top.addView(iconButton(this, "⋮", "Menu VPN ${vpn.name}") {
-                AlertDialog.Builder(this)
-                    .setTitle(vpn.name)
-                    .setItems(arrayOf("Hapus VPN")) { _, _ ->
+                optionDialog(this, vpn.name, listOf(DialogOption("Hapus VPN", danger = true))) { _ ->
                         AlertDialog.Builder(this)
                             .setTitle("Hapus VPN ${vpn.name}?")
                             .setMessage("Profil dan konfigurasi terenkripsinya dihapus dari HP ini. Akun yang memakainya kembali belum dikunci.")
@@ -382,9 +380,7 @@ class MainActivity : Activity() {
                             }
                             .setNegativeButton("Batal", null)
                             .show()
-                    }
-                    .setNegativeButton("Batal", null)
-                    .show()
+                }
             })
             c.addView(top)
             container.addView(c)
@@ -395,34 +391,32 @@ class MainActivity : Activity() {
         val items = mutableListOf("Ganti jalur (proxy/VPN)", "Ganti nama")
         if (isAwake) items += "Tidurkan"
         items += "Hapus akun"
-        AlertDialog.Builder(this)
-            .setTitle(account.name)
-            .setItems(items.toTypedArray()) { _, which ->
+        optionDialog(
+            this, account.name,
+            items.map { DialogOption(it, danger = it == "Hapus akun") }
+        ) { which ->
                 when (items[which]) {
                     "Ganti jalur (proxy/VPN)" -> pickRoute(data, account)
                     "Ganti nama" -> renameAccount(data, account)
                     "Tidurkan" -> sleepAccount(account)
                     "Hapus akun" -> deleteAccount(data, account)
                 }
-            }
-            .setNegativeButton("Batal", null)
-            .show()
+        }
     }
 
     private fun groupMenu(data: Store.Data, group: QuotaGroup) {
         val items = arrayOf("Lihat detail proxy", "Refresh kuota", "Ganti nama", "Hapus proxy")
-        AlertDialog.Builder(this)
-            .setTitle(group.name)
-            .setItems(items) { _, which ->
+        optionDialog(
+            this, group.name,
+            items.map { DialogOption(it, danger = it == "Hapus proxy") }
+        ) { which ->
                 when (items[which]) {
                     "Lihat detail proxy" -> groupDetail(data, group)
                     "Refresh kuota" -> refreshGroup(data, group)
                     "Ganti nama" -> renameGroup(data, group)
                     "Hapus proxy" -> deleteGroup(data, group)
                 }
-            }
-            .setNegativeButton("Batal", null)
-            .show()
+        }
     }
 
     /** Detail kelompok: di sinilah daftar proxy mentah layak tampil. */
@@ -609,9 +603,41 @@ class MainActivity : Activity() {
                 }
         }
         if (isNew) labels += "Belum dikunci (atur nanti)"
-        AlertDialog.Builder(this)
-            .setTitle("Jalur jaringan untuk ${account.name}")
-            .setItems(labels.toTypedArray()) { _, which ->
+        val options = mutableListOf(
+            DialogOption(
+                "Tanpa proxy",
+                "Ikut jaringan/VPN HP" +
+                    if (account.noProxy && account.vpnId.isBlank()) " · dipakai akun ini" else "",
+                selected = account.noProxy && account.vpnId.isBlank()
+            )
+        )
+        options += data.vpns.map { v ->
+            val holder = data.accounts.firstOrNull { it.vpnId == v.id && it.id != account.id }
+            DialogOption(
+                "VPN ${v.name}",
+                v.endpoint + when {
+                    v.id == account.vpnId -> " · dipakai akun ini"
+                    holder != null -> " · dipakai ${holder.name}"
+                    else -> " · bebas"
+                },
+                selected = v.id == account.vpnId
+            )
+        }
+        options += data.proxies.map { p ->
+            val group = data.groups.firstOrNull { it.id == p.groupId }
+            val holder = data.accounts.firstOrNull { it.proxyId == p.id && it.id != account.id }
+            DialogOption(
+                "${group?.name ?: "-"} · ${p.label()}",
+                "Proxy Webshare" + when {
+                    p.id == account.proxyId && account.vpnId.isBlank() -> " · dipakai akun ini"
+                    holder != null -> " · dipakai ${holder.name}"
+                    else -> " · bebas"
+                },
+                selected = p.id == account.proxyId && account.vpnId.isBlank()
+            )
+        }
+        if (isNew) options += DialogOption("Belum dikunci", "Atur nanti")
+        optionDialog(this, "Jalur jaringan untuk ${account.name}", options) { which ->
                 when {
                     which == 0 -> {
                         account.proxyId = ""
@@ -663,9 +689,7 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-            }
-            .setNegativeButton("Batal", null)
-            .show()
+        }
     }
 
     /** Impor berkas .conf WireGuard (mis. Proton) jadi profil VPN.
