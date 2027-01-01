@@ -125,17 +125,13 @@ class MainActivity : Activity() {
 
         // Kepala: nama aplikasi + info, tanpa panel uji bukti memenuhi layar.
         val head = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val headText = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        head.addView(logoMark(this, 46))
-        headText.addView(title(this, "Ruanganmu", 30f))
-        headText.addView(body(this, "MuseRoom · satu akun satu ruangan, jalurnya sendiri.", muted = true, size = 13f))
-        (headText.layoutParams as LinearLayout.LayoutParams).leftMargin = dp(10)
-        head.addView(headText)
+        // Logo lockup asli ada teks; tanpa tulisan judul lain.
+        head.addView(logoLockup(this, 54))
+        head.addView(android.view.View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        })
         head.addView(themeSwitch())
-        head.addView(iconButton(this, "ⓘ", "Tentang dan bantuan") { showInfo() }.apply {
+        head.addView(iconButton(this, "ⓘ", "Tentang dan bantuan") { startActivity(Intent(this, AboutActivity::class.java)) }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { leftMargin = dp(8) }
@@ -157,14 +153,6 @@ class MainActivity : Activity() {
                 .apply { leftMargin = dp(8) }
         })
         container.addView(addRow)
-        container.addView(spacer(this, 10))
-        container.addView(ghostButton(this, "📖  Panduan") {
-            startActivity(Intent(this, GuideActivity::class.java))
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        })
         container.addView(spacer(this, 14))
 
         if (data.accounts.size + data.groups.size > 4) {
@@ -516,27 +504,6 @@ class MainActivity : Activity() {
             .setPositiveButton("Refresh kuota") { _, _ -> refreshGroup(data, group) }
             .setNeutralButton("Ganti nama") { _, _ -> renameGroup(data, group) }
             .setNegativeButton("Tutup", null)
-            .show()
-    }
-
-    private fun showInfo() {
-        val webViewVersion = WebViewCompat.getCurrentWebViewPackage(this)?.versionName ?: "tidak diketahui"
-        AlertDialog.Builder(this)
-            .setTitle("Tentang MuseRoom")
-            .setMessage(
-                "Satu akun satu ruangan: sesi login, proxy, dan kuota tiap akun terpisah. " +
-                    "Login sekali per akun; chat terakhir dipulihkan saat akun dibuka lagi.\n\n" +
-                    "Status Bangun artinya proses akun sedang hidup di HP. Tidur artinya " +
-                    "prosesnya berhenti menghemat memori, sesinya tetap tersimpan dan " +
-                    "membuka akun membangunkannya tanpa login ulang. Tidak ada batas " +
-                    "angka akun bangun; HP yang menentukan lewat tekanan memori.\n\n" +
-                    "Angka sisa resmi berasal langsung dari Webshare dan mencakup " +
-                    "pemakaian di luar MuseRoom. Pemakaian lokal adalah hitungan " +
-                    "MuseRoom di HP ini per akun.\n\n" +
-                    "WebView HP: $webViewVersion · proxy per proses: " +
-                    (if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) "didukung" else "tidak didukung")
-            )
-            .setPositiveButton("Tutup", null)
             .show()
     }
 

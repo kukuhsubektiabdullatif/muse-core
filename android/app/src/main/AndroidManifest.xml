@@ -107,6 +107,13 @@
             android:theme="@style/Theme.MuseRoom" />
 
         <activity
+            android:name=".AboutActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="id.museroom.app.main"
+            android:theme="@style/Theme.MuseRoom" />
+
+        <activity
             android:name=".GuideActivity"
             android:exported="false"
             android:launchMode="singleTask"

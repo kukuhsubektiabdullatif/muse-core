@@ -1,135 +1,159 @@
 package id.museroom.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
 
 /**
- * Logo MuseRoom vektor dua lapis, bentuk sama dengan ikon aplikasi
- * sebenarnya (pintu putih di atas hitam): lapis bingkai tetap dan lapis
- * daun pintu yang membuka ke engsel kiri dengan cahaya emas dari celah.
- * [open] 0..1 membuka pintu; [textProgress] 0..1 memunculkan tulisan
- * MUSE ROOM di sebelah kanan pintu, persis lockup logo.
+ * Logo MuseRoom ASLI, bukan gambar ulang. Dua berkas pilihan Kukuh:
+ * lockup ada teks (assets/logo_lockup.png, crop piksel persis dari
+ * logo-museroom.png) dan pintu tanpa teks (assets/logo_door.png, persis
+ * ikon aplikasi). Keduanya didecode ulang dari base64 teks saat build
+ * (konektor GitHub hanya bisa push teks), pikselnya tidak diubah.
  */
-class LogoView(ctx: Context) : View(ctx) {
-    var open: Float = 0.35f
-        set(v) { field = v.coerceIn(0f, 1f); invalidate() }
-    var textProgress: Float = 1f
-        set(v) { field = v.coerceIn(0f, 1f); invalidate() }
-    var showText: Boolean = true
+object LogoAssets {
+    private var lockupBmp: Bitmap? = null
+    private var doorBmp: Bitmap? = null
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val w = width.toFloat(); val h = height.toFloat()
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val doorSize = if (showText) minOf(h, w * 0.34f) else minOf(h, w)
-        val dx = if (showText) w * 0.04f else (w - doorSize) / 2f
-        val dy = (h - doorSize) / 2f
-        val s = doorSize
-        // Latar hitam membulat seperti ikon aplikasi.
-        paint.color = 0xFF000000.toInt()
-        canvas.drawRoundRect(RectF(dx, dy, dx + s, dy + s), s * 0.20f, s * 0.20f, paint)
-        // Cahaya emas dari celah pintu.
-        paint.color = Palette.GOLD
-        paint.alpha = (40 + 180 * open).toInt()
-        val glow = Path().apply {
-            moveTo(dx + s * 0.36f, dy + s * 0.22f)
-            lineTo(dx + s * (0.36f + 0.34f * open), dy + s * 0.30f)
-            lineTo(dx + s * (0.36f + 0.34f * open), dy + s * 0.80f)
-            lineTo(dx + s * 0.36f, dy + s * 0.84f)
-            close()
-        }
-        canvas.drawPath(glow, paint)
-        paint.alpha = 255
-        // Lapis 1: bingkai pintu putih tetap.
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = s * 0.055f
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.color = 0xFFFFFFFF.toInt()
-        canvas.drawRoundRect(
-            RectF(dx + s * 0.30f, dy + s * 0.16f, dx + s * 0.72f, dy + s * 0.86f),
-            s * 0.06f, s * 0.06f, paint
-        )
-        // Lapis 2: daun pintu membuka ke engsel kiri (perspektif menyempit).
-        val leafRight = dx + s * (0.68f - 0.30f * open)
-        val inset = s * 0.10f * open
-        val leaf = Path().apply {
-            moveTo(dx + s * 0.34f, dy + s * 0.20f)
-            lineTo(leafRight, dy + s * 0.20f + inset)
-            lineTo(leafRight, dy + s * 0.82f - inset)
-            lineTo(dx + s * 0.34f, dy + s * 0.82f)
-            close()
-        }
-        paint.style = Paint.Style.FILL
-        paint.color = 0xFFFFFFFF.toInt()
-        canvas.drawPath(leaf, paint)
-        // Gagang emas di daun pintu.
-        paint.color = Palette.GOLD
-        canvas.drawCircle(leafRight - s * 0.055f, dy + s * 0.52f, s * 0.032f, paint)
-        // Tulisan MUSE ROOM di sebelah pintu.
-        if (showText && textProgress > 0f) {
-            paint.color = Palette.TEXT
-            paint.alpha = (255 * textProgress).toInt()
-            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            paint.textSize = s * 0.30f
-            paint.letterSpacing = 0.04f
-            val tx = dx + s + w * 0.045f + (1f - textProgress) * s * 0.18f
-            canvas.drawText("MUSE", tx, dy + s * 0.46f, paint)
-            paint.color = Palette.GOLD
-            paint.alpha = (255 * textProgress).toInt()
-            canvas.drawText("ROOM", tx, dy + s * 0.78f, paint)
-            paint.alpha = 255
-        }
+    fun lockup(ctx: Context): Bitmap? {
+        if (lockupBmp == null) lockupBmp = load(ctx, "logo_lockup.png")
+        return lockupBmp
+    }
+
+    fun door(ctx: Context): Bitmap? {
+        if (doorBmp == null) doorBmp = load(ctx, "logo_door.png")
+        return doorBmp
+    }
+
+    private fun load(ctx: Context, name: String): Bitmap? = try {
+        ctx.assets.open(name).use { BitmapFactory.decodeStream(it) }
+    } catch (e: Exception) {
+        null
     }
 }
 
-fun logoLockup(ctx: Context, heightDp: Int = 56, open: Float = 0.35f): LogoView =
-    LogoView(ctx).apply {
-        this.open = open
+/** Logo lockup asli ada teks, di atas hitam membulat seperti aslinya. */
+fun logoLockup(ctx: Context, heightDp: Int = 56): ImageView =
+    ImageView(ctx).apply {
+        setImageBitmap(LogoAssets.lockup(ctx))
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        background = GradientDrawable().apply {
+            setColor(0xFF000000.toInt())
+            cornerRadius = ctx.dp(14).toFloat()
+        }
+        setPadding(ctx.dp(10), ctx.dp(6), ctx.dp(10), ctx.dp(6))
         contentDescription = "Logo MuseRoom"
-        layoutParams = LinearLayout.LayoutParams(ctx.dp(heightDp * 3), ctx.dp(heightDp))
+        // Aspek crop lockup asli 949x459.
+        layoutParams = LinearLayout.LayoutParams(ctx.dp(heightDp * 207 / 100), ctx.dp(heightDp))
     }
 
-fun logoMark(ctx: Context, sizeDp: Int = 44, open: Float = 0.35f): LogoView =
-    LogoView(ctx).apply {
-        this.open = open
-        showText = false
+/** Logo pintu asli tanpa teks. */
+fun logoMark(ctx: Context, sizeDp: Int = 44): ImageView =
+    ImageView(ctx).apply {
+        setImageBitmap(LogoAssets.door(ctx))
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        background = GradientDrawable().apply {
+            setColor(0xFF000000.toInt())
+            cornerRadius = ctx.dp(12).toFloat()
+        }
         contentDescription = "Logo MuseRoom"
         layoutParams = LinearLayout.LayoutParams(ctx.dp(sizeDp), ctx.dp(sizeDp))
     }
 
 /**
- * Animasi pembuka: logo sebenarnya muncul, pintu membuka dengan cahaya
- * emas, tulisan MUSE ROOM muncul di sebelahnya. ~1,2 detik, ketuk lewati,
+ * Animasi pembuka dari piksel logo asli: pintu asli muncul, daun pintu
+ * (crop wilayah daun dari berkas asli itu sendiri) membuka ke engsel
+ * kiri dengan cahaya celah, lalu lockup asli ada teks memudar masuk
+ * sampai frame akhir persis logo sebenarnya. ~1,2 detik, ketuk lewati,
  * hanya buka dingin ke beranda.
  */
+class LogoSplashView(ctx: Context) : View(ctx) {
+    var progress: Float = 0f
+        set(v) { field = v.coerceIn(0f, 1f); invalidate() }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat(); val h = height.toFloat()
+        canvas.drawColor(0xFF000000.toInt())
+        val door = LogoAssets.door(context) ?: return
+        val lockup = LogoAssets.lockup(context)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        // Pintu asli di tengah-kanan, ukuran akhir lockup.
+        val doorSize = minOf(w * 0.52f, h * 0.62f)
+        val dx = w / 2f - doorSize * 0.08f
+        val dy = (h - doorSize) / 2f
+        val doorRect = RectF(dx, dy, dx + doorSize, dy + doorSize)
+
+        val open = (progress / 0.55f).coerceIn(0f, 1f)
+        val textIn = ((progress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+
+        // Cahaya celah emas di balik daun yang membuka.
+        if (open > 0f && textIn < 1f) {
+            paint.color = Palette.GOLD
+            paint.alpha = (150 * open * (1f - textIn)).toInt()
+            val gx = dx + doorSize * 0.30f
+            canvas.drawRect(
+                RectF(gx, dy + doorSize * 0.24f, gx + doorSize * 0.20f * open, dy + doorSize * 0.80f),
+                paint
+            )
+            paint.alpha = 255
+        }
+
+        // Bingkai: berkas pintu asli utuh.
+        paint.alpha = (255 * (1f - textIn)).toInt()
+        canvas.drawBitmap(door, null, doorRect, paint)
+
+        // Daun: crop wilayah daun hitam dari piksel asli (x 0,29-0,52),
+        // diskala mendatar dari engsel kiri: tertutup menutupi cahaya,
+        // membuka sampai skala 1 = persis logo asli.
+        if (textIn < 1f) {
+            val leafSrc = Rect(
+                (door.width * 0.29f).toInt(), 0,
+                (door.width * 0.52f).toInt(), door.height
+            )
+            val hingeX = dx + doorSize * 0.29f
+            val leafW = doorSize * 0.23f * (1.85f - 0.85f * open)
+            val leafDst = RectF(hingeX, dy, hingeX + leafW, dy + doorSize)
+            canvas.drawBitmap(door, leafSrc, leafDst, paint)
+        }
+
+        // Frame akhir: lockup asli ada teks, utuh apa adanya.
+        if (lockup != null && textIn > 0f) {
+            val lw = minOf(w * 0.86f, h * 1.15f)
+            val lh = lw * lockup.height / lockup.width
+            val lx = (w - lw) / 2f
+            val ly = (h - lh) / 2f
+            paint.alpha = (255 * textIn).toInt()
+            canvas.drawBitmap(lockup, null, RectF(lx, ly, lx + lw, ly + lh), paint)
+            paint.alpha = 255
+        }
+    }
+}
+
 fun logoSplashOverlay(ctx: Context, onDone: () -> Unit): View {
     val root = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
-        setBackgroundColor(Palette.BG)
+        setBackgroundColor(0xFF000000.toInt())
         isClickable = true
     }
-    val logo = LogoView(ctx).apply {
-        open = 0f
-        textProgress = 0f
-        layoutParams = LinearLayout.LayoutParams(ctx.dp(320), ctx.dp(120))
-            .apply { gravity = Gravity.CENTER_HORIZONTAL }
+    val logo = LogoSplashView(ctx).apply {
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        )
     }
     root.addView(logo)
-    root.addView(body(ctx, "Satu akun, satu ruangan.", muted = true, size = 14f).apply {
-        gravity = Gravity.CENTER
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = ctx.dp(14) }
-    })
     var finished = false
     fun finish() {
         if (finished) return
@@ -138,17 +162,13 @@ fun logoSplashOverlay(ctx: Context, onDone: () -> Unit): View {
     }
     root.setOnClickListener { finish() }
     val animator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 900
+        duration = 1000
         interpolator = android.view.animation.DecelerateInterpolator()
-        addUpdateListener {
-            val v = it.animatedValue as Float
-            logo.open = v
-            logo.textProgress = ((v - 0.35f) / 0.65f).coerceIn(0f, 1f)
-        }
+        addUpdateListener { logo.progress = it.animatedValue as Float }
     }
     root.post {
         animator.start()
-        root.postDelayed({ finish() }, 1250)
+        root.postDelayed({ finish() }, 1300)
     }
     return root
 }

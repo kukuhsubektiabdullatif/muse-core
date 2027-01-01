@@ -1,163 +1,112 @@
 package id.museroom.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
-import android.graphics.Canvas
+import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.io.File
 import java.io.FileOutputStream
 
-/** Satu langkah panduan; [screen] label ilustrasi layar buatan sendiri. */
-data class GuideStep(val text: String, val screen: String = "", val tap: String = "")
-data class GuideChapter(val title: String, val intro: String, val steps: List<GuideStep>)
+/** Satu langkah panduan; [image] berkas di assets/guide, data contoh tersamar. */
+data class GuideStep(val text: String, val image: String = "", val caption: String = "")
+data class GuideChapter(val tab: String, val title: String, val intro: String, val steps: List<GuideStep>)
 
 /**
- * Satu sumber isi Panduan: halaman di aplikasi dan PDF dibuat dari data
- * yang sama. Gambar ilustrasi langkah buatan sendiri (mockup layar
- * berlabel tombol), bukan screenshot akun berisi rahasia.
+ * Satu sumber isi Panduan: halaman bertab di aplikasi dan PDF dibuat dari
+ * data yang sama. Gambar layar alur sebenarnya dengan data contoh; API key,
+ * email, dan isi .conf disamarkan total, tidak pernah ditampilkan.
  */
 object GuideContent {
     val chapters = listOf(
         GuideChapter(
-            "1. Cara pakai MuseRoom",
+            "Cara pakai", "Cara pakai MuseRoom",
             "Satu akun Muse satu ruangan, jalurnya sendiri. Akun bisa tidur dan " +
                 "bangun tanpa login ulang; tidak ada batas angka akun bangun, " +
                 "mengikuti kekuatan HP.",
             listOf(
-                GuideStep("Ketuk + Tambah akun, beri nama yang mudah dikenali.", "Beranda MuseRoom", "+ Tambah akun"),
-                GuideStep("Pasang jalur akun itu: proxy Webshare, VPN, atau Tanpa proxy (ikut jaringan/VPN HP).", "Dialog Jalur jaringan", "Pilih jalur berkotak"),
-                GuideStep("Ketuk baris akun dan login sekali. Sesi dan chat terakhir tersimpan di ruangan itu.", "Chat akun", "Login sekali"),
-                GuideStep("Ganti akun lewat panah dan avatar di kepala chat yang sempit; akun sebelah tetap bangun.", "Kepala chat", "◀ avatar ▶"),
-                GuideStep("Tekan Home lalu ketuk ikon MuseRoom: kembali ke chat seperti ditinggal, bukan dashboard.", "Layar HP", "Ikon MuseRoom"),
-                GuideStep("Menu akun: Ganti jalur, Tes kecepatan, Tidurkan/Bangunkan, Hapus akun.", "Menu akun", "⋮"),
-                GuideStep("Switch matahari/bulan di kepala beranda mengganti tema Terang/Gelap sekali ketuk.", "Beranda MuseRoom", "Switch tema"),
-                GuideStep(
-                    "Notifikasi persetujuan: akun yang bangun dan butuh persetujuan mengirim notif " +
-                        "berisi detail tindakan. Ketuk panah notif untuk memperluas/menyembunyikan " +
-                        "detail, lalu Izinkan, Selalu izinkan (jenis yang sama), atau Tolak langsung " +
-                        "dari bar notifikasi tanpa membuka chat.",
-                    "Notifikasi Android", "Izinkan · Selalu izinkan · Tolak"
-                ),
+                GuideStep("Di beranda, ketuk + Tambah akun.", "pakai-1-beranda.jpg", "Beranda MuseRoom"),
+                GuideStep("Beri nama yang mudah dikenali, lalu pasang jalurnya: proxy Webshare, VPN, atau Tanpa proxy (ikut jaringan/VPN HP).", "pakai-2-tambah-akun.jpg", "Tambah akun"),
+                GuideStep("Jalur bisa diganti kapan pun lewat menu akun, Ganti jalur. Opsi terpakai berbingkai dan bercentang.", "pakai-3-jalur.jpg", "Ganti jalur"),
+                GuideStep("Ketuk baris akun dan login sekali. Kepala chat sempit menunjukkan nama akun dan IP keluar jalurnya.", "pakai-4-chat.jpg", "Chat akun, IP keluar"),
+                GuideStep("Tekan Home lalu ketuk ikon MuseRoom: kembali ke chat seperti ditinggal, bukan dashboard.", "pakai-5-kembali.jpg", "Kembali ke chat"),
+                GuideStep("Menu akun berisi Buka chat, Ganti jalur, Tes kecepatan, Tidurkan/Bangunkan, dan Hapus akun.", "pakai-6-menu.jpg", "Menu akun"),
+                GuideStep("Tes kecepatan mengukur unduh, unggah, ping, dan IP lewat jalur akun itu sendiri.", "pakai-7-tes.jpg", "Tes kecepatan"),
+                GuideStep("Switch matahari/bulan mengganti tema Terang/Gelap. Tombol (i) membuka Tentang dan Panduan ini.", "pakai-8-tema-info.jpg", "Tema dan (i)"),
             )
         ),
         GuideChapter(
-            "2. Ambil API key Webshare",
+            "Webshare", "Ambil API key Webshare",
             "Satu API key Webshare memberi satu kelompok 10 proxy yang berbagi " +
                 "kuota 1 GB. API key adalah rahasia: jangan kirim ke chat mana pun.",
             listOf(
-                GuideStep("Buka webshare.io dan masuk ke akunmu.", "Webshare — masuk", "Log in"),
-                GuideStep("Buka menu API Keys di pengaturan akun.", "Webshare — pengaturan", "API Keys"),
-                GuideStep("Buat API key baru bila belum ada.", "Webshare — API Keys", "Create / Generate"),
-                GuideStep("Salin API key-nya. Simpan baik-baik, jangan ditempel ke chat.", "Webshare — API key", "Copy"),
+                GuideStep("Buka webshare.io dan masuk ke akunmu.", "webshare-1-login.jpg", "Webshare, masuk"),
+                GuideStep("Buka pengaturan akun, lalu menu API Keys.", "webshare-2-api-keys.jpg", "Menu API Keys"),
+                GuideStep("Buat API key baru bila belum ada.", "webshare-3-create.jpg", "Buat API key"),
+                GuideStep("Salin API key-nya. Di gambar ini key disamarkan; key aslimu jangan ditempel ke chat.", "webshare-4-copy.jpg", "Salin API key"),
             )
         ),
         GuideChapter(
-            "3. Ambil config WireGuard Proton VPN",
+            "Proton", "Ambil config WireGuard Proton VPN",
             "Akun Proton gratis: data tanpa kuota, server gratis termasuk Jepang, " +
                 "satu koneksi aktif. Berkas .conf berisi kunci privat: jangan " +
                 "kirim ke chat mana pun, termasuk ke Muse.",
             listOf(
-                GuideStep("Buat akun gratis di protonvpn.com, tanpa kartu.", "Proton VPN — daftar", "Get Proton VPN free"),
-                GuideStep("Masuk ke account.protonvpn.com, buka Downloads, lalu WireGuard configuration.", "Proton — Downloads", "WireGuard configuration"),
-                GuideStep("Isi nama perangkat, misalnya museroom-jepang. Platform Android.", "Proton — konfigurasi", "Nama + Android"),
-                GuideStep("Opsi VPN: NAT-PMP mati, VPN Accelerator nyala.", "Proton — opsi", "VPN Accelerator"),
-                GuideStep("Pilih server gratis negara yang kamu butuhkan, misalnya JP-FREE untuk Jepang.", "Proton — server", "JP-FREE"),
-                GuideStep("Ketuk Buat, lalu Unduh berkas .conf-nya ke HP.", "Proton — selesai", "Buat → Unduh"),
+                GuideStep("Masuk ke account.protonvpn.com, buka Downloads.", "proton-1-downloads.jpg", "Proton, Downloads"),
+                GuideStep("Pilih WireGuard configuration.", "proton-2-wireguard.jpg", "WireGuard configuration"),
+                GuideStep("Isi nama perangkat, misalnya museroom-jepang. Platform Android.", "proton-3-nama.jpg", "Nama dan platform"),
+                GuideStep("Opsi VPN: NAT-PMP mati, VPN Accelerator nyala.", "proton-4-opsi.jpg", "Opsi VPN"),
+                GuideStep("Pilih server gratis negara yang kamu butuhkan, misalnya JP-FREE untuk Jepang.", "proton-5-server.jpg", "Pilih server gratis"),
+                GuideStep("Ketuk Create, lalu Download berkas .conf-nya ke HP. Isi berkas tidak pernah ditampilkan.", "proton-6-unduh.jpg", "Buat dan unduh .conf"),
             )
         ),
         GuideChapter(
-            "4. Pasang ke MuseRoom",
+            "Pasang", "Pasang ke MuseRoom",
             "Proxy dan VPN dipasang per akun. Tiap akun jalurnya sendiri dan " +
                 "bisa jalan bersamaan.",
             listOf(
-                GuideStep("Proxy: ketuk + Proxy di beranda, tempel API key Webshare. Sepuluh proxy dan meteran resmi muncul otomatis.", "Beranda MuseRoom", "+ Proxy"),
-                GuideStep("VPN: ketuk + VPN, pilih berkas .conf Proton dari HP, beri nama. Isi berkas tersimpan terenkripsi dan tidak ditampilkan lagi.", "Pilih berkas", "+ VPN → .conf"),
-                GuideStep("Menu akun, Ganti jalur, pilih proxy atau VPN untuk akun itu. Opsi terpakai berbingkai dan bercentang.", "Dialog Jalur jaringan", "Ganti jalur"),
-                GuideStep("Buka chat akun itu: kepala chat menunjukkan IP keluar jalurnya. IP Jepang berarti VPN Proton bekerja.", "Kepala chat", "IP keluar"),
-                GuideStep("Kalau jalur gagal, halaman tidak dimuat sama sekali supaya tidak bocor keluar jalur. Perbaiki jalurnya atau ganti jalur.", "Layar error", "Coba lagi / Ganti jalur"),
-                GuideStep("Satu akun Proton gratis hanya satu koneksi aktif: dua akun Muse VPN bersamaan butuh dua berkas dari dua akun Proton atau penyedia lain.", "Dua ruangan", "Satu koneksi per akun Proton"),
+                GuideStep("Proxy: ketuk + Proxy di beranda, tempel API key Webshare. Sepuluh proxy dan meteran resmi muncul otomatis.", "pasang-1-proxy.jpg", "Tambah proxy"),
+                GuideStep("VPN: ketuk + VPN, pilih berkas .conf Proton dari HP, beri nama. Isinya tersimpan terenkripsi.", "pasang-2-vpn.jpg", "Impor .conf"),
+                GuideStep("Menu akun, Ganti jalur, pilih proxy atau VPN untuk akun itu.", "pasang-3-ganti-jalur.jpg", "Pasang jalur ke akun"),
+                GuideStep("Buka chat akun itu: IP di kepala chat adalah bukti jalurnya. IP Jepang berarti VPN Proton bekerja. Kalau jalur gagal, halaman tidak dimuat supaya tidak bocor keluar jalur.", "pasang-4-ip.jpg", "Bukti IP keluar"),
+            )
+        ),
+        GuideChapter(
+            "Notifikasi", "Notifikasi persetujuan",
+            "Akun yang bangun dan butuh persetujuan mengirim notif berisi detail " +
+                "tindakan. Akun tidur tidak memantau sampai dibangunkan.",
+            listOf(
+                GuideStep("Notif muncul atas nama akunnya dengan ringkasan tindakan yang diminta.", "notif-1.jpg", "Notifikasi persetujuan"),
+                GuideStep("Perluas notif untuk detail total, lalu Izinkan, Selalu izinkan (jenis yang sama), atau Tolak langsung dari bar notifikasi tanpa membuka chat.", "notif-2.jpg", "Detail dan tombol keputusan"),
+                GuideStep("Semua keputusan tercatat di menu chat, Log persetujuan.", "notif-3.jpg", "Log persetujuan"),
             )
         ),
     )
 }
 
-/** Ilustrasi langkah buatan sendiri: mockup layar + tombol yang diketuk. */
-class GuideIllustration(ctx: Context, private val screen: String, private val tap: String) : View(ctx) {
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val w = width.toFloat(); val h = height.toFloat()
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.color = Palette.SURFACE2
-        canvas.drawRoundRect(RectF(0f, 0f, w, h), 28f, 28f, paint)
-        // Layar HP sederhana di kiri.
-        val pw = h * 0.52f
-        paint.color = Palette.BG
-        canvas.drawRoundRect(RectF(18f, 14f, 18f + pw, h - 14f), 22f, 22f, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 3f
-        paint.color = Palette.STROKE
-        canvas.drawRoundRect(RectF(18f, 14f, 18f + pw, h - 14f), 22f, 22f, paint)
-        paint.style = Paint.Style.FILL
-        // Baris-baris isi layar.
-        paint.color = Palette.STROKE
-        var y = 42f
-        repeat(3) {
-            canvas.drawRoundRect(RectF(34f, y, 18f + pw - 16f, y + 16f), 8f, 8f, paint)
-            y += 30f
-        }
-        // Tombol yang harus diketuk, beraksen + panah nomor.
-        paint.color = Palette.ACCENT
-        canvas.drawRoundRect(RectF(34f, h - 58f, 18f + pw - 16f, h - 28f), 15f, 15f, paint)
-        paint.color = Palette.GOLD
-        canvas.drawCircle(18f + pw - 8f, h - 58f, 15f, paint)
-        paint.color = 0xFF000000.toInt()
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        paint.textSize = 20f
-        paint.textAlign = Paint.Align.CENTER
-        canvas.drawText("➜", 18f + pw - 8f, h - 51f, paint)
-        paint.textAlign = Paint.Align.LEFT
-        // Label layar + tombol di kanan.
-        paint.color = Palette.TEXT
-        paint.textSize = 30f
-        drawWrapped(canvas, paint, screen, 36f + pw, 52f, w - pw - 56f, 34f, 2)
-        paint.color = Palette.ACCENT
-        paint.textSize = 28f
-        drawWrapped(canvas, paint, "Ketuk: $tap", 36f + pw, h - 34f, w - pw - 56f, 32f, 2)
-    }
-
-    private fun drawWrapped(
-        canvas: Canvas, paint: Paint, text: String,
-        x: Float, y: Float, maxW: Float, lineH: Float, maxLines: Int
-    ) {
-        var line = ""
-        var yy = y
-        var lines = 0
-        for (word in text.split(" ")) {
-            val trial = if (line.isEmpty()) word else "$line $word"
-            if (paint.measureText(trial) > maxW && line.isNotEmpty()) {
-                canvas.drawText(line, x, yy, paint)
-                yy += lineH; lines++
-                if (lines >= maxLines) return
-                line = word
-            } else line = trial
-        }
-        if (line.isNotEmpty() && lines < maxLines) canvas.drawText(line, x, yy, paint)
-    }
+fun guideBitmap(ctx: Context, name: String) = try {
+    ctx.assets.open("guide/$name").use { BitmapFactory.decodeStream(it) }
+} catch (e: Exception) {
+    null
 }
 
-class GuideActivity : Activity() {
+/** Halaman Tentang dari tombol (i): logo lockup, versi, Panduan, PDF. */
+class AboutActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Palette.init(this)
@@ -171,91 +120,229 @@ class GuideActivity : Activity() {
 
         val head = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(iconButton(this, "‹", "Kembali") { finish() })
-        head.addView(logoLockup(this, 44).apply {
-            (layoutParams as LinearLayout.LayoutParams).leftMargin = dp(10)
-        })
         container.addView(head)
-        container.addView(spacer(this, 10))
-        container.addView(title(this, "Panduan MuseRoom", 26f))
-        container.addView(body(
-            this,
-            "Cara pakai, ambil API key Webshare, ambil config Proton, dan pasang ke aplikasi.",
-            muted = true, size = 13f
-        ))
         container.addView(spacer(this, 12))
+        container.addView(logoLockup(this, 84).apply {
+            (layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL
+        })
+        container.addView(spacer(this, 14))
+        val version = try {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        } catch (e: Exception) {
+            "?"
+        }
+        container.addView(body(this, "MuseRoom versi $version", muted = true, size = 13f).apply {
+            gravity = Gravity.CENTER
+        })
+        container.addView(spacer(this, 16))
+
+        container.addView(accentButton(this, "📖  Panduan") {
+            startActivity(Intent(this, GuideActivity::class.java))
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        })
+        container.addView(spacer(this, 10))
         val pdfRow = row(this)
-        pdfRow.addView(accentButton(this, "Buka PDF") { openPdf(share = false) }.apply {
+        pdfRow.addView(ghostButton(this, "Buka PDF") { openGuidePdf(this, share = false) }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        pdfRow.addView(ghostButton(this, "Bagikan PDF") { openPdf(share = true) }.apply {
+        pdfRow.addView(ghostButton(this, "Bagikan PDF") { openGuidePdf(this, share = true) }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { leftMargin = dp(8) }
         })
         container.addView(pdfRow)
-        container.addView(spacer(this, 16))
+        container.addView(spacer(this, 18))
 
-        GuideContent.chapters.forEach { chapter ->
-            container.addView(sectionTitle(this, chapter.title))
-            container.addView(spacer(this, 6))
-            container.addView(body(this, chapter.intro, muted = true, size = 13f))
-            container.addView(spacer(this, 10))
-            chapter.steps.forEachIndexed { i, step ->
-                val c = card(this)
-                c.addView(title(this, "Langkah ${i + 1}", 14f))
-                c.addView(spacer(this, 4))
-                c.addView(body(this, step.text, size = 14f))
-                if (step.screen.isNotBlank()) {
-                    c.addView(spacer(this, 10))
-                    c.addView(GuideIllustration(this, step.screen, step.tap).apply {
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, dp(110)
-                        )
-                        contentDescription = "Ilustrasi ${step.screen}, ketuk ${step.tap}"
-                    })
-                }
-                container.addView(c)
-            }
-            container.addView(spacer(this, 8))
-        }
-    }
-
-    private fun openPdf(share: Boolean) {
-        try {
-            val file = GuidePdf.write(this)
-            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-            val intent = if (share) {
-                Intent(Intent.ACTION_SEND).apply {
-                    type = "application/pdf"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, "Panduan MuseRoom")
-                }
-            } else {
-                Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/pdf")
-                }
-            }
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            startActivity(
-                if (share) Intent.createChooser(intent, "Bagikan Panduan MuseRoom") else intent
-            )
-        } catch (e: Exception) {
-            Toast.makeText(
-                this,
-                "PDF tidak bisa dibuka: ${e.message}. Panduan di halaman ini isinya sama.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
+        val webViewVersion = WebViewCompat.getCurrentWebViewPackage(this)?.versionName
+            ?: "tidak diketahui"
+        val c = card(this)
+        c.addView(title(this, "Tentang MuseRoom", 16f))
+        c.addView(spacer(this, 6))
+        c.addView(body(
+            this,
+            "Satu akun satu ruangan: sesi login, jalur, dan kuota tiap akun terpisah. " +
+                "Login sekali per akun; chat terakhir dipulihkan saat akun dibuka lagi.\n\n" +
+                "Status Bangun artinya proses akun sedang hidup di HP. Tidur artinya " +
+                "prosesnya berhenti menghemat memori, sesinya tetap tersimpan dan " +
+                "membuka akun membangunkannya tanpa login ulang. Tidak ada batas " +
+                "angka akun bangun; HP yang menentukan lewat tekanan memori.\n\n" +
+                "Angka sisa resmi berasal langsung dari Webshare dan mencakup " +
+                "pemakaian di luar MuseRoom. Pemakaian lokal adalah hitungan " +
+                "MuseRoom di HP ini per akun.\n\n" +
+                "WebView HP: $webViewVersion · proxy per proses: " +
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                    "didukung"
+                } else {
+                    "tidak didukung"
+                },
+            muted = true, size = 13f
+        ))
+        container.addView(c)
     }
 }
 
-/** PDF Panduan dari sumber isi yang sama dengan halaman di aplikasi. */
+fun openGuidePdf(act: Activity, share: Boolean) {
+    try {
+        val file = GuidePdf.write(act)
+        val uri = FileProvider.getUriForFile(act, "${act.packageName}.fileprovider", file)
+        val intent = if (share) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Panduan MuseRoom")
+            }
+        } else {
+            Intent(Intent.ACTION_VIEW).apply { setDataAndType(uri, "application/pdf") }
+        }
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        act.startActivity(
+            if (share) Intent.createChooser(intent, "Bagikan Panduan MuseRoom") else intent
+        )
+    } catch (e: Exception) {
+        Toast.makeText(
+            act,
+            "PDF tidak bisa dibuka: ${e.message}. Panduan di aplikasi isinya sama.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+}
+
+/** Panduan bertab: Cara pakai | Webshare | Proton | Pasang | Notifikasi. */
+class GuideActivity : Activity() {
+    private var tabIndex = 0
+    private lateinit var tabRow: LinearLayout
+    private lateinit var content: LinearLayout
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Palette.init(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.BG)
+        }
+        val head = row(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(4))
+        }
+        head.addView(iconButton(this, "‹", "Kembali") { finish() })
+        head.addView(logoLockup(this, 40).apply {
+            (layoutParams as LinearLayout.LayoutParams).leftMargin = dp(10)
+        })
+        root.addView(head)
+        root.addView(title(this, "Panduan MuseRoom", 24f).apply {
+            setPadding(dp(16), dp(8), dp(16), 0)
+        })
+
+        tabRow = row(this).apply { setPadding(dp(16), dp(12), dp(16), dp(8)) }
+        val tabScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tabRow)
+        }
+        root.addView(tabScroll)
+
+        val scroll = ScrollView(this)
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(6), dp(16), dp(32))
+        }
+        scroll.addView(content)
+        root.addView(scroll)
+        setContentView(root)
+        renderTabs()
+        renderChapter()
+    }
+
+    private fun renderTabs() {
+        tabRow.removeAllViews()
+        GuideContent.chapters.forEachIndexed { i, chapter ->
+            val selected = i == tabIndex
+            val chip = ghostButton(this, chapter.tab) {
+                tabIndex = i
+                renderTabs()
+                renderChapter()
+            }
+            chip.background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (selected) Palette.PILL else Palette.SURFACE)
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), if (selected) Palette.PILL else Palette.STROKE)
+            }
+            chip.setTextColor(if (selected) Palette.ON_PILL else Palette.TEXT)
+            chip.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { if (i > 0) leftMargin = dp(8) }
+            tabRow.addView(chip)
+        }
+    }
+
+    private fun renderChapter() {
+        val chapter = GuideContent.chapters[tabIndex]
+        content.removeAllViews()
+        content.addView(title(this, chapter.title, 20f))
+        content.addView(spacer(this, 6))
+        content.addView(body(this, chapter.intro, muted = true, size = 13f))
+        content.addView(spacer(this, 14))
+        chapter.steps.forEachIndexed { i, step ->
+            val c = card(this)
+            c.addView(title(this, "Langkah ${i + 1}", 14f))
+            c.addView(spacer(this, 4))
+            c.addView(body(this, step.text, size = 14f))
+            if (step.image.isNotBlank()) {
+                c.addView(spacer(this, 10))
+                val bmp = guideBitmap(this, step.image)
+                if (bmp != null) {
+                    c.addView(ImageView(this).apply {
+                        setImageBitmap(bmp)
+                        adjustViewBounds = true
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        contentDescription = step.caption
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
+                        setOnClickListener { zoomImage(step) }
+                    })
+                    c.addView(spacer(this, 6))
+                    c.addView(body(this, "${step.caption} · ketuk gambar untuk perbesar", muted = true, size = 12f))
+                }
+            }
+            content.addView(c)
+        }
+        val pdfRow = row(this)
+        pdfRow.addView(accentButton(this, "Buka PDF") { openGuidePdf(this, share = false) }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        pdfRow.addView(ghostButton(this, "Bagikan PDF") { openGuidePdf(this, share = true) }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { leftMargin = dp(8) }
+        })
+        content.addView(pdfRow)
+    }
+
+    private fun zoomImage(step: GuideStep) {
+        val bmp = guideBitmap(this, step.image) ?: return
+        val img = ImageView(this).apply {
+            setImageBitmap(bmp)
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        AlertDialog.Builder(this)
+            .setTitle(step.caption)
+            .setView(ScrollView(this).apply { addView(img) })
+            .setPositiveButton("Tutup", null)
+            .show()
+    }
+}
+
+/** PDF Panduan bergambar dari sumber isi yang sama, urutan tab yang sama. */
 object GuidePdf {
     fun write(ctx: Context): File {
         val dir = File(ctx.cacheDir, "panduan").apply { mkdirs() }
         val file = File(dir, "Panduan-MuseRoom.pdf")
         val doc = PdfDocument()
         val pageW = 595; val pageH = 842; val margin = 48f
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF141A26.toInt() }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         var pageNum = 1
         var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
         var canvas = page.canvas
@@ -272,7 +359,9 @@ object GuidePdf {
         fun textBlock(text: String, size: Float, bold: Boolean, color: Int, gap: Float = 6f) {
             paint.textSize = size
             paint.color = color
-            paint.typeface = Typeface.create(Typeface.DEFAULT, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            paint.typeface = Typeface.create(
+                Typeface.DEFAULT, if (bold) Typeface.BOLD else Typeface.NORMAL
+            )
             val maxW = pageW - margin * 2
             var line = ""
             fun flush() {
@@ -290,42 +379,47 @@ object GuidePdf {
             }
             flush()
         }
-        fun illustration(step: GuideStep) {
-            if (step.screen.isBlank()) return
-            ensure(92f)
-            paint.style = Paint.Style.FILL
-            paint.color = 0xFFEAF0FF.toInt()
-            canvas.drawRoundRect(RectF(margin, y, pageW - margin, y + 80f), 14f, 14f, paint)
-            paint.color = 0xFFFFFFFF.toInt()
-            canvas.drawRoundRect(RectF(margin + 14f, y + 10f, margin + 74f, y + 70f), 10f, 10f, paint)
-            paint.color = 0xFF2E6BFF.toInt()
-            canvas.drawRoundRect(RectF(margin + 22f, y + 48f, margin + 66f, y + 62f), 7f, 7f, paint)
-            paint.color = 0xFF141A26.toInt()
-            paint.textSize = 13f
-            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            canvas.drawText(step.screen, margin + 92f, y + 34f, paint)
-            paint.color = 0xFF2E6BFF.toInt()
-            canvas.drawText("Ketuk: ${step.tap}", margin + 92f, y + 56f, paint)
-            y += 92f
+        fun imageBlock(step: GuideStep) {
+            if (step.image.isBlank()) return
+            val bmp = guideBitmap(ctx, step.image) ?: return
+            val maxW = pageW - margin * 2
+            val maxH = 430f
+            val scale = minOf(maxW / bmp.width, maxH / bmp.height)
+            val w = bmp.width * scale
+            val h = bmp.height * scale
+            ensure(h + 26f)
+            val x = margin + (maxW - w) / 2f
+            canvas.drawBitmap(bmp, null, RectF(x, y, x + w, y + h), paint)
+            y += h + 4f
+            textBlock(step.caption, 11f, false, 0xFF5F6B7D.toInt(), 12f)
         }
 
-        textBlock("MUSE ROOM", 30f, true, 0xFF141A26.toInt(), 4f)
-        textBlock("Panduan MuseRoom", 22f, true, 0xFF2E6BFF.toInt(), 8f)
+        // Sampul: logo lockup asli di atas hitam.
+        LogoAssets.lockup(ctx)?.let { bmp ->
+            val w = pageW - margin * 2
+            val h = w * bmp.height / bmp.width
+            paint.color = 0xFF000000.toInt()
+            canvas.drawRoundRect(RectF(margin, y, margin + w, y + h), 16f, 16f, paint)
+            canvas.drawBitmap(bmp, null, RectF(margin, y, margin + w, y + h), paint)
+            y += h + 22f
+        }
+        textBlock("Panduan MuseRoom", 24f, true, 0xFF141A26.toInt(), 8f)
         textBlock(
             "Cara pakai, ambil API key Webshare, ambil config WireGuard Proton, " +
-                "dan pasang ke aplikasi. API key dan berkas .conf adalah rahasia: " +
-                "jangan kirim ke chat mana pun.",
-            13f, false, 0xFF5F6B7D.toInt(), 14f
+                "pasang ke aplikasi, dan notifikasi persetujuan. Gambar memakai data " +
+                "contoh; API key, email, dan isi .conf disamarkan. API key dan berkas " +
+                ".conf adalah rahasia: jangan kirim ke chat mana pun.",
+            13f, false, 0xFF5F6B7D.toInt(), 16f
         )
         GuideContent.chapters.forEach { chapter ->
-            ensure(70f)
-            textBlock(chapter.title, 17f, true, 0xFF141A26.toInt(), 6f)
-            textBlock(chapter.intro, 12.5f, false, 0xFF5F6B7D.toInt(), 10f)
+            ensure(80f)
+            textBlock(chapter.title, 18f, true, 0xFF141A26.toInt(), 6f)
+            textBlock(chapter.intro, 12.5f, false, 0xFF5F6B7D.toInt(), 12f)
             chapter.steps.forEachIndexed { i, step ->
                 textBlock("Langkah ${i + 1}. ${step.text}", 12.5f, false, 0xFF141A26.toInt(), 8f)
-                illustration(step)
+                imageBlock(step)
             }
-            y += 10f
+            y += 12f
         }
         doc.finishPage(page)
         FileOutputStream(file).use { doc.writeTo(it) }

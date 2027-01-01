@@ -92,3 +92,36 @@ val buildWireproxy by tasks.registering(Exec::class) {
     )
 }
 tasks.named("preBuild") { dependsOn(buildWireproxy) }
+
+// Logo asli (lockup ada teks + pintu) dan gambar panduan disimpan base64
+// teks (konektor GitHub hanya bisa push teks), didecode ulang jadi aset
+// sebelum build. Piksel logo tidak diubah, bukan gambar ulang.
+val decodeLogoAndGuide by tasks.registering {
+    doLast {
+        fun decodeTo(b64Path: String, outPath: String) {
+            val b64 = file(b64Path)
+            if (!b64.exists()) return
+            val out = file(outPath)
+            out.parentFile.mkdirs()
+            out.writeBytes(Base64.getMimeDecoder().decode(b64.readText()))
+        }
+        decodeTo("../assets/logo-lockup-crop.png.b64", "src/main/assets/logo_lockup.png")
+        decodeTo("../assets/museroom-door-icon-exact.png.b64", "src/main/assets/logo_door.png")
+        val zipB64 = file("../assets/guide-images.zip.b64")
+        if (zipB64.exists()) {
+            val bytes = Base64.getMimeDecoder().decode(zipB64.readText())
+            val guideDir = file("src/main/assets/guide").apply { mkdirs() }
+            java.util.zip.ZipInputStream(bytes.inputStream()).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val out = File(guideDir, File(entry.name).name)
+                        out.writeBytes(zip.readBytes())
+                    }
+                    entry = zip.nextEntry
+                }
+            }
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(decodeLogoAndGuide) }
