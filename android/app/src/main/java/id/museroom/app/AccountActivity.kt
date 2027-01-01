@@ -30,6 +30,10 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.SslErrorHandler
+import android.net.http.SslError
+import java.io.ByteArrayInputStream
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebStorage
@@ -92,6 +96,11 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     @Volatile private var routeReady = false
 
     private var errorPanel: LinearLayout? = null
+    private var returnBar: LinearLayout? = null
+    private var returnBarText: android.widget.TextView? = null
+    private var clearHistoryOnFinish = false
+    private var lastInterceptAt = 0L
+    private var emptyCheckToken = 0
     private var placeholder: FrameLayout? = null
     private var frameTick = 0
     private var loadingBar: ProgressBar? = null
@@ -232,9 +241,16 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         val accounts = data.accounts
         val idx = accounts.indexOfFirst { it.id == accountId }
         if (accounts.size > 1 && idx >= 0) {
-            header.addView(smallIconButton(this, "◀", "Akun sebelumnya") {
-                switchAccount(accounts[(idx - 1 + accounts.size) % accounts.size])
-            })
+            // Strip akun: maks 4 avatar tampil (4 x 28dp + intipan avatar
+            // berikutnya), sisanya digulir. Panah HANYA menggulir strip,
+            // tidak pernah pindah akun; pindah akun ketuk avatarnya.
+            val stripScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(
+                    if (accounts.size > 4) dp(116)
+                    else ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)
+                )
+            }
             val strip = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -250,16 +266,33 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     setOnClickListener { if (a.id != accountId) switchAccount(a) }
                 })
             }
-            header.addView(HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)
-                )
-                addView(strip)
-            })
-            header.addView(smallIconButton(this, "▶", "Akun berikutnya") {
-                switchAccount(accounts[(idx + 1) % accounts.size])
-            })
+            stripScroll.addView(strip)
+            if (accounts.size > 4) {
+                val leftArrow = smallIconButton(this, "◀", "Gulir daftar akun ke kiri") {
+                    stripScroll.smoothScrollBy(-dp(112), 0)
+                }
+                val rightArrow = smallIconButton(this, "▶", "Gulir daftar akun ke kanan") {
+                    stripScroll.smoothScrollBy(dp(112), 0)
+                }
+                fun refreshArrows() {
+                    val maxScroll = (strip.width - stripScroll.width).coerceAtLeast(0)
+                    leftArrow.alpha = if (stripScroll.scrollX > 0) 1f else 0.3f
+                    rightArrow.alpha =
+                        if (stripScroll.scrollX < maxScroll) 1f else 0.3f
+                }
+                stripScroll.setOnScrollChangeListener { _, _, _, _, _ -> refreshArrows() }
+                header.addView(leftArrow)
+                header.addView(stripScroll)
+                header.addView(rightArrow)
+                // Akun aktif selalu terlihat di jendela 4.
+                stripScroll.post {
+                    val target = (idx * dp(28) - dp(42)).coerceAtLeast(0)
+                    stripScroll.scrollTo(target, 0)
+                    refreshArrows()
+                }
+            } else {
+                header.addView(stripScroll)
+            }
         }
         val titles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -300,6 +333,56 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         })
         header.addView(smallIconButton(this, "⋮", "Menu chat") { chatMenu() })
         root.addView(header)
+
+        // Bilah pulang halaman asing: muncul hanya saat halaman di luar
+        // Muse/auth tampil di ruangan ini (mis. nyangkut di github.com
+        // sesudah alur hubungkan). Kepala chat tetap 40dp.
+        returnBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Palette.SELECTED_BG)
+            setPadding(dp(10), dp(2), dp(6), dp(2))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)
+            )
+        }
+        returnBarText = body(this, "", size = 12f).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        returnBar?.addView(returnBarText)
+        returnBar?.addView(android.widget.Button(this).apply {
+            text = "Kembali ke Muse"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(Palette.ON_PILL)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Palette.PILL); cornerRadius = dp(16).toFloat()
+            }
+            minHeight = dp(32); minimumHeight = dp(32)
+            setPadding(dp(10), 0, dp(10), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)
+            ).apply { rightMargin = dp(6) }
+            setOnClickListener { returnToMuse() }
+        })
+        returnBar?.addView(android.widget.Button(this).apply {
+            text = "Buka di browser"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(Palette.TEXT)
+            background = null
+            minHeight = dp(32); minimumHeight = dp(32)
+            setPadding(dp(6), 0, dp(6), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)
+            )
+            setOnClickListener { openForeignInBrowser() }
+        })
+        root.addView(returnBar)
 
         loadingBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -476,7 +559,47 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             }
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                    injectLocale(view)
+                    updateForeignBar(url)
+                    if (isMuseOrAuthHost(hostOf(url))) injectLocale(view)
+                }
+
+                // Cegat redirect server ke halaman asing tak dikenal:
+                // shouldOverrideUrlLoading hanya menjaga klik, redirect
+                // 302 lolos ke dalam ruangan (akar bug nyangkut GitHub).
+                // Alur auth/connect yang dikenal (github.com dll) tetap
+                // di dalam dengan bilah pulang tampil; asing tak dikenal
+                // dibuka di browser HP dan halaman Muse dipulihkan.
+                override fun shouldInterceptRequest(
+                    view: WebView, request: WebResourceRequest
+                ): WebResourceResponse? {
+                    if (!routeReady || !request.isForMainFrame) return null
+                    if (!request.method.equals("GET", true)) return null
+                    val url = request.url
+                    val scheme = url.scheme?.lowercase().orEmpty()
+                    val host = url.host.orEmpty().lowercase()
+                    if (scheme == "http" && isTrusted(host)) {
+                        // http tepercaya dinaikkan ke https.
+                        val upgraded = url.buildUpon().scheme("https").build()
+                        runOnUiThread { webView?.loadUrl(upgraded.toString()) }
+                        return emptyResponse()
+                    }
+                    if (scheme != "https" && scheme != "http") return null
+                    if (isMuseOrAuthHost(host) || isConnectHost(host)) return null
+                    val now = System.currentTimeMillis()
+                    val openBrowser = now - lastInterceptAt > 10_000
+                    lastInterceptAt = now
+                    runOnUiThread {
+                        if (openBrowser) {
+                            try {
+                                startActivity(Intent(Intent.ACTION_VIEW, url))
+                                Toast.makeText(this@AccountActivity,
+                                    "Link $host dibuka di browser",
+                                    Toast.LENGTH_SHORT).show()
+                            } catch (e: Exception) { }
+                        }
+                        returnToMuse()
+                    }
+                    return emptyResponse()
                 }
 
                 override fun shouldOverrideUrlLoading(
@@ -484,6 +607,12 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 ): Boolean = handleLink(request.url)
 
                 override fun onPageFinished(view: WebView, url: String) {
+                    updateForeignBar(url)
+                    if (clearHistoryOnFinish && isMuseHost(hostOf(url))) {
+                        clearHistoryOnFinish = false
+                        view.clearHistory()
+                    }
+                    checkEmptyPage(view, url)
                     loadingBar?.visibility = View.INVISIBLE
                     placeholder?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction {
                         placeholder?.visibility = View.GONE
@@ -491,12 +620,45 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     rememberUrl(url)
                     CookieManager.getInstance().flush()
                     startApprovalWatcher()
-                    injectPageFixes(view)
-                    pollLive()
+                    if (isMuseOrAuthHost(hostOf(url))) injectPageFixes(view)
+                    if (isMuseHost(hostOf(url))) pollLive()
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     rememberUrl(url)
+                    updateForeignBar(url)
+                }
+
+                override fun onReceivedSslError(
+                    view: WebView, handler: SslErrorHandler, error: SslError
+                ) {
+                    // Sertifikat bermasalah: batalkan, JANGAN pernah proceed.
+                    handler.cancel()
+                    showError(
+                        "Sertifikat halaman ini bermasalah, halaman tidak " +
+                            "dimuat demi keamanan. Kembali ke Muse atau coba lagi."
+                    )
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView, request: WebResourceRequest,
+                    errorResponse: WebResourceResponse
+                ) {
+                    if (request.isForMainFrame && errorResponse.statusCode >= 400) {
+                        showError(
+                            "Halaman menjawab error ${errorResponse.statusCode}. " +
+                                "Coba lagi, atau kembali ke Muse."
+                        )
+                    }
+                }
+
+                override fun onRenderProcessGone(
+                    view: WebView, detail: android.webkit.RenderProcessGoneDetail
+                ): Boolean {
+                    // Renderer mati = layar putih permanen. Buat ulang
+                    // ruangan ini; sesi + URL terakhir Muse tetap.
+                    recreate()
+                    return true
                 }
 
                 override fun onReceivedError(
@@ -704,6 +866,116 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 host == "meta.ai" || host.endsWith(".meta.ai"))
     }
 
+    private fun hostOf(url: String?): String =
+        try { Uri.parse(url.orEmpty()).host.orEmpty().lowercase() }
+        catch (e: Exception) { "" }
+
+    private fun isMuseHost(host: String): Boolean =
+        host == "muse.ai" || host.endsWith(".muse.ai") ||
+            host == "meta.ai" || host.endsWith(".meta.ai")
+
+    /** Host login/auth tepercaya: tetap di dalam tanpa bilah pulang. */
+    private fun isMuseOrAuthHost(host: String): Boolean {
+        if (isMuseHost(host)) return true
+        if (host == "meta.com" || host.endsWith(".meta.com")) return true
+        val authHosts = listOf(
+            "accounts.google.com", "appleid.apple.com",
+            "login.microsoftonline.com", "login.live.com",
+            "accounts.facebook.com", "www.facebook.com",
+            "www.instagram.com", "accounts.instagram.com",
+        )
+        return host in authHosts
+    }
+
+    /** Penyedia connect/OAuth dikenal: boleh di dalam (alur hubungkan
+     *  harus bisa selesai) TETAPI bilah pulang tetap tampil selama di
+     *  sana, jadi nyangkut tidak bisa lagi. */
+    private fun isConnectHost(host: String): Boolean {
+        val domains = listOf(
+            "github.com", "gitlab.com", "notion.so", "notion.com",
+            "slack.com", "linear.app", "atlassian.net", "vercel.com",
+            "netlify.com", "supabase.co", "supabase.com", "cloudflare.com",
+            "canva.com", "figma.com", "dropbox.com", "box.com",
+            "stripe.com", "shopify.com", "wordpress.com", "discord.com",
+            "telegram.org", "spotify.com", "linkedin.com", "x.com",
+            "twitter.com", "youtube.com", "google.com", "apple.com",
+            "microsoft.com", "live.com", "facebook.com", "fb.com",
+            "instagram.com", "whatsapp.com",
+        )
+        return domains.any { host == it || host.endsWith(".$it") }
+    }
+
+    private fun isForeignUrl(url: String?): Boolean {
+        val host = hostOf(url)
+        if (host.isBlank()) return false
+        val scheme = try { Uri.parse(url.orEmpty()).scheme?.lowercase() }
+            catch (e: Exception) { null }
+        if (scheme != "http" && scheme != "https") return false
+        return !isMuseOrAuthHost(host)
+    }
+
+    private fun updateForeignBar(url: String?) {
+        val bar = returnBar ?: return
+        if (isForeignUrl(url)) {
+            returnBarText?.text = "Kamu di ${hostOf(url)}"
+            bar.visibility = View.VISIBLE
+        } else {
+            bar.visibility = View.GONE
+        }
+    }
+
+    /** Jalan pulang yang tidak pernah hilang: muat URL Muse terakhir
+     *  akun ini dan bersihkan riwayat asing supaya Back tidak balik. */
+    private fun returnToMuse() {
+        if (!routeReady) { recreate(); return }
+        hideError()
+        returnBar?.visibility = View.GONE
+        clearHistoryOnFinish = true
+        val target = state.lastUrl.takeIf { isRestorable(it) }
+            ?: "https://muse.ai"
+        webView?.loadUrl(target)
+    }
+
+    private fun openForeignInBrowser() {
+        val url = webView?.url ?: return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            Toast.makeText(this, "Browser tidak bisa membuka link itu",
+                Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun emptyResponse(): WebResourceResponse = WebResourceResponse(
+        "text/html", "utf-8", ByteArrayInputStream(ByteArray(0))
+    )
+
+    /** Halaman selesai muat tapi kosong (putih diam): tampilkan bilah
+     *  pulang supaya pengguna tidak mengira nyangkut tanpa jalan keluar. */
+    private fun checkEmptyPage(view: WebView, url: String) {
+        val token = ++emptyCheckToken
+        approvalHandler.postDelayed({
+            if (token != emptyCheckToken) return@postDelayed
+            if (webView?.url != url) return@postDelayed
+            view.evaluateJavascript(
+                "(function(){var t=(document.body&&document.body.innerText||'').trim();" +
+                    "return t.length+'|'+(document.title||'').length;})()"
+            ) { raw ->
+                try {
+                    val text = org.json.JSONTokener(raw ?: "\"\"")
+                        .nextValue().toString()
+                    val parts = text.split("|")
+                    val bodyLen = parts.getOrNull(0)?.toIntOrNull() ?: 1
+                    val titleLen = parts.getOrNull(1)?.toIntOrNull() ?: 1
+                    if (bodyLen == 0 && titleLen == 0 && webView?.url == url) {
+                        returnBarText?.text = "Halaman kosong"
+                        returnBar?.visibility = View.VISIBLE
+                    }
+                } catch (e: Exception) { }
+            }
+        }, 3000)
+    }
+
     private fun rememberUrl(url: String) {
         if (isRestorable(url) && url != state.lastUrl) {
             state = state.copy(lastUrl = url)
@@ -746,6 +1018,8 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             }
         })
         panel.addView(spacer(this, 8))
+        panel.addView(ghostButton(this, "Kembali ke Muse") { returnToMuse() })
+        panel.addView(spacer(this, 8))
         panel.addView(ghostButton(this, "Ganti jalur") { pickRouteInChat() })
         panel.visibility = View.VISIBLE
     }
@@ -779,12 +1053,13 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     }
 
     private fun chatMenu() {
-        val items = arrayOf("Ganti jalur (proxy/VPN)", "Zona waktu & bahasa", "Pasang MCP", "Log persetujuan")
+        val items = arrayOf("Kembali ke Muse", "Ganti jalur (proxy/VPN)", "Zona waktu & bahasa", "Pasang MCP", "Log persetujuan")
         optionDialog(
             this, accountName.ifBlank { "Chat" },
             items.map { DialogOption(it) }
         ) { which ->
                 when (items[which]) {
+                    "Kembali ke Muse" -> returnToMuse()
                     "Ganti jalur (proxy/VPN)" -> pickRouteInChat()
                     "Zona waktu & bahasa" -> localeDialogInChat()
                     "Pasang MCP" -> mcpDialog()
@@ -818,7 +1093,14 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             return true
         }
         val host = url.host.orEmpty().lowercase()
+        if (scheme == "http" && (isTrusted(host) || isConnectHost(host))) {
+            webView?.loadUrl(url.buildUpon().scheme("https").build().toString())
+            return true
+        }
         if (isTrusted(host)) return false
+        // Tautan connect yang diklik dari Muse (mis. hubungkan GitHub):
+        // tetap di dalam supaya alurnya selesai, bilah pulang menjaga.
+        if (isConnectHost(host) && isMuseHost(hostOf(webView?.url))) return false
         try {
             startActivity(Intent(Intent.ACTION_VIEW, url))
             Toast.makeText(this, "Link $host dibuka di browser", Toast.LENGTH_SHORT).show()
@@ -1169,6 +1451,9 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     /** Sinyal zona waktu + bahasa halaman mengikuti preset efektif akun.
      *  Geolokasi tidak disentuh (tetap mati). */
     private fun injectLocale(wv: WebView) {
+        // Sinyal zona/bahasa hanya untuk Muse/auth, tidak bocor ke asing.
+        val host = hostOf(wv.url)
+        if (host.isNotBlank() && !isMuseOrAuthHost(host)) return
         val preset = LocaleProfile.effective(accountRef, state.exitCountry) ?: return
         val tz = JSONObject.quote(preset.timeZone)
         val lang = JSONObject.quote(preset.language)
@@ -1325,7 +1610,11 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             return
         }
         val wv = webView
-        if (wv != null && wv.canGoBack()) wv.goBack() else goHome()
+        if (wv != null && isForeignUrl(wv.url)) {
+            // Di halaman asing Back pulang ke Muse, bukan berputar di
+            // riwayat situs asing. Halaman auth login tetap normal.
+            returnToMuse()
+        } else if (wv != null && wv.canGoBack()) wv.goBack() else goHome()
     }
 
 
@@ -1346,6 +1635,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     private fun pollLive() {
         val wv = webView ?: return
         if (!routeReady) return
+        if (!isMuseHost(hostOf(wv.url))) return
         liveTick++
         // Status dari pill di tengah atas saja; avatar dicrop langsung
         // dari tampilan WebView (maskot di tengah atas chat), berhenti
@@ -1496,6 +1786,8 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     private fun pollApprovals() {
         val wv = webView ?: return
         if (!routeReady) return
+        // Tombol Izinkan/Tolak situs asing bukan kartu persetujuan Muse.
+        if (!isMuseHost(hostOf(wv.url))) return
         val js = """
             (function(){
               var labels = /^(izinkan|selalu izinkan|allow|always allow|setuju|approve|tolak|deny|reject)$/i;
@@ -1580,7 +1872,9 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     /** Tekan tombol persetujuan di halaman sesuai keputusan dari notif. */
     fun applyApprovalDecision(approvalId: String, decision: String, done: (Boolean) -> Unit) {
         val wv = webView
-        if (wv == null || !routeReady) { done(false); return }
+        if (wv == null || !routeReady || !isMuseHost(hostOf(wv.url))) {
+            done(false); return
+        }
         val wanted = when (decision) {
             Approvals.DECIDE_ALWAYS -> listOf("selalu izinkan", "always allow", "izinkan", "allow")
             Approvals.DECIDE_ALLOW -> listOf("izinkan", "allow", "setuju", "approve")
@@ -1624,6 +1918,12 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
      *  tersimpan di folder Downloads, notif selesai dari sistem);
      *  blob:/data: diambil dari konteks halaman lalu disimpan bridge. */
     private fun handleDownload(url: String, ua: String?, cd: String?, mime: String?) {
+        // Unduhan hanya dari halaman Muse/auth ruangan ini.
+        if (!isMuseOrAuthHost(hostOf(webView?.url))) {
+            Toast.makeText(this, "Unduhan dari halaman luar ditolak",
+                Toast.LENGTH_LONG).show()
+            return
+        }
         try {
             if (url.startsWith("blob:") || url.startsWith("data:")) {
                 val name = URLUtil.guessFileName(url, cd, mime)
@@ -1667,6 +1967,8 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     inner class DownloadBridge {
         @JavascriptInterface
         fun save(name: String, mime: String, base64: String) {
+            // Bridge hanya melayani halaman Muse/auth, bukan situs asing.
+            if (!isMuseOrAuthHost(hostOf(webView?.url))) return
             io.execute {
                 try {
                     val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
@@ -1707,6 +2009,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
 
         @JavascriptInterface
         fun fail(msg: String) {
+            if (!isMuseOrAuthHost(hostOf(webView?.url))) return
             runOnUiThread {
                 Toast.makeText(this@AccountActivity,
                     "Unduhan gagal diambil dari halaman", Toast.LENGTH_LONG).show()
@@ -1819,6 +2122,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     inner class ShareBridge {
         @JavascriptInterface
         fun share(title: String, text: String, url: String) {
+            if (!isMuseOrAuthHost(hostOf(webView?.url))) return
             runOnUiThread {
                 val body = listOf(text, url).filter { it.isNotBlank() }.joinToString("\n")
                 val intent = Intent(Intent.ACTION_SEND).apply {
@@ -1934,6 +2238,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
      * disimpan lewat bridge, karena WebView tidak mengunduhnya sendiri.
      */
     private fun injectPageFixes(wv: WebView) {
+        if (!isMuseOrAuthHost(hostOf(wv.url))) return
         injectLocale(wv)
         val js = """
         (function(){
