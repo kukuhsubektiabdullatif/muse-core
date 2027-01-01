@@ -71,73 +71,124 @@ fun logoMark(ctx: Context, sizeDp: Int = 44): ImageView =
     }
 
 /**
- * Animasi pembuka dari piksel logo asli: pintu asli muncul, daun pintu
- * (crop wilayah daun dari berkas asli itu sendiri) membuka ke engsel
- * kiri dengan cahaya celah, lalu lockup asli ada teks memudar masuk
- * sampai frame akhir persis logo sebenarnya. ~1,2 detik, ketuk lewati,
- * hanya buka dingin ke beranda.
+ * Animasi pembuka presisi dari piksel logo asli, dalam geometri final
+ * lockup (949x459) yang sama dari awal sampai akhir: pintu mulai
+ * tertutup penuh, daunnya membuka jelas dengan cahaya celah emas,
+ * teks "Muse" lalu "Room" (crop piksel asli) menyatu ke posisi
+ * persisnya, dan frame akhir digambar HANYA dari berkas
+ * logo_lockup.png utuh apa adanya, tanpa transform/alpha/lapisan
+ * tambahan. Ketuk lewati, hanya buka dingin ke beranda.
+ *
+ * Koordinat terukur dari piksel lockup: teks x<540, pintu x>=588,
+ * daun hitam final tepi kanan x=762 (y 119..392), bukaan putih
+ * x 762..829, gagang x 724..745 y 236..248. Partisi crop x=565
+ * berada di celah kosong 540..587, jadi komposit crop pada posisi
+ * final identik piksel dengan lockup utuh.
  */
 class LogoSplashView(ctx: Context) : View(ctx) {
     var progress: Float = 0f
         set(v) { field = v.coerceIn(0f, 1f); invalidate() }
 
+    private fun phase(from: Float, to: Float): Float {
+        val t = ((progress - from) / (to - from)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t) // smoothstep
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat(); val h = height.toFloat()
         canvas.drawColor(0xFF000000.toInt())
-        val door = LogoAssets.door(context) ?: return
-        val lockup = LogoAssets.lockup(context)
+        val lockup = LogoAssets.lockup(context) ?: return
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-        // Pintu asli di tengah-kanan, ukuran akhir lockup.
-        val doorSize = minOf(w * 0.52f, h * 0.62f)
-        val dx = w / 2f - doorSize * 0.08f
-        val dy = (h - doorSize) / 2f
-        val doorRect = RectF(dx, dy, dx + doorSize, dy + doorSize)
+        // Geometri final yang sama sepanjang animasi.
+        val lw = minOf(w * 0.86f, h * 0.86f * lockup.width / lockup.height)
+        val lh = lw * lockup.height / lockup.width
+        val lx = (w - lw) / 2f
+        val ly = (h - lh) / 2f
+        val dst = RectF(lx, ly, lx + lw, ly + lh)
+        fun sx(x: Float) = lx + lw * x / lockup.width
+        fun sy(y: Float) = ly + lh * y / lockup.height
 
-        val open = (progress / 0.55f).coerceIn(0f, 1f)
-        val textIn = ((progress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+        // Frame akhir: hanya lockup asli utuh, tanpa lapisan lain.
+        if (progress >= 0.82f) {
+            paint.alpha = 255
+            canvas.drawBitmap(lockup, null, dst, paint)
+            return
+        }
 
-        // Cahaya celah emas di balik daun yang membuka.
-        if (open > 0f && textIn < 1f) {
-            paint.color = Palette.GOLD
-            paint.alpha = (150 * open * (1f - textIn)).toInt()
-            val gx = dx + doorSize * 0.30f
-            canvas.drawRect(
-                RectF(gx, dy + doorSize * 0.24f, gx + doorSize * 0.20f * open, dy + doorSize * 0.80f),
+        val open = phase(0.10f, 0.72f)
+        val museIn = phase(0.18f, 0.58f)
+        val roomIn = phase(0.34f, 0.74f)
+
+        // Pintu: crop asli pada posisi final persis.
+        paint.alpha = 255
+        canvas.drawBitmap(
+            lockup, Rect(565, 0, lockup.width, lockup.height),
+            RectF(sx(565f), ly, lx + lw, ly + lh), paint
+        )
+
+        // Daun tertutup -> terbuka: poligon hitam menutupi bukaan putih
+        // di kanan daun final; tepi kanannya bergerak dari bingkai
+        // (x=830) ke tepi daun asli (x=762) sampai poligon lenyap dan
+        // yang tersisa persis piksel logo asli.
+        if (open < 1f) {
+            val edgeTopX = 830f + (762f - 830f) * open
+            val edgeTopY = 66f + (119f - 66f) * open
+            val edgeBotY = 392f
+            // Cahaya celah emas di sepanjang tepi daun yang bergerak.
+            if (open > 0f) {
+                val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Palette.GOLD
+                    alpha = (170f * kotlin.math.sin(open * Math.PI).toFloat()).toInt()
+                    strokeWidth = lw * 0.012f
+                    strokeCap = Paint.Cap.ROUND
+                }
+                canvas.drawLine(sx(edgeTopX), sy(edgeTopY), sx(edgeTopX), sy(edgeBotY), glow)
+            }
+            // Poligon daun utuh: sudut kiri atas/bawah bergerak dari
+            // bingkai dalam (tertutup) ke sudut daun asli (terbuka),
+            // sehingga tidak ada segitiga putih tersisa dan tidak ada
+            // lompatan saat poligon berhenti digambar.
+            val leaf = android.graphics.Path().apply {
+                moveTo(sx(642f), sy(66f + (82f - 66f) * open))
+                lineTo(sx(edgeTopX), sy(edgeTopY))
+                lineTo(sx(edgeTopX), sy(edgeBotY))
+                lineTo(sx(642f), sy(392f + (353f - 392f) * open))
+                close()
+            }
+            canvas.drawPath(leaf, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF000000.toInt()
+            })
+            // Gagang digambar ulang di posisi aslinya persis (poligon
+            // daun menutupinya); bagian kiri daun tidak bergerak, jadi
+            // gagang diam dan menyatu kembali dengan piksel asli.
+            canvas.drawLine(
+                sx(724f), sy(245f), sx(745f), sy(239f),
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFFFFFFFF.toInt()
+                    strokeWidth = lh * 0.026f
+                    strokeCap = Paint.Cap.ROUND
+                }
+            )
+        }
+
+        // Teks crop asli menyatu: "Muse" lalu "Room" meluncur dari kiri
+        // dan memudar masuk ke posisi final persisnya (offset 0, alpha
+        // penuh di akhir fase = piksel logo asli).
+        fun drawText(srcTop: Int, srcBottom: Int, t: Float) {
+            if (t <= 0f) return
+            val dx = -lw * 0.045f * (1f - t)
+            paint.alpha = (255f * t).toInt()
+            canvas.drawBitmap(
+                lockup, Rect(0, srcTop, 565, srcBottom),
+                RectF(lx + dx, sy(srcTop.toFloat()), sx(565f) + dx, sy(srcBottom.toFloat())),
                 paint
             )
             paint.alpha = 255
         }
-
-        // Bingkai: berkas pintu asli utuh.
-        paint.alpha = (255 * (1f - textIn)).toInt()
-        canvas.drawBitmap(door, null, doorRect, paint)
-
-        // Daun: crop wilayah daun hitam dari piksel asli (x 0,29-0,52),
-        // diskala mendatar dari engsel kiri: tertutup menutupi cahaya,
-        // membuka sampai skala 1 = persis logo asli.
-        if (textIn < 1f) {
-            val leafSrc = Rect(
-                (door.width * 0.29f).toInt(), 0,
-                (door.width * 0.52f).toInt(), door.height
-            )
-            val hingeX = dx + doorSize * 0.29f
-            val leafW = doorSize * 0.23f * (1.85f - 0.85f * open)
-            val leafDst = RectF(hingeX, dy, hingeX + leafW, dy + doorSize)
-            canvas.drawBitmap(door, leafSrc, leafDst, paint)
-        }
-
-        // Frame akhir: lockup asli ada teks, utuh apa adanya.
-        if (lockup != null && textIn > 0f) {
-            val lw = minOf(w * 0.86f, h * 1.15f)
-            val lh = lw * lockup.height / lockup.width
-            val lx = (w - lw) / 2f
-            val ly = (h - lh) / 2f
-            paint.alpha = (255 * textIn).toInt()
-            canvas.drawBitmap(lockup, null, RectF(lx, ly, lx + lw, ly + lh), paint)
-            paint.alpha = 255
-        }
+        drawText(0, 235, museIn)
+        drawText(235, lockup.height, roomIn)
     }
 }
 
@@ -162,13 +213,13 @@ fun logoSplashOverlay(ctx: Context, onDone: () -> Unit): View {
     }
     root.setOnClickListener { finish() }
     val animator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 1000
+        duration = 1500
         interpolator = android.view.animation.DecelerateInterpolator()
         addUpdateListener { logo.progress = it.animatedValue as Float }
     }
     root.post {
         animator.start()
-        root.postDelayed({ finish() }, 1300)
+        root.postDelayed({ finish() }, 1900)
     }
     return root
 }
