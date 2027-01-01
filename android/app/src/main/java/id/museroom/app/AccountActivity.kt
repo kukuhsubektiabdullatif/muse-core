@@ -85,6 +85,21 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     private val sleepReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.getStringExtra(EXTRA_ACCOUNT_ID) != accountId) return
+            if (intent.action == ACTION_SPEED_TEST) {
+                // Tes kecepatan lewat jalur proses ini yang sudah terpasang,
+                // supaya tidak menaikkan tunnel kedua untuk akun yang bangun.
+                val port = if (routeReady) localPort else -1
+                io.execute {
+                    val result = if (port < 0) {
+                        SpeedTest.Result(0.0, 0.0, -1, "", System.currentTimeMillis() / 1000,
+                            appliedRoute, "jalur akun belum siap")
+                    } else {
+                        SpeedTest.run(port, appliedRoute)
+                    }
+                    Store.writeSpeed(this@AccountActivity, accountId, result)
+                }
+                return
+            }
             if (intent.action == ACTION_CLEAR_SESSION) {
                 // Hapus akun: bersihkan sesi slot ini sebelum proses tidur,
                 // supaya akun berikutnya di slot sama tidak mewarisi login.
@@ -105,6 +120,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Palette.init(this)
         accountId = intent.getStringExtra(EXTRA_ACCOUNT_ID).orEmpty()
         accountName = intent.getStringExtra(EXTRA_ACCOUNT_NAME).orEmpty()
 
@@ -116,7 +132,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         }
         CookieManager.getInstance().setAcceptCookie(true)
 
-        val filter = IntentFilter().apply { addAction(ACTION_SLEEP); addAction(ACTION_CLEAR_SESSION) }
+        val filter = IntentFilter().apply { addAction(ACTION_SLEEP); addAction(ACTION_CLEAR_SESSION); addAction(ACTION_SPEED_TEST) }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(sleepReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -978,6 +994,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         const val EXTRA_ACCOUNT_NAME = "accountName"
         const val ACTION_SLEEP = "id.museroom.app.SLEEP_ACCOUNT"
         const val ACTION_CLEAR_SESSION = "id.museroom.app.CLEAR_SESSION"
+        const val ACTION_SPEED_TEST = "id.museroom.app.SPEED_TEST"
     }
 }
 

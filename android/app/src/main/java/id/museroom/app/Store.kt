@@ -279,9 +279,22 @@ object Store {
         try { File(ctx.filesDir, "slot-owner-$slot.txt").writeText(accountId) } catch (e: Exception) { }
     }
 
+    /** Hasil tes kecepatan terakhir per akun (ditulis proses yang mengetes). */
+    fun writeSpeed(ctx: Context, accountId: String, result: SpeedTest.Result) {
+        try {
+            File(ctx.filesDir, "speed-$accountId.json").writeText(result.toJson())
+        } catch (e: Exception) { }
+    }
+
+    fun readSpeed(ctx: Context, accountId: String): SpeedTest.Result? = try {
+        val f = File(ctx.filesDir, "speed-$accountId.json")
+        if (!f.exists()) null else SpeedTest.Result.fromJson(f.readText())
+    } catch (e: Exception) { null }
+
     fun deleteAccountFiles(ctx: Context, accountId: String) {
         File(ctx.filesDir, "usage-$accountId.json").delete()
         File(ctx.filesDir, "state-$accountId.json").delete()
+        File(ctx.filesDir, "speed-$accountId.json").delete()
     }
 
     /** Ruangan terakhir yang dilihat: id akun, atau "dashboard" bila Kukuh

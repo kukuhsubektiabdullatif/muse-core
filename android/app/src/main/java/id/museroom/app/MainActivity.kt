@@ -41,6 +41,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Palette.init(this)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -54,7 +55,21 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(20), dp(16), dp(32))
         }
         scroll.addView(container)
-        setContentView(scroll)
+        // Animasi pembuka hanya buka dingin ke beranda (bukan kembali ke
+        // chat terakhir, itu sudah diteruskan di atas). Beranda dimuat
+        // paralel di belakangnya; ketuk untuk lewati.
+        val isLauncher = intent?.action == Intent.ACTION_MAIN &&
+            intent.categories?.contains(Intent.CATEGORY_LAUNCHER) == true
+        if (isLauncher && savedInstanceState == null) {
+            val frame = android.widget.FrameLayout(this)
+            frame.addView(scroll)
+            lateinit var splash: android.view.View
+            splash = splashOverlay(this) { frame.removeView(splash) }
+            frame.addView(splash)
+            setContentView(frame)
+        } else {
+            setContentView(scroll)
+        }
         render()
     }
 
@@ -114,10 +129,15 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        headText.addView(title(this, "MuseRoom", 26f))
-        headText.addView(body(this, "Satu akun satu ruangan, proxy dan kuotanya sendiri.", muted = true, size = 13f))
+        headText.addView(title(this, "Ruanganmu", 30f))
+        headText.addView(body(this, "MuseRoom · satu akun satu ruangan, jalurnya sendiri.", muted = true, size = 13f))
         head.addView(headText)
-        head.addView(iconButton(this, "ⓘ", "Tentang dan bantuan") { showInfo() })
+        head.addView(iconButton(this, "◐", "Tema Terang/Gelap/Ikut HP") { pickTheme() })
+        head.addView(iconButton(this, "ⓘ", "Tentang dan bantuan") { showInfo() }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(8) }
+        })
         container.addView(head)
         container.addView(spacer(this, 14))
 
@@ -146,9 +166,10 @@ class MainActivity : Activity() {
                 setHintTextColor(Palette.MUTED)
                 background = android.graphics.drawable.GradientDrawable().apply {
                     setColor(Palette.SURFACE)
-                    cornerRadius = dp(12).toFloat()
+                    cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Palette.STROKE)
                 }
-                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setPadding(dp(16), dp(12), dp(16), dp(12))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(14) }
@@ -173,7 +194,8 @@ class MainActivity : Activity() {
         container.addView(spacer(this, 8))
         if (data.accounts.isEmpty()) {
             val c = card(this)
-            c.addView(title(this, "Mulai dari sini", 16f))
+            c.addView(mascot(this, 130))
+            c.addView(title(this, "Mulai dari sini", 18f))
             c.addView(spacer(this, 6))
             c.addView(body(
                 this,
@@ -229,7 +251,27 @@ class MainActivity : Activity() {
                 accountMenu(data, account, isAwake)
             })
             c.addView(top)
-            c.addView(spacer(this, 2))
+            c.addView(spacer(this, 8))
+            val chipRow = row(this)
+            chipRow.addView(chip(this, when {
+                vpn != null -> "VPN"
+                account.noProxy -> "Tanpa proxy"
+                proxy != null -> "Proxy ${group?.name ?: ""}".trim()
+                else -> "Belum dikunci"
+            }, when {
+                vpn != null -> Palette.ACCENT
+                account.noProxy -> Palette.MUTED
+                proxy != null -> Palette.GOLD
+                else -> Palette.DANGER
+            }))
+            chipRow.addView(chip(this, if (isAwake) "● Bangun" else "○ Tidur",
+                if (isAwake) Palette.OK else Palette.MUTED).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = dp(8) }
+            })
+            c.addView(chipRow)
+            c.addView(spacer(this, 6))
             c.addView(body(
                 this,
                 buildString {
@@ -243,6 +285,16 @@ class MainActivity : Activity() {
                 },
                 muted = true, size = 13f
             ))
+            Store.readSpeed(this, account.id)?.let { sp ->
+                if (sp.error.isBlank() && sp.atUnix > 0) {
+                    c.addView(body(
+                        this,
+                        "Tes terakhir: unduh ${"%.1f".format(sp.downloadMbps)} Mbps · " +
+                            "unggah ${"%.1f".format(sp.uploadMbps)} Mbps · ping ${sp.pingMs} ms",
+                        muted = true, size = 13f
+                    ))
+                }
+            }
             container.addView(c)
         }
         container.addView(spacer(this, 12))
@@ -388,7 +440,7 @@ class MainActivity : Activity() {
     }
 
     private fun accountMenu(data: Store.Data, account: Account, isAwake: Boolean) {
-        val items = mutableListOf("Ganti jalur (proxy/VPN)", "Ganti nama")
+        val items = mutableListOf("Tes kecepatan", "Ganti jalur (proxy/VPN)", "Ganti nama")
         if (isAwake) items += "Tidurkan"
         items += "Hapus akun"
         optionDialog(
@@ -396,6 +448,7 @@ class MainActivity : Activity() {
             items.map { DialogOption(it, danger = it == "Hapus akun") }
         ) { which ->
                 when (items[which]) {
+                    "Tes kecepatan" -> speedTest(data, account, isAwake)
                     "Ganti jalur (proxy/VPN)" -> pickRoute(data, account)
                     "Ganti nama" -> renameAccount(data, account)
                     "Tidurkan" -> sleepAccount(account)
@@ -924,6 +977,138 @@ class MainActivity : Activity() {
 
     private fun toast(text: String) =
         Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    /** Pilihan tema Terang/Gelap/Ikut HP; beranda digambar ulang. */
+    private fun pickTheme() {
+        val modes = listOf("light" to "Terang", "dark" to "Gelap", "system" to "Ikut HP")
+        val current = Palette.mode(this)
+        optionDialog(this, "Tema MuseRoom", modes.map { (mode, label) ->
+            DialogOption(label, when (mode) {
+                "light" -> "Lembut seperti referensi"
+                "dark" -> "Graphite-brass untuk malam"
+                else -> "Mengikuti tema HP"
+            }, selected = mode == current)
+        }) { which ->
+            Palette.setMode(this, modes[which].first)
+            recreate()
+        }
+    }
+
+    /**
+     * Tes kecepatan lewat jalur akun itu sendiri. Akun bangun dites dari
+     * proses slotnya (tunnel yang sudah jalan, tidak menaikkan tunnel
+     * kedua); akun tidur dites dari beranda dengan jalur sementara yang
+     * diturunkan lagi sesudahnya. Proxy Webshare diperingatkan kuotanya.
+     */
+    private fun speedTest(data: Store.Data, account: Account, isAwake: Boolean) {
+        val vpn = data.vpns.firstOrNull { it.id == account.vpnId }
+        val proxy = if (vpn == null && !account.noProxy)
+            data.proxies.firstOrNull { it.id == account.proxyId } else null
+        if (vpn == null && proxy == null && !account.noProxy) {
+            toast("Akun ini belum dikunci ke jalur apa pun. Atur lewat Ganti jalur dulu.")
+            return
+        }
+        val routeLabel = when {
+            vpn != null -> "VPN ${vpn.name}"
+            proxy != null -> "Proxy ${proxy.label()}"
+            else -> "Tanpa proxy"
+        }
+        val warn = if (proxy != null)
+            "\n\nJalur ini proxy Webshare: tes memakai sekitar 7 MB kuota kelompoknya."
+        else ""
+        AlertDialog.Builder(this)
+            .setTitle("Tes kecepatan ${account.name}")
+            .setMessage("Mengukur unduh, unggah, ping, dan IP keluar lewat $routeLabel.$warn")
+            .setPositiveButton("Mulai tes") { _, _ -> runSpeedTest(account, vpn, proxy, isAwake, routeLabel) }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun runSpeedTest(
+        account: Account, vpn: VpnProfile?, proxy: ProxyEntry?,
+        isAwake: Boolean, routeLabel: String
+    ) {
+        toast("Mengetes kecepatan ${account.name} lewat $routeLabel…")
+        val startedAt = System.currentTimeMillis() / 1000
+        if (isAwake) {
+            sendBroadcast(Intent(AccountActivity.ACTION_SPEED_TEST).apply {
+                setPackage(packageName)
+                putExtra(AccountActivity.EXTRA_ACCOUNT_ID, account.id)
+            })
+            // Tunggu hasil dari proses slot (maks ~60 detik).
+            io.execute {
+                var result: SpeedTest.Result? = null
+                for (i in 0 until 60) {
+                    Thread.sleep(1000)
+                    val r = Store.readSpeed(this, account.id)
+                    if (r != null && r.atUnix >= startedAt) { result = r; break }
+                }
+                runOnUiThread {
+                    if (result == null) errorDialog(
+                        "Tes kecepatan belum selesai",
+                        "Proses akun belum menulis hasil. Buka chat akun itu sebentar " +
+                            "supaya jalurnya siap, lalu tes lagi."
+                    ) else showSpeedResult(account, result!!)
+                    render()
+                }
+            }
+            return
+        }
+        io.execute {
+            var tunnel: VpnTunnel? = null
+            var fwd: Forwarder? = null
+            val result = try {
+                val localPort = when {
+                    vpn != null -> {
+                        val conf = Crypto.unseal(vpn.sealedConf)
+                            ?: throw IllegalStateException("Konfigurasi VPN tidak terbaca")
+                        tunnel = VpnTunnel(this, account.id)
+                        val tunnelPort = tunnel!!.start(conf)
+                        fwd = Forwarder("127.0.0.1", tunnelPort, "", "") { }
+                        fwd!!.start()
+                    }
+                    proxy != null -> {
+                        val password = Crypto.unseal(proxy.sealedPassword)
+                            ?: throw IllegalStateException("Password proxy tidak terbaca")
+                        fwd = Forwarder(proxy.host, proxy.port, proxy.username, password) { }
+                        fwd!!.start()
+                    }
+                    else -> 0
+                }
+                SpeedTest.run(localPort, routeLabel)
+            } catch (e: Exception) {
+                SpeedTest.Result(0.0, 0.0, -1, "", System.currentTimeMillis() / 1000,
+                    routeLabel, e.message ?: e.javaClass.simpleName)
+            } finally {
+                try { fwd?.stop() } catch (e: Exception) { }
+                try { tunnel?.stop() } catch (e: Exception) { }
+            }
+            Store.writeSpeed(this, account.id, result)
+            runOnUiThread { showSpeedResult(account, result); render() }
+        }
+    }
+
+    private fun showSpeedResult(account: Account, r: SpeedTest.Result) {
+        if (r.error.isNotBlank()) {
+            errorDialog(
+                "Tes kecepatan ${account.name} gagal",
+                "Jalur ${r.route}: ${r.error}\n\nChat akun tidak disentuh; " +
+                    "cek jalurnya lalu tes lagi."
+            )
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Kecepatan ${account.name}")
+            .setMessage(
+                "Lewat ${r.route}\n\n" +
+                    "Unduh: ${"%.1f".format(r.downloadMbps)} Mbps\n" +
+                    "Unggah: ${"%.1f".format(r.uploadMbps)} Mbps\n" +
+                    "Ping: ${r.pingMs} ms\n" +
+                    "IP keluar: ${r.exitIp}"
+            )
+            .setPositiveButton("Tutup", null)
+            .show()
+    }
 
     companion object {
         private const val REQ_IMPORT_VPN = 77

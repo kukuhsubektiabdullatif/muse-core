@@ -13,17 +13,67 @@ import android.widget.ImageView
 import android.widget.TextView
 import android.view.Gravity
 
-/** Palet graphite-brass Satu Fokus, sederhana tapi modern. */
+/**
+ * Palet MuseRoom dua tema. Terang lembut ala referensi Kukuh (kartu putih
+ * membulat, aksen biru Muse, emas identitas kecil) dan gelap graphite-brass
+ * lama dipertahankan. Pilihan Terang/Gelap/Ikut HP disimpan di prefs "ui";
+ * Palette.init dipanggil tiap Activity sebelum view dibuat, jadi kepala
+ * chat ikut tema tanpa mengubah ukurannya.
+ */
 object Palette {
-    const val BG = 0xFF171A1E.toInt()
-    const val SURFACE = 0xFF1F2329.toInt()
-    const val SURFACE2 = 0xFF262C34.toInt()
-    const val TEXT = 0xFFF2EFE9.toInt()
-    const val MUTED = 0xFFA7ADB6.toInt()
-    const val ACCENT = 0xFFE8B34B.toInt()
-    const val ON_ACCENT = 0xFF1B1608.toInt()
-    const val DANGER = 0xFFE0655A.toInt()
-    const val OK = 0xFF7BC47F.toInt()
+    var BG = 0xFF171A1E.toInt()
+    var SURFACE = 0xFF1F2329.toInt()
+    var SURFACE2 = 0xFF262C34.toInt()
+    var TEXT = 0xFFF2EFE9.toInt()
+    var MUTED = 0xFFA7ADB6.toInt()
+    var ACCENT = 0xFF4D84FF.toInt()
+    var ON_ACCENT = 0xFFFFFFFF.toInt()
+    var GOLD = 0xFFE8B34B.toInt()
+    var DANGER = 0xFFE0655A.toInt()
+    var OK = 0xFF7BC47F.toInt()
+    var STROKE = 0xFF333B46.toInt()
+    var SELECTED_BG = 0xFF26324A.toInt()
+    var PILL = 0xFFF2EFE9.toInt()
+    var ON_PILL = 0xFF141A26.toInt()
+    var light = false
+
+    fun mode(ctx: Context): String =
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+            .getString("theme", "system") ?: "system"
+
+    fun setMode(ctx: Context, mode: String) {
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+            .edit().putString("theme", mode).apply()
+        init(ctx)
+    }
+
+    fun init(ctx: Context) {
+        val night = (ctx.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        light = when (mode(ctx)) {
+            "light" -> true
+            "dark" -> false
+            else -> !night
+        }
+        if (light) {
+            BG = 0xFFF4F6FB.toInt(); SURFACE = 0xFFFFFFFF.toInt()
+            SURFACE2 = 0xFFEAF0FF.toInt(); TEXT = 0xFF141A26.toInt()
+            MUTED = 0xFF5F6B7D.toInt(); ACCENT = 0xFF2E6BFF.toInt()
+            ON_ACCENT = 0xFFFFFFFF.toInt(); GOLD = 0xFFC98A1B.toInt()
+            DANGER = 0xFFD64541.toInt(); OK = 0xFF2E9E5B.toInt()
+            STROKE = 0xFFE1E7F2.toInt(); SELECTED_BG = 0xFFE3ECFF.toInt()
+            PILL = 0xFF141A26.toInt(); ON_PILL = 0xFFFFFFFF.toInt()
+        } else {
+            BG = 0xFF171A1E.toInt(); SURFACE = 0xFF1F2329.toInt()
+            SURFACE2 = 0xFF262C34.toInt(); TEXT = 0xFFF2EFE9.toInt()
+            MUTED = 0xFFA7ADB6.toInt(); ACCENT = 0xFF4D84FF.toInt()
+            ON_ACCENT = 0xFFFFFFFF.toInt(); GOLD = 0xFFE8B34B.toInt()
+            DANGER = 0xFFE0655A.toInt(); OK = 0xFF7BC47F.toInt()
+            STROKE = 0xFF333B46.toInt(); SELECTED_BG = 0xFF26324A.toInt()
+            PILL = 0xFFF2EFE9.toInt(); ON_PILL = 0xFF141A26.toInt()
+        }
+    }
 }
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -32,10 +82,10 @@ fun card(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
     orientation = LinearLayout.VERTICAL
     background = GradientDrawable().apply {
         setColor(Palette.SURFACE)
-        cornerRadius = ctx.dp(16).toFloat()
-        setStroke(ctx.dp(1), Palette.SURFACE2)
+        cornerRadius = ctx.dp(24).toFloat()
+        setStroke(ctx.dp(1), Palette.STROKE)
     }
-    setPadding(ctx.dp(16), ctx.dp(14), ctx.dp(16), ctx.dp(14))
+    setPadding(ctx.dp(18), ctx.dp(16), ctx.dp(18), ctx.dp(16))
     layoutParams = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
     ).apply { bottomMargin = ctx.dp(12) }
@@ -58,11 +108,13 @@ fun body(ctx: Context, text: String, muted: Boolean = false, size: Float = 14f):
 fun accentButton(ctx: Context, text: String, onClick: () -> Unit): Button = Button(ctx).apply {
     this.text = text
     isAllCaps = false
-    setTextColor(Palette.ON_ACCENT)
+    setTextColor(Palette.ON_PILL)
+    textSize = 15f
     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    minHeight = ctx.dp(56)
     background = GradientDrawable().apply {
-        setColor(Palette.ACCENT)
-        cornerRadius = ctx.dp(12).toFloat()
+        setColor(Palette.PILL)
+        cornerRadius = ctx.dp(28).toFloat()
     }
     setOnClickListener { onClick() }
 }
@@ -71,9 +123,12 @@ fun ghostButton(ctx: Context, text: String, onClick: () -> Unit): Button = Butto
     this.text = text
     isAllCaps = false
     setTextColor(Palette.TEXT)
+    textSize = 15f
+    minHeight = ctx.dp(56)
     background = GradientDrawable().apply {
-        setColor(Palette.SURFACE2)
-        cornerRadius = ctx.dp(12).toFloat()
+        setColor(Palette.SURFACE)
+        cornerRadius = ctx.dp(28).toFloat()
+        setStroke(ctx.dp(1), Palette.STROKE)
     }
     setOnClickListener { onClick() }
 }
@@ -122,7 +177,7 @@ fun iconButton(ctx: Context, text: String, desc: String, onClick: () -> Unit): B
         setTextColor(Palette.TEXT)
         background = GradientDrawable().apply {
             setColor(Palette.SURFACE2)
-            cornerRadius = ctx.dp(12).toFloat()
+            cornerRadius = ctx.dp(16).toFloat()
         }
         minWidth = ctx.dp(48)
         minHeight = ctx.dp(48)
@@ -207,18 +262,18 @@ fun optionDialog(
             isClickable = true
             isFocusable = true
             background = GradientDrawable().apply {
-                cornerRadius = ctx.dp(14).toFloat()
-                setColor(if (opt.selected) 0xFF3A3220.toInt() else Palette.SURFACE2)
+                cornerRadius = ctx.dp(18).toFloat()
+                setColor(if (opt.selected) Palette.SELECTED_BG else Palette.SURFACE2)
                 setStroke(
                     ctx.dp(if (opt.selected) 2 else 1),
                     when {
                         opt.selected -> Palette.ACCENT
                         opt.danger -> Palette.DANGER
-                        else -> 0xFF3A424D.toInt()
+                        else -> Palette.STROKE
                     }
                 )
             }
-            setPadding(ctx.dp(16), ctx.dp(14), ctx.dp(16), ctx.dp(14))
+            setPadding(ctx.dp(18), ctx.dp(16), ctx.dp(18), ctx.dp(16))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -267,4 +322,130 @@ fun optionDialog(
         .setNegativeButton("Batal", null)
         .create()
     dialog.show()
+}
+
+/** Chip jalur/status kecil berwarna lembut di kartu akun. */
+fun chip(ctx: Context, text: String, color: Int): TextView = TextView(ctx).apply {
+    this.text = text
+    textSize = 12f
+    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    setTextColor(color)
+    setPadding(ctx.dp(10), ctx.dp(4), ctx.dp(10), ctx.dp(4))
+    background = GradientDrawable().apply {
+        cornerRadius = ctx.dp(12).toFloat()
+        setColor(Palette.SURFACE2)
+        setStroke(ctx.dp(1), Palette.STROKE)
+    }
+    layoutParams = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    )
+}
+
+/**
+ * Maskot pintu MuseRoom lucu digambar Canvas (tanpa aset biner/library):
+ * badan pintu membulat biru lembut, wajah senyum, cahaya emas dari celah
+ * pintu. [open] 0..1 membuka daun pintu; dipakai animasi pembuka dan
+ * beranda kosong.
+ */
+class DoorMascotView(ctx: Context) : View(ctx) {
+    var open: Float = 0.35f
+        set(v) { field = v.coerceIn(0f, 1f); invalidate() }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat(); val h = height.toFloat()
+        val cx = w / 2f
+        val bw = w * 0.52f; val bh = h * 0.72f
+        val left = cx - bw / 2f; val top = h * 0.10f
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        // cahaya emas dari dalam ruangan
+        paint.color = Palette.GOLD
+        paint.alpha = (60 + 140 * open).toInt()
+        canvas.drawOval(cx - bw * 0.75f, top + bh * 0.15f, cx + bw * 0.75f, top + bh * 1.02f, paint)
+        paint.alpha = 255
+        // badan pintu
+        paint.color = Palette.ACCENT
+        val body = android.graphics.RectF(left, top, left + bw, top + bh)
+        canvas.drawRoundRect(body, bw * 0.28f, bw * 0.28f, paint)
+        // daun pintu membuka ke kiri
+        val doorW = bw * (0.78f - 0.55f * open)
+        paint.color = if (Palette.light) 0xFF1D4FD1.toInt() else 0xFF2E6BFF.toInt()
+        val door = android.graphics.RectF(left + bw * 0.11f, top + bh * 0.08f,
+            left + bw * 0.11f + doorW, top + bh * 0.92f)
+        canvas.drawRoundRect(door, bw * 0.18f, bw * 0.18f, paint)
+        // wajah senyum di daun pintu
+        paint.color = 0xFFFFFFFF.toInt()
+        val eyeY = top + bh * 0.40f
+        val eyeDx = doorW * 0.20f
+        val doorCx = door.left + doorW / 2f
+        canvas.drawCircle(doorCx - eyeDx, eyeY, bw * 0.045f, paint)
+        canvas.drawCircle(doorCx + eyeDx, eyeY, bw * 0.045f, paint)
+        paint.style = android.graphics.Paint.Style.STROKE
+        paint.strokeWidth = bw * 0.035f
+        paint.strokeCap = android.graphics.Paint.Cap.ROUND
+        canvas.drawArc(android.graphics.RectF(doorCx - eyeDx, eyeY + bh * 0.02f,
+            doorCx + eyeDx, eyeY + bh * 0.16f), 15f, 150f, false, paint)
+        paint.style = android.graphics.Paint.Style.FILL
+        // gagang emas
+        paint.color = Palette.GOLD
+        canvas.drawCircle(door.right - bw * 0.07f, top + bh * 0.55f, bw * 0.05f, paint)
+        // kaki kecil
+        paint.color = Palette.TEXT
+        canvas.drawRoundRect(android.graphics.RectF(cx - bw * 0.34f, top + bh, cx - bw * 0.10f, top + bh + h * 0.05f), h * 0.025f, h * 0.025f, paint)
+        canvas.drawRoundRect(android.graphics.RectF(cx + bw * 0.10f, top + bh, cx + bw * 0.34f, top + bh + h * 0.05f), h * 0.025f, h * 0.025f, paint)
+    }
+}
+
+fun mascot(ctx: Context, sizeDp: Int = 120): DoorMascotView = DoorMascotView(ctx).apply {
+    layoutParams = LinearLayout.LayoutParams(ctx.dp(sizeDp), ctx.dp(sizeDp))
+        .apply { gravity = Gravity.CENTER_HORIZONTAL }
+    contentDescription = "Maskot pintu MuseRoom"
+}
+
+/**
+ * Animasi pembuka MuseRoom: maskot pintu membuka dengan cahaya emas,
+ * nama muncul, maks ~1,1 detik, ketuk untuk lewati. Hanya dipasang saat
+ * buka dingin ke beranda; kembali-ke-chat tidak pernah ditunda animasi.
+ */
+fun splashOverlay(ctx: Context, onDone: () -> Unit): View {
+    val root = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setBackgroundColor(Palette.BG)
+        isClickable = true
+    }
+    val door = mascot(ctx, 170).apply { open = 0f }
+    root.addView(door)
+    val name = title(ctx, "MuseRoom", 32f).apply {
+        gravity = Gravity.CENTER
+        alpha = 0f
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = ctx.dp(10) }
+    }
+    root.addView(name)
+    root.addView(body(ctx, "Satu akun, satu ruangan.", muted = true, size = 14f).apply {
+        gravity = Gravity.CENTER
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = ctx.dp(4) }
+    })
+    var finished = false
+    fun finish() {
+        if (finished) return
+        finished = true
+        root.animate().alpha(0f).setDuration(180).withEndAction { onDone() }.start()
+    }
+    root.setOnClickListener { finish() }
+    val animator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 850
+        interpolator = android.view.animation.DecelerateInterpolator()
+        addUpdateListener { door.open = it.animatedValue as Float }
+    }
+    root.post {
+        animator.start()
+        name.animate().alpha(1f).setStartDelay(300).setDuration(400).start()
+        root.postDelayed({ finish() }, 1150)
+    }
+    return root
 }
