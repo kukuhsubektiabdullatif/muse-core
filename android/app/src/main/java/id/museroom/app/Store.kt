@@ -295,6 +295,7 @@ object Store {
         File(ctx.filesDir, "usage-$accountId.json").delete()
         File(ctx.filesDir, "state-$accountId.json").delete()
         File(ctx.filesDir, "speed-$accountId.json").delete()
+        Avatar.delete(ctx, accountId)
     }
 
     /** Ruangan terakhir yang dilihat: id akun, atau "dashboard" bila Kukuh

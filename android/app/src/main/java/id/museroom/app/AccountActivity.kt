@@ -86,6 +86,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     private var pendingDecision: String = ""
     private var pendingApprovalId: String = ""
     private var approvalWatcherStarted = false
+    private var avatarCaptureTries = 0
 
     private val sleepReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -326,6 +327,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     rememberUrl(url)
                     CookieManager.getInstance().flush()
                     startApprovalWatcher()
+                    captureAvatarSoon()
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -1014,6 +1016,46 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
      * expandable berisi detail + aksi langsung. Jenis yang sudah
      * "Selalu izinkan" ditekan otomatis dan dicatat.
      */
+    /**
+     * Tangkap avatar akun ini dari halaman Muse yang login di slot ini,
+     * supaya kartu dashboard dan pengalih akun menampilkan avatar Muse
+     * akun itu sendiri, bukan logo MuseRoom. Dicoba beberapa kali karena
+     * halaman SPA menggambar avatar sesudah muat awal. Avatar pilihan
+     * manual dari galeri tidak ditimpa tangkapan otomatis.
+     */
+    private fun captureAvatarSoon() {
+        if (avatarCaptureTries >= 4) return
+        if (getSharedPreferences("ui", MODE_PRIVATE)
+                .getBoolean("avatar-manual-$accountId", false)) return
+        avatarCaptureTries++
+        approvalHandler.postDelayed({ captureAvatar() }, 2500)
+    }
+
+    private fun captureAvatar() {
+        val wv = webView ?: return
+        if (!routeReady) return
+        wv.evaluateJavascript(Avatar.CAPTURE_JS) { result ->
+            val mode = result?.trim('"').orEmpty()
+            if (mode == "none" || mode == "busy") {
+                captureAvatarSoon()
+                return@evaluateJavascript
+            }
+            // Hasil canvas/fetch dibaca dari window.__mrAvatar.
+            approvalHandler.postDelayed({
+                wv.evaluateJavascript("window.__mrAvatar || ''") { raw ->
+                    val dataUrl = try {
+                        org.json.JSONTokener(raw ?: "\"\"").nextValue().toString()
+                    } catch (e: Exception) { "" }
+                    if (dataUrl.startsWith("data:image")) {
+                        io.execute { Avatar.saveDataUrl(this, accountId, dataUrl) }
+                    } else {
+                        captureAvatarSoon()
+                    }
+                }
+            }, 1200)
+        }
+    }
+
     private fun startApprovalWatcher() {
         if (approvalWatcherStarted) return
         approvalWatcherStarted = true

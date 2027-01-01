@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var container: LinearLayout
     private var query: String = ""
+    private var pendingAvatarAccountId: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -440,7 +441,7 @@ class MainActivity : Activity() {
     }
 
     private fun accountMenu(data: Store.Data, account: Account, isAwake: Boolean) {
-        val items = mutableListOf("Tes kecepatan", "Ganti jalur (proxy/VPN)", "Ganti nama")
+        val items = mutableListOf("Tes kecepatan", "Ganti jalur (proxy/VPN)", "Ganti avatar", "Ganti nama")
         if (isAwake) items += "Tidurkan"
         items += "Hapus akun"
         optionDialog(
@@ -450,10 +451,51 @@ class MainActivity : Activity() {
                 when (items[which]) {
                     "Tes kecepatan" -> speedTest(data, account, isAwake)
                     "Ganti jalur (proxy/VPN)" -> pickRoute(data, account)
+                    "Ganti avatar" -> pickAvatar(account)
                     "Ganti nama" -> renameAccount(data, account)
                     "Tidurkan" -> sleepAccount(account)
                     "Hapus akun" -> deleteAccount(data, account)
                 }
+        }
+    }
+
+    /**
+     * Avatar akun: otomatis tertangkap dari halaman Muse akun itu saat
+     * dibuka; menu ini cadangan manual dari galeri, atau kembali ke
+     * tangkapan otomatis. Pilihan manual tidak ditimpa tangkapan.
+     */
+    private fun pickAvatar(account: Account) {
+        val manual = getSharedPreferences("ui", MODE_PRIVATE)
+            .getBoolean("avatar-manual-${account.id}", false)
+        val opts = mutableListOf(
+            DialogOption("Pilih gambar dari galeri", "avatar akun ${account.name}"),
+            DialogOption(
+                "Tangkap otomatis dari akun",
+                if (manual) "matikan pilihan manual, tangkap saat akun dibuka"
+                else "sudah aktif, tertangkap saat akun dibuka",
+                selected = !manual
+            )
+        )
+        optionDialog(this, "Avatar ${account.name}", opts) { which ->
+            if (which == 1) {
+                getSharedPreferences("ui", MODE_PRIVATE).edit()
+                    .putBoolean("avatar-manual-${account.id}", false).apply()
+                Avatar.delete(this, account.id)
+                toast("Avatar ${account.name} akan tertangkap otomatis saat akun dibuka")
+                render()
+                return@optionDialog
+            }
+            pendingAvatarAccountId = account.id
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            }
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQ_PICK_AVATAR)
+            } catch (e: Exception) {
+                toast("Pemilih gambar tidak bisa dibuka di HP ini")
+            }
         }
     }
 
@@ -742,6 +784,26 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_AVATAR) {
+            if (resultCode != RESULT_OK) return
+            val uri: Uri = data?.data ?: return
+            val accountId = pendingAvatarAccountId
+            if (accountId.isBlank()) return
+            val bmp = try {
+                contentResolver.openInputStream(uri)?.use {
+                    android.graphics.BitmapFactory.decodeStream(it)
+                }
+            } catch (e: Exception) { null }
+            if (bmp == null || !Avatar.save(this, accountId, bmp)) {
+                toast("Gambar avatar tidak terbaca, coba gambar lain")
+                return
+            }
+            getSharedPreferences("ui", MODE_PRIVATE).edit()
+                .putBoolean("avatar-manual-$accountId", true).apply()
+            toast("Avatar akun diperbarui")
+            render()
+            return
+        }
         if (requestCode != REQ_IMPORT_VPN || resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
         val text = try {
@@ -1094,5 +1156,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_IMPORT_VPN = 77
+        private const val REQ_PICK_AVATAR = 78
     }
 }

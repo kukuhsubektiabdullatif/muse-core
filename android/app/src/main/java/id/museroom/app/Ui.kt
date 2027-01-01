@@ -208,12 +208,18 @@ fun sectionTitle(ctx: Context, text: String): TextView = TextView(ctx).apply {
     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
 }
 
-/** Avatar Muse bawaan aplikasi (ikon pintu MuseRoom) dengan ring warna per akun. */
+/**
+ * Avatar akun Muse itu sendiri (cache hasil tangkapan halamannya atau
+ * pilihan galeri) dengan ring warna per akun. Bila belum ada, fallback
+ * ikon pintu MuseRoom. seed = id akun.
+ */
 fun museAvatar(ctx: Context, seed: String, sizeDp: Int = 40): ImageView {
     val rings = listOf(Palette.ACCENT, Palette.OK, 0xFF6FA8DC.toInt(), 0xFFC58BD6.toInt(), Palette.DANGER)
     val ring = rings[Math.floorMod(seed.hashCode(), rings.size)]
     return ImageView(ctx).apply {
-        setImageResource(R.mipmap.ic_launcher)
+        val cached = Avatar.load(ctx, seed)
+        if (cached != null) setImageBitmap(cached)
+        else setImageResource(R.mipmap.ic_launcher)
         scaleType = ImageView.ScaleType.CENTER_CROP
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
