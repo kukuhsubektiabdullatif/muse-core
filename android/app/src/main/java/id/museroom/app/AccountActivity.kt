@@ -1542,4 +1542,11 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     }
 }
 
-// build ulang
+class Slot1Activity : AccountActivity(1)
+class Slot2Activity : AccountActivity(2)
+class Slot3Activity : AccountActivity(3)
+class Slot4Activity : AccountActivity(4)
+class Slot5Activity : AccountActivity(5)
+class Slot6Activity : AccountActivity(6)
+class Slot7Activity : AccountActivity(7)
+class Slot8Activity : AccountActivity(8)
