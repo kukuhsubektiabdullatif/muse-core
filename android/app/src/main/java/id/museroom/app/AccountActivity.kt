@@ -1,5 +1,6 @@
 package id.museroom.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
@@ -12,6 +13,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +25,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -40,9 +44,11 @@ import android.widget.RadioGroup
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -100,6 +106,11 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     // Mesin transisi notif selesai: bekerja dan selesai sama-sama harus
     // terkonfirmasi dua pemantauan berturut-turut (jeda 4 detik) supaya
     // pill status yang berkedip tidak jadi notif palsu/spam.
+    // Lampiran (tombol +) dan izin mikrofon/kamera halaman Muse.
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var cameraPhotoUri: Uri? = null
+    private var cameraPhotoFile: File? = null
+    private var pendingPermissionRequest: PermissionRequest? = null
     private var workingStreak = 0
     private var idleStreak = 0
     private var wasWorking = false
@@ -315,6 +326,97 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 override fun onProgressChanged(view: WebView, newProgress: Int) {
                     loadingBar?.progress = newProgress
                     loadingBar?.visibility = if (newProgress in 1..99) View.VISIBLE else View.INVISIBLE
+                }
+
+                // Tombol + / lampiran: tanpa ini ketukan + diam saja.
+                // Pemilih berkas mengikuti tipe & multi-pilih halaman;
+                // kamera ditawarkan bila halaman menerima gambar atau
+                // meminta capture. Batal mengembalikan null (tidak
+                // menggantung halaman).
+                override fun onShowFileChooser(
+                    webView: WebView,
+                    filePathCallback: ValueCallback<Array<Uri>>,
+                    fileChooserParams: FileChooserParams
+                ): Boolean {
+                    this@AccountActivity.filePathCallback?.onReceiveValue(null)
+                    this@AccountActivity.filePathCallback = filePathCallback
+                    cameraPhotoUri = null
+                    cameraPhotoFile = null
+                    return try {
+                        val content = fileChooserParams.createIntent().apply {
+                            if (fileChooserParams.mode ==
+                                FileChooserParams.MODE_OPEN_MULTIPLE) {
+                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            }
+                        }
+                        val accepts = fileChooserParams.acceptTypes
+                            .filter { it.isNotBlank() }
+                        val wantsImage = accepts.isEmpty() || accepts.any {
+                            it == "*/*" || it.startsWith("image/")
+                        }
+                        val initial = mutableListOf<Intent>()
+                        if (wantsImage || fileChooserParams.isCaptureEnabled) {
+                            cameraIntent()?.let { initial.add(it) }
+                        }
+                        val chooser = Intent.createChooser(content, "Pilih lampiran")
+                        if (initial.isNotEmpty()) {
+                            chooser.putExtra(
+                                Intent.EXTRA_INITIAL_INTENTS,
+                                initial.toTypedArray()
+                            )
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(chooser, REQ_FILE_CHOOSER)
+                        true
+                    } catch (e: Exception) {
+                        this@AccountActivity.filePathCallback = null
+                        filePathCallback.onReceiveValue(null)
+                        Toast.makeText(
+                            this@AccountActivity,
+                            "Pemilih berkas tidak tersedia di HP ini",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        false
+                    }
+                }
+
+                // Mikrofon/kamera halaman (getUserMedia): tanpa ini
+                // Muse menampilkan "Akses mikrofon diblokir". Izin
+                // Android diminta saat pertama dipakai; hanya sumber
+                // yang diminta halaman dan diizinkan yang diberikan.
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    runOnUiThread {
+                        val needed = mutableListOf<String>()
+                        for (res in request.resources) {
+                            val perm = when (res) {
+                                PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                                    Manifest.permission.RECORD_AUDIO
+                                PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                                    Manifest.permission.CAMERA
+                                else -> null
+                            }
+                            if (perm != null &&
+                                checkSelfPermission(perm) !=
+                                    PackageManager.PERMISSION_GRANTED) {
+                                needed.add(perm)
+                            }
+                        }
+                        if (needed.isEmpty()) {
+                            grantPagePermissions(request)
+                        } else {
+                            pendingPermissionRequest?.deny()
+                            pendingPermissionRequest = request
+                            requestPermissions(
+                                needed.toTypedArray(), REQ_MEDIA_PERMISSION
+                            )
+                        }
+                    }
+                }
+
+                override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                    if (pendingPermissionRequest === request) {
+                        pendingPermissionRequest = null
+                    }
                 }
 
                 // Link target=_blank / window.open (termasuk connect OAuth):
@@ -1371,6 +1473,8 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         const val ACTION_SLEEP = "id.museroom.app.SLEEP_ACCOUNT"
         const val ACTION_CLEAR_SESSION = "id.museroom.app.CLEAR_SESSION"
         const val ACTION_SPEED_TEST = "id.museroom.app.SPEED_TEST"
+        const val REQ_FILE_CHOOSER = 7101
+        const val REQ_MEDIA_PERMISSION = 7102
     }
 
     /** Unduhan http/https lewat DownloadManager (cookie+UA akun ini,
@@ -1465,6 +1569,100 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     "Unduhan gagal diambil dari halaman", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    /** Intent kamera untuk lampiran foto; berkas tujuan di cache
+     *  khusus (file_paths kamera/) lewat FileProvider. */
+    private fun cameraIntent(): Intent? {
+        return try {
+            val dir = File(cacheDir, "kamera").apply { mkdirs() }
+            val file = File(dir, "foto-${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", file
+            )
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (intent.resolveActivity(packageManager) == null) {
+                null
+            } else {
+                cameraPhotoFile = file
+                cameraPhotoUri = uri
+                intent
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_FILE_CHOOSER) return
+        val callback = filePathCallback
+        filePathCallback = null
+        if (callback == null) return
+        var results: Array<Uri>? = null
+        if (resultCode == Activity.RESULT_OK) {
+            val picked = mutableListOf<Uri>()
+            val clip = data?.clipData
+            if (clip != null) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i).uri?.let { picked.add(it) }
+                }
+            }
+            if (picked.isEmpty()) data?.data?.let { picked.add(it) }
+            if (picked.isEmpty()) {
+                // Hasil kamera: data biasanya kosong, foto ada di berkas
+                // tujuan yang disiapkan sebelum pemilih dibuka.
+                val f = cameraPhotoFile
+                val uri = cameraPhotoUri
+                if (f != null && uri != null && f.exists() && f.length() > 0) {
+                    picked.add(uri)
+                }
+            }
+            if (picked.isNotEmpty()) results = picked.toTypedArray()
+        }
+        callback.onReceiveValue(results)
+    }
+
+    /** Berikan hanya sumber yang izin Android-nya sudah diizinkan. */
+    private fun grantPagePermissions(request: PermissionRequest) {
+        val granted = request.resources.filter { res ->
+            when (res) {
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                    checkSelfPermission(Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                // Sumber lain (mis. MIDI/protected media) tidak diberikan.
+                else -> false
+            }
+        }
+        if (granted.isEmpty()) {
+            request.deny()
+            Toast.makeText(
+                this,
+                "Izin mikrofon/kamera belum diizinkan. Aktifkan di " +
+                    "Pengaturan HP > Aplikasi > MuseRoom > Izin.",
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            request.grant(granted.toTypedArray())
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_MEDIA_PERMISSION) return
+        val request = pendingPermissionRequest
+        pendingPermissionRequest = null
+        if (request != null) grantPagePermissions(request)
     }
 
     private fun notifyDownloadDone(name: String) {
