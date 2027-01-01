@@ -1092,6 +1092,12 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     val o = org.json.JSONObject(text)
                     val kind = o.optString("kind")
                     val status = o.optString("status")
+                    val img = o.optString("img")
+                    if (img.isNotBlank()) {
+                        val manual = getSharedPreferences("ui", MODE_PRIVATE)
+                            .getBoolean("avatar-manual-$accountId", false)
+                        if (!manual) io.execute { Avatar.saveDataUrl(this, accountId, img) }
+                    }
                     if (state.liveKind != "approval" &&
                         (state.liveKind != kind || state.liveStatus != status)
                     ) {
@@ -1143,11 +1149,9 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     }
                 }
             }
-            val manual = getSharedPreferences("ui", MODE_PRIVATE)
-                .getBoolean("avatar-manual-$accountId", false)
             val saveFrame = ++frameTick % 8 == 1
             io.execute {
-                if (varied && !manual) Avatar.save(this, accountId, crop)
+                // Avatar dari elemen video halaman (cara desktop), bukan crop.
                 if (saveFrame) {
                     try {
                         val small = android.graphics.Bitmap.createScaledBitmap(

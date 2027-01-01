@@ -61,14 +61,14 @@ object Avatar {
      */
     fun clearStaleOnce(ctx: Context) {
         val prefs = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
-        if (prefs.getInt("avatar-cache-version", 0) >= 2) return
+        if (prefs.getInt("avatar-cache-version", 0) >= 3) return
         ctx.filesDir.listFiles()?.forEach { f ->
             if (f.name.startsWith("avatar-") && f.name.endsWith(".png")) {
                 val id = f.name.removePrefix("avatar-").removeSuffix(".png")
                 if (!prefs.getBoolean("avatar-manual-$id", false)) f.delete()
             }
         }
-        prefs.edit().putInt("avatar-cache-version", 2).apply()
+        prefs.edit().putInt("avatar-cache-version", 3).apply()
     }
 
     fun delete(ctx: Context, accountId: String) {
@@ -76,23 +76,18 @@ object Avatar {
     }
 
     /**
-     * JS cermin avatar hidup Muse sebenarnya. Avatar Muse tampil sebagai
-     * elemen hidup di tengah atas chat (maskot berpose + nama + status
-     * "sedang bekerja/menanggapi/..."), bukan <img> statis kecil. JS ini:
-     * 1. mencari teks status dikenal di area atas halaman,
-     * 2. mencari elemen gambar/canvas/video maskot terdekat dari status itu
-     *    (persegi, cukup besar, di area atas) — ikon berkas/thumbnail di
-     *    badan chat ditolak karena jauh dari status dan kecil,
-     * 3. menggambar frame-nya ke canvas 256px.
-     * Hasil JSON di window.__mrLive: {kind, status, img}. kind "working"
-     * bila status menunjukkan Muse sedang mengerjakan, "" bila idle.
-     * Dipanggil berkala oleh pemantau akun bangun, jadi pose dashboard
-     * mengikuti pose di dalam dan statusnya sama.
+     * JS cermin avatar hidup, cara desktop MuseRoom (profile.rs):
+     * avatar Muse adalah elemen <video> melingkar (blob, berputar),
+     * frame-nya digambar ke canvas. Di sini frame yang sedang tampil
+     * diambil tiap pemantauan supaya pose dashboard mengikuti animasi
+     * di dalam (idle/bekerja), bukan crop tampilan yang menangkap pill
+     * nama. Status dibaca dari pill tengah atas saja.
+     * Hasil JSON: {kind, status, img(dataURL PNG 192px atau "")}.
      */
     val LIVE_JS = """
         (function(){
           var statusRe = /(sedang bekerja|sedang menanggapi|sedang memeriksa|memeriksa|sedang berpikir|sedang membuat|menggenerate|thinking|working|generating|responding|checking)/i;
-          var best = null, bestText = '', bestScore = -1;
+          var bestText = '', bestScore = -1;
           var nodes = document.querySelectorAll('div,span,p');
           for (var i = 0; i < nodes.length; i++) {
             var el = nodes[i];
@@ -102,13 +97,33 @@ object Avatar {
             var r = el.getBoundingClientRect();
             if (r.width === 0 || r.width > window.innerWidth * 0.75) continue;
             if (r.top < 0 || r.top > window.innerHeight * 0.28) continue;
-            var cx = r.left + r.width / 2;
-            var off = Math.abs(cx - window.innerWidth / 2);
+            var off = Math.abs(r.left + r.width / 2 - window.innerWidth / 2);
             if (off > window.innerWidth * 0.28) continue;
             var score = 100 - off / 4 - r.top / 8;
-            if (score > bestScore) { bestScore = score; best = r; bestText = t; }
+            if (score > bestScore) { bestScore = score; bestText = t; }
           }
-          return JSON.stringify({kind: best ? 'working' : '', status: bestText});
+          function isAvatarVideo(v) {
+            var r = v.getBoundingClientRect();
+            var cls = (v.className && v.className.toString()) || '';
+            if (r.width < 24 || r.width > 300) return false;
+            if (Math.abs(r.width - r.height) > 8) return false;
+            if (r.bottom < 0 || r.top > window.innerHeight * 0.6) return false;
+            return /rounded|circle|inherit|avatar/i.test(cls) || Math.abs(r.width - r.height) <= 2;
+          }
+          var videos = Array.from(document.querySelectorAll('video')).filter(isAvatarVideo);
+          videos.sort(function(a,b){ return b.getBoundingClientRect().width - a.getBoundingClientRect().width; });
+          var img = '';
+          for (var j = 0; j < videos.length && !img; j++) {
+            var v = videos[j];
+            if (v.readyState < 2 || !v.videoWidth) continue;
+            try {
+              var c = document.createElement('canvas');
+              c.width = 192; c.height = 192;
+              c.getContext('2d').drawImage(v, 0, 0, 192, 192);
+              img = c.toDataURL('image/png');
+            } catch (e) { img = ''; }
+          }
+          return JSON.stringify({kind: bestText ? 'working' : '', status: bestText, img: img, videos: videos.length});
         })()
     """.trimIndent()
 }
