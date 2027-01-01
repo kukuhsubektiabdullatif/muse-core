@@ -353,6 +353,14 @@ object Store {
         e.apply()
     }
 
+    // --- Notifikasi selesai kerja (prefs "ui", bawaan nyala) ---
+    fun doneNotifOn(ctx: Context): Boolean =
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("doneNotif", true)
+    fun setDoneNotif(ctx: Context, on: Boolean) {
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit()
+            .putBoolean("doneNotif", on).apply()
+    }
+
     fun sha256Hex(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }

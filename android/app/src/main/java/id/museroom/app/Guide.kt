@@ -87,9 +87,11 @@ object GuideContent {
             )
         ),
         GuideChapter(
-            "Notifikasi", "Notifikasi persetujuan",
+            "Notifikasi", "Notifikasi persetujuan dan selesai",
             "Akun yang bangun dan butuh persetujuan mengirim notif berisi detail " +
-                "tindakan. Akun tidur tidak memantau sampai dibangunkan.",
+                "tindakan. Akun bangun yang selesai bekerja juga mengirim notif " +
+                "atas namanya, ketuk untuk membuka chatnya; bisa dimatikan di " +
+                "Pengaturan. Akun tidur tidak memantau sampai dibangunkan.",
             listOf(
                 GuideStep("Notif muncul atas nama akunnya dengan ringkasan tindakan yang diminta.", "notif-1.jpg", "Notifikasi persetujuan"),
                 GuideStep("Perluas notif untuk detail total, lalu Izinkan, Selalu izinkan (jenis yang sama), atau Tolak langsung dari bar notifikasi tanpa membuka chat.", "notif-2.jpg", "Detail dan tombol keputusan"),
@@ -234,6 +236,29 @@ class AboutActivity : Activity() {
                 muted = true, size = 13f
             ))
         }
+        settings.addView(spacer(this, 14))
+        val doneRow = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val doneTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        doneTexts.addView(body(this, "Notifikasi selesai", size = 15f))
+        doneTexts.addView(body(
+            this,
+            "Akun bangun yang selesai bekerja mengirim notif atas namanya; " +
+                "ketuk untuk membuka chatnya. Tidak muncul saat chat akun " +
+                "itu sedang kamu buka.",
+            muted = true, size = 13f
+        ))
+        doneRow.addView(doneTexts)
+        doneRow.addView(android.widget.Switch(this).apply {
+            isChecked = Store.doneNotifOn(this@AboutActivity)
+            contentDescription = "Switch notifikasi selesai"
+            setOnCheckedChangeListener { _, checked ->
+                Store.setDoneNotif(this@AboutActivity, checked)
+            }
+        })
+        settings.addView(doneRow)
         container.addView(settings)
 
         val webViewVersion = WebViewCompat.getCurrentWebViewPackage(this)?.versionName

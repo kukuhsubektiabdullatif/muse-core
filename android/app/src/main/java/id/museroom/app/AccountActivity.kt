@@ -89,6 +89,13 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     private var pendingApprovalId: String = ""
     private var approvalWatcherStarted = false
     private var liveTick = 0
+    // Mesin transisi notif selesai: bekerja dan selesai sama-sama harus
+    // terkonfirmasi dua pemantauan berturut-turut (jeda 4 detik) supaya
+    // pill status yang berkedip tidak jadi notif palsu/spam.
+    private var workingStreak = 0
+    private var idleStreak = 0
+    private var wasWorking = false
+    private var lastDoneNotifAt = 0L
 
     private val sleepReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -1104,12 +1111,59 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                         state = state.copy(liveKind = kind, liveStatus = status)
                         persistState()
                     }
+                    trackDoneTransition(kind)
                 }
             } catch (e: Exception) {
                 // Halaman berubah struktur: dashboard pakai frame terakhir.
             }
         }
         if (foreground) captureFrameAndAvatar()
+    }
+
+    /**
+     * Notifikasi selesai kerja: hanya transisi nyata Sedang bekerja ->
+     * Siap/Bangun. Syarat presisi anti-palsu dan anti-spam:
+     * - "working" teramati >= 2 pemantauan berturut-turut dulu;
+     * - sesudahnya status kosong (idle) >= 2 pemantauan berturut-turut;
+     * - halaman masih Muse (pindah halaman bukan selesai);
+     * - tidak sedang menunggu persetujuan (itu bukan selesai);
+     * - chat akun ini tidak sedang dibuka di depan (pengguna melihat);
+     * - switch Notifikasi selesai di Pengaturan menyala;
+     * - jeda minimal 60 detik antar notif selesai akun ini.
+     * Akun tidur tidak memantau, jadi tidak ada notif dari akun tidur.
+     */
+    private fun trackDoneTransition(kind: String) {
+        val url = webView?.url.orEmpty()
+        if (!url.contains("muse.ai") && !url.contains("meta.ai")) {
+            idleStreak = 0
+            return
+        }
+        if (state.liveKind == "approval") {
+            idleStreak = 0
+            return
+        }
+        if (kind == "working") {
+            workingStreak++
+            idleStreak = 0
+            if (workingStreak >= 2) wasWorking = true
+            return
+        }
+        // kind kosong = pill status kerja tidak ada = idle/siap.
+        workingStreak = 0
+        if (!wasWorking) {
+            idleStreak = 0
+            return
+        }
+        idleStreak++
+        if (idleStreak < 2) return
+        wasWorking = false
+        idleStreak = 0
+        val now = System.currentTimeMillis()
+        if (foreground) return
+        if (!Store.doneNotifOn(this)) return
+        if (now - lastDoneNotifAt < 60_000) return
+        lastDoneNotifAt = now
+        Approvals.notifyDone(this, slot, accountId, accountName)
     }
 
     /**

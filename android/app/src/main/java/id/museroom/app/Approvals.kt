@@ -128,6 +128,61 @@ object Approvals {
         }
     }
 
+    /**
+     * Notif selesai kerja per akun: judul "<nama> selesai", ketuk membuka
+     * chat akun itu. Kanal sendiri per akun (bisa dimatikan terpisah dari
+     * kanal persetujuan di pengaturan Android), kepentingan biasa supaya
+     * tidak seberisik persetujuan. Satu id tetap per akun: notif selesai
+     * berikutnya menimpa yang lama, tidak menumpuk.
+     */
+    fun notifyDone(ctx: Context, slot: Int, accountId: String, accountName: String) {
+        val channel = "selesai-$accountId"
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(channel) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    channel,
+                    "Selesai $accountName",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Akun $accountName selesai bekerja"
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                }
+            )
+        }
+        val notifId = 12000 + Math.floorMod(accountId.hashCode(), 2000)
+        val openIntent = Intent(ctx, slotClass(slot)).apply {
+            putExtra(AccountActivity.EXTRA_ACCOUNT_ID, accountId)
+            putExtra(AccountActivity.EXTRA_ACCOUNT_NAME, accountName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
+        val openPi = PendingIntent.getActivity(
+            ctx, notifId, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(ctx, channel)
+        } else {
+            @Suppress("DEPRECATION") Notification.Builder(ctx)
+        }
+        try {
+            nm.notify(
+                notifId,
+                builder
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle("$accountName selesai")
+                    .setContentText("Ketuk untuk membuka chat $accountName.")
+                    .setSubText(accountName)
+                    .setContentIntent(openPi)
+                    .setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .build()
+            )
+        } catch (e: SecurityException) {
+            // Izin notifikasi belum diberikan; hasil tetap menunggu di chat.
+        }
+    }
+
     fun notifyDecisionDone(
         ctx: Context, accountId: String, accountName: String,
         approvalId: String, decisionLabel: String
