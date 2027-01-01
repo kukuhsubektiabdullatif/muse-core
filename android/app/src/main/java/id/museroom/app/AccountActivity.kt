@@ -2,6 +2,10 @@ package id.museroom.app
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DownloadManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.ContentValues
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
@@ -12,7 +16,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Message
+import android.os.Environment
 import android.os.Process
+import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +29,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebStorage
+import android.webkit.JavascriptInterface
+import android.webkit.URLUtil
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -275,7 +283,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
 
         loadingBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
-            visibility = View.GONE
+            visibility = View.INVISIBLE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3))
         }
         root.addView(loadingBar)
@@ -299,10 +307,14 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
+            addJavascriptInterface(DownloadBridge(), "MuseRoomDownload")
+            setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                handleDownload(url, userAgent, contentDisposition, mimeType)
+            }
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, newProgress: Int) {
                     loadingBar?.progress = newProgress
-                    loadingBar?.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                    loadingBar?.visibility = if (newProgress in 1..99) View.VISIBLE else View.INVISIBLE
                 }
 
                 // Link target=_blank / window.open (termasuk connect OAuth):
@@ -335,13 +347,14 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 ): Boolean = handleLink(request.url)
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    loadingBar?.visibility = View.GONE
+                    loadingBar?.visibility = View.INVISIBLE
                     placeholder?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction {
                         placeholder?.visibility = View.GONE
                     }?.start()
                     rememberUrl(url)
                     CookieManager.getInstance().flush()
                     startApprovalWatcher()
+                    injectPageFixes(view)
                     pollLive()
                 }
 
@@ -1359,13 +1372,172 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         const val ACTION_CLEAR_SESSION = "id.museroom.app.CLEAR_SESSION"
         const val ACTION_SPEED_TEST = "id.museroom.app.SPEED_TEST"
     }
-}
 
-class Slot1Activity : AccountActivity(1)
-class Slot2Activity : AccountActivity(2)
-class Slot3Activity : AccountActivity(3)
-class Slot4Activity : AccountActivity(4)
-class Slot5Activity : AccountActivity(5)
-class Slot6Activity : AccountActivity(6)
-class Slot7Activity : AccountActivity(7)
-class Slot8Activity : AccountActivity(8)
+    /** Unduhan http/https lewat DownloadManager (cookie+UA akun ini,
+     *  tersimpan di folder Downloads, notif selesai dari sistem);
+     *  blob:/data: diambil dari konteks halaman lalu disimpan bridge. */
+    private fun handleDownload(url: String, ua: String?, cd: String?, mime: String?) {
+        try {
+            if (url.startsWith("blob:") || url.startsWith("data:")) {
+                val name = URLUtil.guessFileName(url, cd, mime)
+                webView?.evaluateJavascript(blobFetchJs(url, name, mime ?: ""), null)
+                Toast.makeText(this, "Mengunduh $name…", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val name = URLUtil.guessFileName(url, cd, mime)
+            val req = DownloadManager.Request(Uri.parse(url)).apply {
+                setMimeType(mime)
+                addRequestHeader("User-Agent", ua ?: webView?.settings?.userAgentString ?: "")
+                CookieManager.getInstance().getCookie(url)?.let {
+                    addRequestHeader("Cookie", it)
+                }
+                setTitle(name)
+                setDescription("Unduhan MuseRoom")
+                setNotificationVisibility(
+                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+            }
+            (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+            Toast.makeText(this, "Mengunduh $name…", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Unduhan gagal dimulai", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun blobFetchJs(url: String, name: String, mime: String): String {
+        val u = JSONObject.quote(url); val n = JSONObject.quote(name)
+        val m = JSONObject.quote(mime)
+        return """
+        (function(){fetch($u).then(function(r){return r.blob();}).then(function(b){
+          var rd=new FileReader();rd.onloadend=function(){
+            var s=String(rd.result);var i=s.indexOf(',');
+            MuseRoomDownload.save($n, b.type||$m, i>=0?s.substring(i+1):'');
+          };rd.readAsDataURL(b);
+        }).catch(function(e){MuseRoomDownload.fail(String(e));});})()
+        """.trimIndent()
+    }
+
+    inner class DownloadBridge {
+        @JavascriptInterface
+        fun save(name: String, mime: String, base64: String) {
+            io.execute {
+                try {
+                    val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+                    val safe = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                        .ifBlank { "unduhan-museroom" }
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        val values = ContentValues().apply {
+                            put(MediaStore.Downloads.DISPLAY_NAME, safe)
+                            put(MediaStore.Downloads.MIME_TYPE,
+                                mime.ifBlank { "application/octet-stream" })
+                            put(MediaStore.Downloads.IS_PENDING, 1)
+                        }
+                        val uri = contentResolver.insert(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                            ?: throw IllegalStateException("insert gagal")
+                        contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
+                        contentResolver.update(uri, values, null, null)
+                    } else {
+                        val dir = Environment.getExternalStoragePublicDirectory(
+                            Environment.DIRECTORY_DOWNLOADS)
+                        dir.mkdirs()
+                        java.io.File(dir, safe).writeBytes(bytes)
+                    }
+                    runOnUiThread {
+                        Toast.makeText(this@AccountActivity,
+                            "Tersimpan di Downloads: $safe", Toast.LENGTH_LONG).show()
+                        notifyDownloadDone(safe)
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        Toast.makeText(this@AccountActivity,
+                            "Unduhan gagal disimpan", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun fail(msg: String) {
+            runOnUiThread {
+                Toast.makeText(this@AccountActivity,
+                    "Unduhan gagal diambil dari halaman", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun notifyDownloadDone(name: String) {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(NotificationChannel(
+                    "unduhan", "Unduhan MuseRoom", NotificationManager.IMPORTANCE_DEFAULT))
+            }
+            val n = android.app.Notification.Builder(this, "unduhan")
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Unduhan selesai")
+                .setContentText(name)
+                .setAutoCancel(true)
+                .build()
+            nm.notify((System.currentTimeMillis() % 100000).toInt(), n)
+        } catch (e: Exception) { }
+    }
+
+    /**
+     * Perbaikan halaman: (1) Enter di kotak chat = baris baru, kirim
+     * hanya tombol kirim (perilaku HP, bukan desktop); (2) klik tautan
+     * unduh blob/data (ekspor Markdown/PDF, file chat) ditangkap dan
+     * disimpan lewat bridge, karena WebView tidak mengunduhnya sendiri.
+     */
+    private fun injectPageFixes(wv: WebView) {
+        val js = """
+        (function(){
+          if (window.__mrFix) return; window.__mrFix = 1;
+          document.addEventListener('keydown', function(e){
+            if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+            var el = e.target;
+            var tag = (el && el.tagName) || '';
+            var editable = tag === 'TEXTAREA' ||
+              (el && el.isContentEditable);
+            if (!editable) return;
+            var hint = ((el.getAttribute && (el.getAttribute('placeholder') ||
+              el.getAttribute('aria-label') || '')) + ' ' +
+              (el.className || '')).toLowerCase();
+            var composer = tag === 'TEXTAREA' ||
+              /pesan|message|chat|composer|prompt/.test(hint) ||
+              el.closest('form') !== null;
+            if (!composer) return;
+            e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+            if (tag === 'TEXTAREA') {
+              var s = el.selectionStart, en = el.selectionEnd;
+              el.setRangeText('\n', s, en, 'end');
+              el.dispatchEvent(new Event('input', {bubbles:true}));
+            } else {
+              document.execCommand('insertText', false, '\n');
+            }
+          }, true);
+          document.addEventListener('click', function(e){
+            var a = e.target && e.target.closest ? e.target.closest('a') : null;
+            if (!a) return;
+            var href = a.getAttribute('href') || '';
+            var dl = a.hasAttribute('download');
+            if (!dl && href.indexOf('blob:') !== 0 && href.indexOf('data:') !== 0) return;
+            if (href.indexOf('http') === 0 && !dl) return;
+            e.preventDefault(); e.stopPropagation();
+            var name = a.getAttribute('download') || 'unduhan-museroom';
+            fetch(href).then(function(r){return r.blob();}).then(function(b){
+              var rd = new FileReader();
+              rd.onloadend = function(){
+                var s = String(rd.result); var i = s.indexOf(',');
+                MuseRoomDownload.save(name, b.type || '',
+                  i >= 0 ? s.substring(i+1) : '');
+              };
+              rd.readAsDataURL(b);
+            }).catch(function(err){ MuseRoomDownload.fail(String(err)); });
+          }, true);
+        })()
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+    }
+}

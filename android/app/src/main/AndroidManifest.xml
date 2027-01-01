@@ -41,6 +41,7 @@
             android:taskAffinity="id.museroom.app.slot1"
             android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MuseRoom" />
         <activity
             android:name=".Slot2Activity"
@@ -50,6 +51,7 @@
             android:taskAffinity="id.museroom.app.slot2"
             android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MuseRoom" />
         <activity
             android:name=".Slot3Activity"
@@ -59,6 +61,7 @@
             android:taskAffinity="id.museroom.app.slot3"
             android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MuseRoom" />
         <activity
             android:name=".Slot4Activity"
@@ -68,6 +71,7 @@
             android:taskAffinity="id.museroom.app.slot4"
             android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MuseRoom" />
         <activity
             android:name=".Slot5Activity"
@@ -77,6 +81,7 @@
             android:taskAffinity="id.museroom.app.slot5"
             android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MuseRoom" />
         <activity
             android:name=".Slot6Activity"
@@ -86,6 +91,7 @@
             android:taskAffinity="id.museroom.app.slot6"
             android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MuseRoom" />
         <activity
             android:name=".Slot7Activity"
@@ -95,6 +101,7 @@
             android:taskAffinity="id.museroom.app.slot7"
             android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MuseRoom" />
         <activity
             android:name=".Slot8Activity"
@@ -104,6 +111,7 @@
             android:taskAffinity="id.museroom.app.slot8"
             android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MuseRoom" />
 
         <activity
