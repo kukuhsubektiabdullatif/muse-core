@@ -80,3 +80,87 @@ val decodeExactIcon by tasks.registering {
     }
 }
 tasks.named("preBuild") { dependsOn(decodeExactIcon) }
+
+// Bailian staging wireproxy (lihat BAILIAN-WIREPROXY.md): dibangun dari
+// sumber terpin commit di CI, smoke proxy lokal dulu, lalu cross-build
+// Android ke jniLibs. Tanpa Go/git di mesin lokal, tugas dilewati dengan
+// peringatan dan APK tetap jadi (jalur VPN menampilkan pesan komponen
+// tidak ada, jalur proxy/tanpa-proxy tidak terpengaruh).
+val buildWireproxy by tasks.registering {
+    val arm64Out = file("src/main/jniLibs/arm64-v8a/libwireproxy.so")
+    val x64Out = file("src/main/jniLibs/x86_64/libwireproxy.so")
+    outputs.files(arm64Out, x64Out)
+    doLast {
+        fun run(vararg cmd: String, dir: java.io.File? = null, env: Map<String, String> = emptyMap()): Int {
+            val pb = ProcessBuilder(*cmd).redirectErrorStream(true)
+            if (dir != null) pb.directory(dir)
+            pb.environment().putAll(env)
+            val proc = pb.start()
+            proc.inputStream.bufferedReader().forEachLine { println(it) }
+            return proc.waitFor()
+        }
+        if (run("go", "version") != 0 || run("git", "--version") != 0) {
+            println("PERINGATAN: Go/git tidak ada, libwireproxy.so tidak dibangun.")
+            return@doLast
+        }
+        val src = java.io.File("/tmp/wireproxy-museroom")
+        if (!src.exists()) {
+            check(run("git", "clone", "https://github.com/windtf/wireproxy.git", src.absolutePath) == 0) {
+                "clone wireproxy gagal"
+            }
+        }
+        check(run("git", "checkout", "e00074911d2e8b23bac6b74703fa1a2b522cff2b", dir = src) == 0) {
+            "checkout wireproxy terpin gagal"
+        }
+        // Smoke linux/amd64: proses hidup dan proxy HTTP lokal mendengar.
+        check(run("go", "build", "-trimpath", "-o", "/tmp/wireproxy-linux", "./cmd/wireproxy",
+            dir = src, env = mapOf("CGO_ENABLED" to "0")) == 0) { "build smoke wireproxy gagal" }
+        val smokeConf = java.io.File("/tmp/wireproxy-smoke.conf")
+        smokeConf.writeText(
+            """
+            [Interface]
+            PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+            Address = 10.200.200.2/32
+            DNS = 1.1.1.1
+            [Peer]
+            PublicKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+            AllowedIPs = 0.0.0.0/0
+            Endpoint = 127.0.0.1:51820
+            PersistentKeepalive = 25
+            [http]
+            BindAddress = 127.0.0.1:25345
+            """.trimIndent()
+        )
+        val smoke = ProcessBuilder("/tmp/wireproxy-linux", "-c", smokeConf.absolutePath)
+            .redirectErrorStream(true).start()
+        try {
+            var listening = false
+            repeat(50) {
+                if (!listening) {
+                    try {
+                        java.net.Socket("127.0.0.1", 25345).use { listening = true }
+                    } catch (e: Exception) {
+                        Thread.sleep(200)
+                    }
+                }
+            }
+            check(listening && smoke.isAlive) { "smoke wireproxy: proxy lokal tidak mendengar" }
+            println("smoke wireproxy OK: proxy HTTP lokal mendengar di 127.0.0.1:25345")
+        } finally {
+            smoke.destroy()
+        }
+        arm64Out.parentFile.mkdirs(); x64Out.parentFile.mkdirs()
+        check(run("go", "build", "-trimpath", "-ldflags", "-s -w", "-o", arm64Out.absolutePath,
+            "./cmd/wireproxy", dir = src,
+            env = mapOf("CGO_ENABLED" to "0", "GOOS" to "android", "GOARCH" to "arm64")) == 0) {
+            "cross-build wireproxy arm64 gagal"
+        }
+        check(run("go", "build", "-trimpath", "-ldflags", "-s -w", "-o", x64Out.absolutePath,
+            "./cmd/wireproxy", dir = src,
+            env = mapOf("CGO_ENABLED" to "0", "GOOS" to "android", "GOARCH" to "amd64")) == 0) {
+            "cross-build wireproxy x86_64 gagal"
+        }
+        println("libwireproxy.so arm64=${arm64Out.length()} byte x86_64=${x64Out.length()} byte")
+    }
+}
+tasks.named("preBuild") { dependsOn(buildWireproxy) }
