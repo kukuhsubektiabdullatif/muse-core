@@ -115,24 +115,44 @@ val buildWireproxy by tasks.registering {
         // Smoke linux/amd64: proses hidup dan proxy HTTP lokal mendengar.
         check(run("go", "build", "-trimpath", "-o", "/tmp/wireproxy-linux", "./cmd/wireproxy",
             dir = src, env = mapOf("CGO_ENABLED" to "0")) == 0) { "build smoke wireproxy gagal" }
+        // Kunci smoke sungguhan (X25519) digenerate Go, bukan kunci nol
+        // yang ditolak WireGuard. Hanya untuk smoke CI, bukan rahasia.
+        val keygen = java.io.File("/tmp/wireproxy-keygen.go")
+        keygen.writeText(
+            "package main\n" +
+            "import (\"crypto/ecdh\"; \"crypto/rand\"; \"encoding/base64\"; \"fmt\")\n" +
+            "func main() {\n" +
+            "  for i := 0; i < 2; i++ {\n" +
+            "    k, _ := ecdh.X25519().GenerateKey(rand.Reader)\n" +
+            "    fmt.Println(base64.StdEncoding.EncodeToString(k.Bytes()))\n" +
+            "    fmt.Println(base64.StdEncoding.EncodeToString(k.PublicKey().Bytes()))\n" +
+            "  }\n" +
+            "}\n"
+        )
+        val keyProc = ProcessBuilder("go", "run", keygen.absolutePath)
+            .redirectErrorStream(true).start()
+        val keys = keyProc.inputStream.bufferedReader().readLines()
+            .map { it.trim() }.filter { it.length in 42..44 }
+        check(keyProc.waitFor() == 0 && keys.size >= 3) { "generate kunci smoke gagal" }
         val smokeConf = java.io.File("/tmp/wireproxy-smoke.conf")
         smokeConf.writeText(
-            """
-            [Interface]
-            PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-            Address = 10.200.200.2/32
-            DNS = 1.1.1.1
-            [Peer]
-            PublicKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-            AllowedIPs = 0.0.0.0/0
-            Endpoint = 127.0.0.1:51820
-            PersistentKeepalive = 25
-            [http]
-            BindAddress = 127.0.0.1:25345
-            """.trimIndent()
+            "[Interface]\n" +
+            "PrivateKey = " + keys[0] + "\n" +
+            "Address = 10.200.200.2/32\n" +
+            "DNS = 1.1.1.1\n" +
+            "[Peer]\n" +
+            "PublicKey = " + keys[3] + "\n" +
+            "AllowedIPs = 0.0.0.0/0\n" +
+            "Endpoint = 127.0.0.1:51820\n" +
+            "PersistentKeepalive = 25\n" +
+            "[http]\n" +
+            "BindAddress = 127.0.0.1:25345\n"
         )
+        val smokeLog = java.io.File("/tmp/wireproxy-smoke.log")
         val smoke = ProcessBuilder("/tmp/wireproxy-linux", "-c", smokeConf.absolutePath)
-            .redirectErrorStream(true).start()
+            .redirectErrorStream(true)
+            .redirectOutput(smokeLog)
+            .start()
         try {
             var listening = false
             repeat(50) {
@@ -143,6 +163,9 @@ val buildWireproxy by tasks.registering {
                         Thread.sleep(200)
                     }
                 }
+            }
+            if (!listening || !smoke.isAlive) {
+                println("log smoke wireproxy:\n" + smokeLog.readText().take(2000))
             }
             check(listening && smoke.isAlive) { "smoke wireproxy: proxy lokal tidak mendengar" }
             println("smoke wireproxy OK: proxy HTTP lokal mendengar di 127.0.0.1:25345")
