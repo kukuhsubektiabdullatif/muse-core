@@ -45,6 +45,7 @@ android {
 
 dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.core:core:1.13.1")
 }
 
 // Ikon pintu persis potongan logo final Kukuh disimpan sebagai base64 teks

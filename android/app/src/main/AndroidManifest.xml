@@ -105,5 +105,55 @@
             android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.MuseRoom" />
+
+        <activity
+            android:name=".GuideActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="id.museroom.app.main"
+            android:theme="@style/Theme.MuseRoom" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="id.museroom.app.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <receiver
+            android:name=".Slot1ApprovalReceiver"
+            android:process=":slot1"
+            android:exported="false" />
+        <receiver
+            android:name=".Slot2ApprovalReceiver"
+            android:process=":slot2"
+            android:exported="false" />
+        <receiver
+            android:name=".Slot3ApprovalReceiver"
+            android:process=":slot3"
+            android:exported="false" />
+        <receiver
+            android:name=".Slot4ApprovalReceiver"
+            android:process=":slot4"
+            android:exported="false" />
+        <receiver
+            android:name=".Slot5ApprovalReceiver"
+            android:process=":slot5"
+            android:exported="false" />
+        <receiver
+            android:name=".Slot6ApprovalReceiver"
+            android:process=":slot6"
+            android:exported="false" />
+        <receiver
+            android:name=".Slot7ApprovalReceiver"
+            android:process=":slot7"
+            android:exported="false" />
+        <receiver
+            android:name=".Slot8ApprovalReceiver"
+            android:process=":slot8"
+            android:exported="false" />
     </application>
 </manifest>

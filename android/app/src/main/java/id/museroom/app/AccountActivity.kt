@@ -81,6 +81,11 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     private var loadingBar: ProgressBar? = null
     @Volatile private var foreground = false
     private val io = Executors.newSingleThreadExecutor()
+    private val approvalHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val seenApprovals = mutableSetOf<String>()
+    private var pendingDecision: String = ""
+    private var pendingApprovalId: String = ""
+    private var approvalWatcherStarted = false
 
     private val sleepReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -123,6 +128,9 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         Palette.init(this)
         accountId = intent.getStringExtra(EXTRA_ACCOUNT_ID).orEmpty()
         accountName = intent.getStringExtra(EXTRA_ACCOUNT_NAME).orEmpty()
+        pendingDecision = intent.getStringExtra(Approvals.EXTRA_DECISION).orEmpty()
+        pendingApprovalId = intent.getStringExtra(Approvals.EXTRA_APPROVAL_ID).orEmpty()
+        Approvals.liveInstances[slot] = this
 
         // Wajib sebelum WebView/CookieManager apa pun di proses ini.
         try {
@@ -317,6 +325,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     loadingBar?.visibility = View.GONE
                     rememberUrl(url)
                     CookieManager.getInstance().flush()
+                    startApprovalWatcher()
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -554,7 +563,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     }
 
     private fun chatMenu() {
-        val items = arrayOf("Ganti jalur (proxy/VPN)", "Pasang MCP")
+        val items = arrayOf("Ganti jalur (proxy/VPN)", "Pasang MCP", "Log persetujuan")
         optionDialog(
             this, accountName.ifBlank { "Chat" },
             items.map { DialogOption(it) }
@@ -562,6 +571,11 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 when (items[which]) {
                     "Ganti jalur (proxy/VPN)" -> pickRouteInChat()
                     "Pasang MCP" -> mcpDialog()
+                    "Log persetujuan" -> AlertDialog.Builder(this)
+                        .setTitle("Log persetujuan")
+                        .setMessage(Approvals.decisionLog(this))
+                        .setPositiveButton("Tutup", null)
+                        .show()
                 }
         }
     }
@@ -952,11 +966,14 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     override fun onPause() {
         foreground = false
         persistAll()
-        webView?.onPause()
+        // WebView tidak di-pause penuh: pemantau persetujuan harus tetap
+        // hidup saat akun bangun di latar supaya notif bisa muncul.
         super.onPause()
     }
 
     override fun onDestroy() {
+        if (Approvals.liveInstances[slot] === this) Approvals.liveInstances.remove(slot)
+        approvalHandler.removeCallbacksAndMessages(null)
         state = state.copy(awake = false)
         persistAll()
         try { unregisterReceiver(sleepReceiver) } catch (e: Exception) { }
@@ -987,6 +1004,135 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     override fun onBackPressed() {
         val wv = webView
         if (wv != null && wv.canGoBack()) wv.goBack() else goHome()
+    }
+
+
+    /**
+     * Pemantau kartu persetujuan Muse di halaman akun yang bangun.
+     * Deteksi DOM: tombol Izinkan/Selalu izinkan/Tolak yang terlihat,
+     * detail dari teks kartu di sekitarnya. Kartu baru -> notif
+     * expandable berisi detail + aksi langsung. Jenis yang sudah
+     * "Selalu izinkan" ditekan otomatis dan dicatat.
+     */
+    private fun startApprovalWatcher() {
+        if (approvalWatcherStarted) return
+        approvalWatcherStarted = true
+        val tick = object : Runnable {
+            override fun run() {
+                pollApprovals()
+                approvalHandler.postDelayed(this, 4000)
+            }
+        }
+        approvalHandler.postDelayed(tick, 1500)
+    }
+
+    private fun pollApprovals() {
+        val wv = webView ?: return
+        if (!routeReady) return
+        val js = """
+            (function(){
+              var labels = /^(izinkan|selalu izinkan|allow|always allow|setuju|approve|tolak|deny|reject)$/i;
+              var btns = Array.prototype.slice.call(document.querySelectorAll('button,[role="button"]'));
+              var hits = btns.filter(function(b){
+                var t = (b.innerText || b.textContent || '').trim();
+                var r = b.getBoundingClientRect();
+                return labels.test(t) && r.width > 0 && r.height > 0;
+              });
+              if (!hits.length) return JSON.stringify([]);
+              var cards = [];
+              hits.forEach(function(b){
+                var el = b;
+                for (var i = 0; i < 8 && el.parentElement; i++) {
+                  el = el.parentElement;
+                  var txt = (el.innerText || '').trim();
+                  if (txt.length > 40 && txt.length < 4000) break;
+                }
+                var detail = (el.innerText || '').trim().replace(/\n{3,}/g, '\n\n');
+                var id = 'mr' + Math.abs(detail.split('').reduce(function(a,c){return ((a<<5)-a+c.charCodeAt(0))|0;},0));
+                el.setAttribute('data-museroom-approval', id);
+                if (!cards.some(function(c){ return c.id === id; })) {
+                  cards.push({id: id, detail: detail.slice(0, 3000)});
+                }
+              });
+              return JSON.stringify(cards);
+            })()
+        """.trimIndent()
+        wv.evaluateJavascript(js) { result ->
+            try {
+                val raw = org.json.JSONArray(
+                    org.json.JSONTokener(result ?: "[]").nextValue().toString()
+                )
+                for (i in 0 until raw.length()) {
+                    val card = raw.getJSONObject(i)
+                    val id = card.optString("id")
+                    val detail = card.optString("detail")
+                    if (id.isBlank() || detail.isBlank()) continue
+                    val title = detail.lineSequence().firstOrNull { it.isNotBlank() }
+                        ?.take(80) ?: "Persetujuan"
+                    val kind = title.lowercase()
+                        .replace(Regex("[^a-z0-9 ]"), "").trim().take(60)
+                        .ifBlank { "persetujuan" }
+                    if (pendingDecision.isNotBlank() &&
+                        (pendingApprovalId.isBlank() || pendingApprovalId == id)
+                    ) {
+                        val decision = pendingDecision
+                        pendingDecision = ""
+                        pendingApprovalId = ""
+                        seenApprovals.add(id)
+                        applyApprovalDecision(id, decision) { }
+                        continue
+                    }
+                    if (id in seenApprovals) continue
+                    seenApprovals.add(id)
+                    if (Approvals.alwaysAllowed(this, accountId, kind)) {
+                        Approvals.logDecision(
+                            this, accountName,
+                            "Diizinkan otomatis (selalu izinkan)", kind, detail
+                        )
+                        applyApprovalDecision(id, Approvals.DECIDE_ALLOW) { }
+                    } else {
+                        Approvals.notifyApproval(
+                            this, slot, accountId, accountName, id, kind, title, detail
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                // Halaman berubah struktur: deteksi diam, kartu tetap di chat.
+            }
+        }
+    }
+
+    /** Tekan tombol persetujuan di halaman sesuai keputusan dari notif. */
+    fun applyApprovalDecision(approvalId: String, decision: String, done: (Boolean) -> Unit) {
+        val wv = webView
+        if (wv == null || !routeReady) { done(false); return }
+        val wanted = when (decision) {
+            Approvals.DECIDE_ALWAYS -> listOf("selalu izinkan", "always allow", "izinkan", "allow")
+            Approvals.DECIDE_ALLOW -> listOf("izinkan", "allow", "setuju", "approve")
+            else -> listOf("tolak", "deny", "reject")
+        }
+        val wantedJson = org.json.JSONArray(wanted).toString()
+        val js = """
+            (function(){
+              var wanted = $wantedJson;
+              var card = document.querySelector('[data-museroom-approval="$approvalId"]') || document;
+              var btns = Array.prototype.slice.call(card.querySelectorAll('button,[role="button"]'));
+              for (var w = 0; w < wanted.length; w++) {
+                for (var i = 0; i < btns.length; i++) {
+                  var t = (btns[i].innerText || btns[i].textContent || '').trim().toLowerCase();
+                  if (t === wanted[w]) { btns[i].click(); return 'ok:' + t; }
+                }
+              }
+              return 'tidak-ada';
+            })()
+        """.trimIndent()
+        runOnUiThread {
+            wv.evaluateJavascript(js) { result ->
+                val ok = result?.contains("ok:") == true
+                if (ok) seenApprovals.remove(approvalId)
+                done(ok)
+            }
+        }
     }
 
     companion object {

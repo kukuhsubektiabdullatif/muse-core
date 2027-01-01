@@ -64,7 +64,7 @@ class MainActivity : Activity() {
             val frame = android.widget.FrameLayout(this)
             frame.addView(scroll)
             lateinit var splash: android.view.View
-            splash = splashOverlay(this) { frame.removeView(splash) }
+            splash = logoSplashOverlay(this) { frame.removeView(splash) }
             frame.addView(splash)
             setContentView(frame)
         } else {
@@ -129,10 +129,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
+        head.addView(logoMark(this, 46))
         headText.addView(title(this, "Ruanganmu", 30f))
         headText.addView(body(this, "MuseRoom · satu akun satu ruangan, jalurnya sendiri.", muted = true, size = 13f))
+        (headText.layoutParams as LinearLayout.LayoutParams).leftMargin = dp(10)
         head.addView(headText)
-        head.addView(iconButton(this, "◐", "Tema Terang/Gelap/Ikut HP") { pickTheme() })
+        head.addView(themeSwitch())
         head.addView(iconButton(this, "ⓘ", "Tentang dan bantuan") { showInfo() }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -155,6 +157,14 @@ class MainActivity : Activity() {
                 .apply { leftMargin = dp(8) }
         })
         container.addView(addRow)
+        container.addView(spacer(this, 10))
+        container.addView(ghostButton(this, "📖  Panduan") {
+            startActivity(Intent(this, GuideActivity::class.java))
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        })
         container.addView(spacer(this, 14))
 
         if (data.accounts.size + data.groups.size > 4) {
@@ -194,7 +204,9 @@ class MainActivity : Activity() {
         container.addView(spacer(this, 8))
         if (data.accounts.isEmpty()) {
             val c = card(this)
-            c.addView(mascot(this, 130))
+            c.addView(logoLockup(this, 72).apply {
+                (layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL
+            })
             c.addView(title(this, "Mulai dari sini", 18f))
             c.addView(spacer(this, 6))
             c.addView(body(
@@ -978,20 +990,23 @@ class MainActivity : Activity() {
     private fun toast(text: String) =
         Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
-    /** Pilihan tema Terang/Gelap/Ikut HP; beranda digambar ulang. */
-    private fun pickTheme() {
-        val modes = listOf("light" to "Terang", "dark" to "Gelap", "system" to "Ikut HP")
-        val current = Palette.mode(this)
-        optionDialog(this, "Tema MuseRoom", modes.map { (mode, label) ->
-            DialogOption(label, when (mode) {
-                "light" -> "Lembut seperti referensi"
-                "dark" -> "Graphite-brass untuk malam"
-                else -> "Mengikuti tema HP"
-            }, selected = mode == current)
-        }) { which ->
-            Palette.setMode(this, modes[which].first)
-            recreate()
+    /** Switch tema Terang/Gelap sekali ketuk, tanpa popup. */
+    private fun themeSwitch(): LinearLayout {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
+        wrap.addView(body(this, if (Palette.light) "☀" else "☾", size = 16f))
+        val sw = android.widget.Switch(this).apply {
+            isChecked = Palette.light
+            contentDescription = "Switch tema Terang/Gelap"
+            setOnCheckedChangeListener { _, checked ->
+                Palette.setMode(this@MainActivity, if (checked) "light" else "dark")
+                recreate()
+            }
+        }
+        wrap.addView(sw)
+        return wrap
     }
 
     /**
