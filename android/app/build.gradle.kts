@@ -16,17 +16,34 @@ android {
         // Android 9+: WebView.setDataDirectorySuffix per proses akun.
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-bukti"
+        // versionCode naik tiap build CI (workflow mengisi VERSION_CODE
+        // dari nomor run), supaya update selalu menimpa versi sebelumnya.
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("VERSION_NAME") ?: "1.0.0"
+    }
+
+    // Kunci rilis tetap dari GitHub Secrets (tidak pernah di-commit).
+    // Tanpa env ini build release tidak tertandatangani kunci tetap.
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS") ?: "museroom"
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
-            // Tahap uji bukti: APK debug supaya bisa langsung dipasang sideload.
-            // Rilis resmi nanti memakai keystore Kukuh lewat GitHub Secrets.
+            // Build debug hanya untuk uji lokal, bukan untuk dibagikan:
+            // tanda tangannya berubah tiap mesin CI.
         }
     }
     packaging {
