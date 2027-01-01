@@ -101,7 +101,7 @@ class MainActivity : Activity() {
         addRow.addView(accentButton(this, "+ Tambah akun") { addAccount(data) }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        addRow.addView(ghostButton(this, "+ Kelompok Webshare") { addGroup(data) }.apply {
+        addRow.addView(ghostButton(this, "+ Proxy") { addGroup(data) }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { leftMargin = dp(8) }
         })
@@ -110,7 +110,7 @@ class MainActivity : Activity() {
 
         if (data.accounts.size + data.groups.size > 4) {
             val search = EditText(this).apply {
-                hint = "Cari akun atau kelompok"
+                hint = "Cari akun atau proxy"
                 setText(query)
                 setSelection(text.length)
                 setTextColor(Palette.TEXT)
@@ -140,7 +140,7 @@ class MainActivity : Activity() {
         }
 
         // --- Akun ---
-        container.addView(title(this, "Akun", 18f))
+        container.addView(sectionTitle(this, "Akun"))
         container.addView(spacer(this, 8))
         if (data.accounts.isEmpty()) {
             val c = card(this)
@@ -148,11 +148,11 @@ class MainActivity : Activity() {
             c.addView(spacer(this, 6))
             c.addView(body(
                 this,
-                "1. Tambah kelompok Webshare, 10 proxy muncul otomatis.\n" +
+                "1. Tambah proxy, 10 proxy muncul otomatis.\n" +
                     "2. Tambah akun, beri nama yang mudah dikenali.\n" +
                     "3. Kunci satu proxy ke akun itu, atau pilih Tanpa proxy " +
                     "supaya akun ikut jaringan/VPN HP.\n" +
-                    "4. Ketuk Buka chat dan login sekali. Sesudah itu sesi dan " +
+                    "4. Ketuk baris akun dan login sekali. Sesudah itu sesi dan " +
                     "chat terakhir tersimpan, keluar-masuk tidak mengulang dari awal.",
                 muted = true, size = 13f
             ))
@@ -172,13 +172,13 @@ class MainActivity : Activity() {
             c.setOnClickListener { openAccount(account) }
 
             val top = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            top.addView(avatar(this, account.name))
+            top.addView(museAvatar(this, account.id, 40))
             val mid = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     .apply { leftMargin = dp(12) }
             }
-            mid.addView(title(this, account.name, 17f))
+            mid.addView(title(this, account.name, 16f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
             mid.addView(body(
                 this,
                 (if (isAwake) "● Bangun" else "○ Tidur") + " · " + when {
@@ -187,7 +187,7 @@ class MainActivity : Activity() {
                     group != null && group.officialOk && group.quotaBytes > 0 ->
                         "${group.name} sisa ${fmtBytes(group.remainingBytes())}"
                     group != null -> "${group.name} · kuota belum terbaca"
-                    else -> "proxy tanpa kelompok"
+                    else -> "proxy manual"
                 },
                 muted = true, size = 13f
             ).apply {
@@ -198,7 +198,7 @@ class MainActivity : Activity() {
                 accountMenu(data, account, isAwake)
             })
             c.addView(top)
-            c.addView(spacer(this, 8))
+            c.addView(spacer(this, 2))
             c.addView(body(
                 this,
                 buildString {
@@ -212,27 +212,25 @@ class MainActivity : Activity() {
                 },
                 muted = true, size = 13f
             ))
-            c.addView(spacer(this, 10))
-            c.addView(accentButton(this, "Buka chat") { openAccount(account) })
             container.addView(c)
         }
         container.addView(spacer(this, 12))
 
         // --- Kelompok kuota ringkas, detail dibuka bila perlu ---
-        container.addView(title(this, "Kelompok kuota", 18f))
+        container.addView(sectionTitle(this, "Monitoring"))
         container.addView(spacer(this, 8))
         if (data.groups.isEmpty()) {
             val c = card(this)
             c.addView(body(
                 this,
-                "Belum ada kelompok. Ketuk + Kelompok Webshare di atas, tempel API key, " +
+                "Belum ada proxy. Ketuk + Proxy di atas, tempel API key Webshare, " +
                     "10 proxy dan meteran resminya muncul otomatis.",
                 muted = true, size = 13f
             ))
             container.addView(c)
         } else if (groups.isEmpty()) {
             val c = card(this)
-            c.addView(body(this, "Tidak ada kelompok yang cocok dengan pencarian.", muted = true))
+            c.addView(body(this, "Tidak ada proxy yang cocok dengan pencarian.", muted = true))
             container.addView(c)
         }
         groups.forEach { group ->
@@ -260,7 +258,7 @@ class MainActivity : Activity() {
                     }
                 )
             })
-            headRow.addView(iconButton(this, "⋮", "Menu kelompok ${group.name}") {
+            headRow.addView(iconButton(this, "⋮", "Menu proxy ${group.name}") {
                 groupMenu(data, group)
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(
@@ -332,7 +330,7 @@ class MainActivity : Activity() {
     }
 
     private fun groupMenu(data: Store.Data, group: QuotaGroup) {
-        val items = arrayOf("Lihat detail proxy", "Refresh kuota", "Ganti nama", "Hapus kelompok")
+        val items = arrayOf("Lihat detail proxy", "Refresh kuota", "Ganti nama", "Hapus proxy")
         AlertDialog.Builder(this)
             .setTitle(group.name)
             .setItems(items) { _, which ->
@@ -340,7 +338,7 @@ class MainActivity : Activity() {
                     "Lihat detail proxy" -> groupDetail(data, group)
                     "Refresh kuota" -> refreshGroup(data, group)
                     "Ganti nama" -> renameGroup(data, group)
-                    "Hapus kelompok" -> deleteGroup(data, group)
+                    "Hapus proxy" -> deleteGroup(data, group)
                 }
             }
             .setNegativeButton("Batal", null)
@@ -497,7 +495,7 @@ class MainActivity : Activity() {
 
     /**
      * Pilihan jalur jaringan akun: tanpa proxy (ikut jaringan/VPN HP)
-     * selalu ada, lalu proxy dari kelompok Webshare. Dipakai saat tambah
+     * selalu ada, lalu proxy dari Webshare. Dipakai saat tambah
      * akun (isNew, akun baru disimpan sesudah pilihan) dan ganti proxy.
      */
     private fun pickRoute(data: Store.Data, account: Account, isNew: Boolean = false) {
@@ -571,17 +569,17 @@ class MainActivity : Activity() {
     }
 
     private fun addGroup(data: Store.Data) {
-        inputDialog("Nama kelompok", "mis. pejuang cuan") { name ->
+        inputDialog("Nama proxy", "Beri nama, mis. pejuang cuan") { name ->
             if (name.isBlank()) return@inputDialog
             if (data.groups.any { it.name.equals(name, true) }) {
-                Toast.makeText(this, "Nama kelompok sudah dipakai", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Nama proxy sudah dipakai", Toast.LENGTH_LONG).show()
                 return@inputDialog
             }
             inputDialog("API key Webshare", "Tempel API key, tidak ditampilkan lagi", password = true) { key ->
                 if (key.isBlank()) return@inputDialog
                 val hash = Store.sha256Hex(key)
                 data.groups.firstOrNull { it.apiKeyHash == hash }?.let {
-                    Toast.makeText(this, "API key ini sudah jadi kelompok ${it.name}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "API key ini sudah jadi proxy ${it.name}", Toast.LENGTH_LONG).show()
                     return@inputDialog
                 }
                 toast("Mengambil 10 proxy dan meteran dari Webshare…")
@@ -617,13 +615,13 @@ class MainActivity : Activity() {
                         }
                         Store.save(this, fresh)
                         runOnUiThread {
-                            toast("Kelompok $name jadi: ${fetched.proxies.size} proxy, sisa ${fmtBytes(group.remainingBytes())}")
+                            toast("Proxy $name jadi: ${fetched.proxies.size} proxy, sisa ${fmtBytes(group.remainingBytes())}")
                             render()
                         }
                     } catch (e: Exception) {
                         runOnUiThread {
                             errorDialog(
-                                "Gagal tambah kelompok",
+                                "Gagal tambah proxy",
                                 e.message ?: e.javaClass.simpleName
                             )
                         }
@@ -639,7 +637,7 @@ class MainActivity : Activity() {
             group.needsKey = true
             Store.save(this, data)
             render()
-            toast("Kelompok ${group.name} perlu API key ulang")
+            toast("Proxy ${group.name} perlu API key ulang")
             return
         }
         toast("Menyinkronkan ${group.name}…")
@@ -700,10 +698,10 @@ class MainActivity : Activity() {
     }
 
     private fun renameGroup(data: Store.Data, group: QuotaGroup) {
-        inputDialog("Ganti nama kelompok", "Nama kelompok", initial = group.name) { name ->
+        inputDialog("Ganti nama proxy", "Nama proxy", initial = group.name) { name ->
             if (name.isBlank()) return@inputDialog
             if (data.groups.any { it.id != group.id && it.name.equals(name, true) }) {
-                toast("Nama kelompok sudah dipakai")
+                toast("Nama proxy sudah dipakai")
                 return@inputDialog
             }
             group.name = name
@@ -714,8 +712,8 @@ class MainActivity : Activity() {
 
     private fun deleteGroup(data: Store.Data, group: QuotaGroup) {
         AlertDialog.Builder(this)
-            .setTitle("Hapus kelompok ${group.name}?")
-            .setMessage("Proxy kelompok ini dilepas dari akun yang memakainya. Akun dan sesinya tetap.")
+            .setTitle("Hapus proxy ${group.name}?")
+            .setMessage("Proxy ini dilepas dari akun yang memakainya. Akun dan sesinya tetap.")
             .setPositiveButton("Hapus") { _, _ ->
                 val removedIds = data.proxies.filter { it.groupId == group.id }.map { it.id }.toSet()
                 data.accounts.forEach { if (it.proxyId in removedIds) { it.proxyId = ""; it.noProxy = false } }

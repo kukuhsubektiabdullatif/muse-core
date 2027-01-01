@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ImageView
 import android.widget.TextView
 import android.view.Gravity
 
@@ -32,6 +33,7 @@ fun card(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
     background = GradientDrawable().apply {
         setColor(Palette.SURFACE)
         cornerRadius = ctx.dp(16).toFloat()
+        setStroke(ctx.dp(1), Palette.SURFACE2)
     }
     setPadding(ctx.dp(16), ctx.dp(14), ctx.dp(16), ctx.dp(14))
     layoutParams = LinearLayout.LayoutParams(
@@ -126,3 +128,49 @@ fun iconButton(ctx: Context, text: String, desc: String, onClick: () -> Unit): B
         minHeight = ctx.dp(48)
         setOnClickListener { onClick() }
     }
+
+/** Tombol ikon kecil transparan untuk kepala chat sempit. */
+fun smallIconButton(ctx: Context, text: String, desc: String, onClick: () -> Unit): Button =
+    Button(ctx).apply {
+        this.text = text
+        contentDescription = desc
+        isAllCaps = false
+        textSize = 17f
+        setTextColor(Palette.TEXT)
+        background = null
+        minWidth = ctx.dp(40); minHeight = ctx.dp(40)
+        setPadding(0,0,0,0)
+        layoutParams = LinearLayout.LayoutParams(ctx.dp(40), ctx.dp(40))
+        setOnClickListener { onClick() }
+    }
+
+/** Judul bagian gaya premium: kapital kecil renggang. */
+fun sectionTitle(ctx: Context, text: String): TextView = TextView(ctx).apply {
+    this.text = text.uppercase()
+    textSize = 12f
+    letterSpacing = 0.18f
+    setTextColor(Palette.MUTED)
+    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+}
+
+/** Avatar Muse bawaan aplikasi (ikon pintu MuseRoom) dengan ring warna per akun. */
+fun museAvatar(ctx: Context, seed: String, sizeDp: Int = 40): ImageView {
+    val rings = listOf(Palette.ACCENT, Palette.OK, 0xFF6FA8DC.toInt(), 0xFFC58BD6.toInt(), Palette.DANGER)
+    val ring = rings[Math.floorMod(seed.hashCode(), rings.size)]
+    return ImageView(ctx).apply {
+        setImageResource(R.mipmap.ic_launcher)
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xFF000000.toInt())
+            setStroke(ctx.dp(2), ring)
+        }
+        clipToOutline = true
+        outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setOval(0, 0, view.width, view.height)
+            }
+        }
+        layoutParams = LinearLayout.LayoutParams(ctx.dp(sizeDp), ctx.dp(sizeDp))
+    }
+}

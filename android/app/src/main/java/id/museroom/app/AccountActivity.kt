@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Message
 import android.os.Process
 import android.view.Gravity
 import android.view.View
@@ -23,7 +24,11 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebStorage
 import android.webkit.WebViewClient
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toast
@@ -38,6 +43,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import org.json.JSONObject
 
 /**
  * Satu akun Muse dalam prosesnya sendiri (:slotN di manifest).
@@ -138,44 +144,84 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             setBackgroundColor(Palette.BG)
         }
 
-        // Kepala ringkas: kembali, avatar+nama, muat ulang.
+        // Kepala chat satu baris sempit setinggi notif bar (40dp dikunci):
+        // kembali, panah + avatar pengalih akun, nama+sisa/IP ringkas,
+        // muat ulang, menu. Tidak pernah membungkus / menambah tinggi.
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(4))
+            setPadding(dp(2), 0, dp(2), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
+            )
         }
-        header.addView(iconButton(this, "‹", "Kembali ke beranda") { goHome() })
-        header.addView(avatar(this, accountName, 36).apply {
-            (layoutParams as LinearLayout.LayoutParams).leftMargin = dp(4)
-        })
+        header.addView(smallIconButton(this, "‹", "Kembali ke beranda") { goHome() })
+        val accounts = data.accounts
+        val idx = accounts.indexOfFirst { it.id == accountId }
+        if (accounts.size > 1 && idx >= 0) {
+            header.addView(smallIconButton(this, "◀", "Akun sebelumnya") {
+                switchAccount(accounts[(idx - 1 + accounts.size) % accounts.size])
+            })
+            val strip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            accounts.forEach { a ->
+                strip.addView(museAvatar(this, a.id, 24).apply {
+                    alpha = if (a.id == accountId) 1f else 0.45f
+                    contentDescription = "Buka akun ${a.name}"
+                    isClickable = true
+                    (layoutParams as LinearLayout.LayoutParams).apply {
+                        leftMargin = dp(2); rightMargin = dp(2)
+                    }
+                    setOnClickListener { if (a.id != accountId) switchAccount(a) }
+                })
+            }
+            header.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)
+                )
+                addView(strip)
+            })
+            header.addView(smallIconButton(this, "▶", "Akun berikutnya") {
+                switchAccount(accounts[(idx + 1) % accounts.size])
+            })
+        }
         val titles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { leftMargin = dp(10) }
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
+                .apply { leftMargin = dp(6) }
         }
-        titles.addView(title(this, accountName.ifBlank { "Akun slot $slot" }, 17f))
+        titles.addView(title(this, accountName.ifBlank { "Akun slot $slot" }, 14f).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
         val pillText = if (group != null && group.officialOk && group.quotaBytes > 0) {
-            "${group.name} sisa ${fmtBytes(group.remainingBytes())} · reset ${group.periodEnd.take(10)}"
+            "sisa ${fmtBytes(group.remainingBytes())}"
         } else if (group != null) {
-            "${group.name} · kuota belum terbaca"
+            "kuota belum terbaca"
         } else if (noProxy) {
-            "Tanpa proxy (ikut jaringan/VPN HP)"
+            "tanpa proxy · VPN HP"
         } else {
-            "belum dikunci ke proxy"
+            "belum dikunci"
         }
-        titles.addView(body(this, pillText, muted = true, size = 12f))
         val ipLine = body(
             this,
-            if (state.exitIp.isNotBlank()) "IP keluar terakhir: ${state.exitIp}" else "IP keluar: memeriksa…",
-            muted = true, size = 12f,
-        )
+            pillText + if (state.exitIp.isNotBlank()) " · IP ${state.exitIp}" else " · IP …",
+            muted = true, size = 11f,
+        ).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
         titles.addView(ipLine)
         header.addView(titles)
-        header.addView(iconButton(this, "↻", "Muat ulang") {
+        header.addView(smallIconButton(this, "↻", "Muat ulang") {
             hideError()
             webView?.reload()
         })
-        header.addView(iconButton(this, "⋮", "Ganti proxy") { pickRouteInChat() })
+        header.addView(smallIconButton(this, "⋮", "Menu chat") { chatMenu() })
         root.addView(header)
 
         loadingBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -202,31 +248,42 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.mediaPlaybackRequiresUserGesture = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.setSupportMultipleWindows(true)
+            settings.javaScriptCanOpenWindowsAutomatically = true
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, newProgress: Int) {
                     loadingBar?.progress = newProgress
                     loadingBar?.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
                 }
+
+                // Link target=_blank / window.open (termasuk connect OAuth):
+                // tangkap URL-nya dan terapkan kebijakan link yang sama.
+                override fun onCreateWindow(
+                    view: WebView, isDialog: Boolean, isUserGesture: Boolean,
+                    resultMsg: Message
+                ): Boolean {
+                    val temp = WebView(this@AccountActivity)
+                    temp.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            v: WebView, request: WebResourceRequest
+                        ): Boolean {
+                            if (!handleLink(request.url)) {
+                                webView?.loadUrl(request.url.toString())
+                            }
+                            temp.destroy()
+                            return true
+                        }
+                    }
+                    val transport = resultMsg.obj as WebView.WebViewTransport
+                    transport.webView = temp
+                    resultMsg.sendToTarget()
+                    return true
+                }
             }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView, request: WebResourceRequest
-                ): Boolean {
-                    val url = request.url
-                    if (url.scheme != "http" && url.scheme != "https") return false
-                    val host = url.host.orEmpty().lowercase()
-                    if (isTrusted(host)) return false
-                    // Link eksternal ke browser HP, chat tidak tergantikan.
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toString())))
-                        Toast.makeText(
-                            this@AccountActivity,
-                            "Link $host dibuka di browser", Toast.LENGTH_SHORT
-                        ).show()
-                    } catch (e: Exception) {
-                    }
-                    return true
-                }
+                ): Boolean = handleLink(request.url)
 
                 override fun onPageFinished(view: WebView, url: String) {
                     loadingBar?.visibility = View.GONE
@@ -273,10 +330,10 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             if (proxy != null) {
                 val password = Crypto.unseal(proxy.sealedPassword)
                 if (password == null) {
-                    ipLine.text = "IP keluar: password proxy tidak terbaca"
+                    ipLine.text = "password proxy tidak terbaca"
                     showError(
                         "Password proxy akun ini tidak terbaca. Kembali ke beranda, " +
-                            "lalu tambah ulang kelompoknya atau ganti proxy."
+                            "lalu tambah ulang proxynya atau ganti proxy."
                     )
                     return
                 }
@@ -298,7 +355,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 // sisa jalur proxy sebelumnya), baru muat lewat jaringan/
                 // VPN HP apa adanya. Pemakaian lokal tidak dihitung di
                 // jalur ini karena tidak lewat forwarder.
-                ipLine.text = "IP keluar: memeriksa (ikut jaringan/VPN HP)…"
+                ipLine.text = "tanpa proxy · IP …"
                 clearProxyOverride {
                     runOnUiThread {
                         wv.loadUrl(state.lastUrl.takeIf { isRestorable(it) } ?: "https://muse.ai")
@@ -389,6 +446,176 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         errorPanel?.visibility = View.GONE
     }
 
+
+
+    /** Buka akun sebelah di ruangannya sendiri, sesi tetap, tanpa login ulang. */
+    private fun switchAccount(target: Account) {
+        persistAll()
+        val cls = when (target.slot) {
+            1 -> Slot1Activity::class.java
+            2 -> Slot2Activity::class.java
+            3 -> Slot3Activity::class.java
+            4 -> Slot4Activity::class.java
+            5 -> Slot5Activity::class.java
+            6 -> Slot6Activity::class.java
+            7 -> Slot7Activity::class.java
+            else -> Slot8Activity::class.java
+        }
+        startActivity(Intent(this, cls).apply {
+            putExtra(EXTRA_ACCOUNT_ID, target.id)
+            putExtra(EXTRA_ACCOUNT_NAME, target.name)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        })
+    }
+
+    private fun chatMenu() {
+        val items = arrayOf("Ganti proxy", "Pasang MCP")
+        AlertDialog.Builder(this)
+            .setTitle(accountName.ifBlank { "Chat" })
+            .setItems(items) { _, which ->
+                when (items[which]) {
+                    "Ganti proxy" -> pickRouteInChat()
+                    "Pasang MCP" -> mcpDialog()
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /**
+     * Kebijakan klik link: Muse/auth/login tetap di WebView akun ini
+     * (return false), http/https luar dibuka di browser HP tanpa
+     * mengganti chat, skema berbahaya ditolak.
+     */
+    private fun handleLink(url: Uri): Boolean {
+        val scheme = url.scheme?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") {
+            Toast.makeText(this, "Link $scheme ditolak", Toast.LENGTH_SHORT).show()
+            return true
+        }
+        val host = url.host.orEmpty().lowercase()
+        if (isTrusted(host)) return false
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url))
+            Toast.makeText(this, "Link $host dibuka di browser", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Browser tidak bisa membuka link itu", Toast.LENGTH_SHORT).show()
+        }
+        return true
+    }
+
+    /**
+     * Pasang MCP lewat jalur resmi Muse: Muse tidak punya kolom
+     * "tambah server MCP" di Settings; konektor kustom diminta di chat
+     * dan server harus https publik (Muse berjalan di cloud). Form ini
+     * hanya menyusun prompt resminya dan menempelkannya ke kotak chat
+     * akun ini tanpa terkirim; Kukuh periksa lalu kirim sendiri.
+     * Tidak ada token yang disimpan MuseRoom.
+     */
+    private fun mcpDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        box.addView(body(
+            this,
+            "Server MCP harus alamat https publik. Prompt konektornya " +
+                "ditempel ke kotak chat akun ini, tidak terkirim otomatis.",
+            muted = true, size = 13f
+        ))
+        val nameInput = EditText(this).apply {
+            hint = "Nama konektor, mis. GitHub"
+            setTextColor(Palette.TEXT); setHintTextColor(Palette.MUTED)
+        }
+        val urlInput = EditText(this).apply {
+            hint = "https://contoh.com/mcp"
+            setTextColor(Palette.TEXT); setHintTextColor(Palette.MUTED)
+        }
+        val authGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        val authOptions = listOf("OAuth", "API key lewat Secure Vault", "Tanpa auth")
+        authOptions.forEachIndexed { i, label ->
+            authGroup.addView(RadioButton(this).apply {
+                text = label; id = i + 1
+                setTextColor(Palette.TEXT)
+                isChecked = i == 0
+            })
+        }
+        box.addView(nameInput); box.addView(urlInput); box.addView(authGroup)
+        AlertDialog.Builder(this)
+            .setTitle("Pasang MCP")
+            .setView(box)
+            .setPositiveButton("Tempel ke chat") { _, _ ->
+                val name = nameInput.text.toString().trim()
+                val url = urlInput.text.toString().trim()
+                val auth = authOptions[(authGroup.checkedRadioButtonId - 1).coerceIn(0, 2)]
+                val uri = Uri.parse(url)
+                val host = uri.host.orEmpty().lowercase()
+                val privateHost = host.isBlank() || host == "localhost" ||
+                    host.endsWith(".local") || host == "::1" ||
+                    Regex("^(127\\.|10\\.|192\\.168\\.|172\\.(1[6-9]|2\\d|3[01])\\.)").containsMatchIn(host)
+                if (name.isBlank() || uri.scheme != "https" || privateHost) {
+                    Toast.makeText(
+                        this,
+                        "Isi nama dan alamat https publik yang benar dulu",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@setPositiveButton
+                }
+                val authLine = when (auth) {
+                    "OAuth" -> "Autentikasinya OAuth, arahkan saya ke halaman login resminya."
+                    "API key lewat Secure Vault" ->
+                        "Autentikasinya API key lewat Secure Vault, jangan minta kuncinya di chat."
+                    else -> "Server ini tanpa autentikasi."
+                }
+                val prompt = "Tolong pasang konektor kustom (MCP) bernama \"$name\" " +
+                    "dengan alamat server $url. $authLine " +
+                    "Ikuti jalur konektor resmi Muse dan konfirmasi dulu sebelum " +
+                    "menghubungkan apa pun."
+                pasteIntoComposer(prompt)
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Tempel teks ke kotak chat tanpa mengirim; gagal = tampilkan untuk disalin. */
+    private fun pasteIntoComposer(text: String) {
+        val wv = webView ?: return
+        val quoted = JSONObject.quote(text)
+        val js = """
+            (function(){
+              var el = document.querySelector('textarea') ||
+                document.querySelector('[contenteditable="true"]');
+              if (!el) return 'tidak-ada';
+              el.focus();
+              if (el.tagName === 'TEXTAREA') {
+                var setter = Object.getOwnPropertyDescriptor(
+                  window.HTMLTextAreaElement.prototype, 'value').set;
+                setter.call(el, $quoted);
+                el.dispatchEvent(new Event('input', {bubbles:true}));
+                el.dispatchEvent(new Event('change', {bubbles:true}));
+              } else {
+                document.execCommand('selectAll', false, null);
+                document.execCommand('insertText', false, $quoted);
+              }
+              return 'ok';
+            })()
+        """.trimIndent()
+        wv.evaluateJavascript(js) { result ->
+            if (result?.contains("ok") == true) {
+                Toast.makeText(
+                    this,
+                    "Prompt MCP tertempel. Periksa dulu, lalu kirim sendiri.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("Kotak chat tidak ditemukan")
+                    .setMessage("Salin prompt ini dan tempel sendiri:\n\n$text")
+                    .setPositiveButton("Tutup", null)
+                    .show()
+            }
+        }
+    }
 
     /** Ganti proxy dari dalam chat: pilihan sama seperti beranda,
      *  termasuk tanpa proxy ikut VPN HP. Sesudah ganti, activity dibuat
@@ -508,9 +735,9 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 conn.disconnect()
                 state = state.copy(exitIp = ip)
                 persistState()
-                "IP keluar: $ip" + if (localPort > 0) " (lewat proxy akun ini)" else " (ikut jaringan/VPN HP)"
+                "IP $ip"
             } catch (e: Exception) {
-                "IP keluar: gagal diperiksa (${e.javaClass.simpleName})"
+                "IP gagal diperiksa"
             }
             runOnUiThread { line.text = text }
         }
