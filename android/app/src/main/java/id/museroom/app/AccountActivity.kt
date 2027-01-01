@@ -608,6 +608,11 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
 
                 override fun onPageFinished(view: WebView, url: String) {
                     updateForeignBar(url)
+                    if (isMuseHost(hostOf(url))) {
+                        // Sudah pulang: bilah asing dan panel error hilang.
+                        returnBar?.visibility = View.GONE
+                        hideError()
+                    }
                     if (clearHistoryOnFinish && isMuseHost(hostOf(url))) {
                         clearHistoryOnFinish = false
                         view.clearHistory()
@@ -634,10 +639,17 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 ) {
                     // Sertifikat bermasalah: batalkan, JANGAN pernah proceed.
                     handler.cancel()
-                    showError(
-                        "Sertifikat halaman ini bermasalah, halaman tidak " +
-                            "dimuat demi keamanan. Kembali ke Muse atau coba lagi."
-                    )
+                    if (isForeignUrl(view.url)) {
+                        // Error halaman asing: cukup bilah pulang, panel
+                        // besar hanya menutupi jalan keluarnya.
+                        hideError()
+                        updateForeignBar(view.url)
+                    } else {
+                        showError(
+                            "Sertifikat halaman ini bermasalah, halaman tidak " +
+                                "dimuat demi keamanan. Kembali ke Muse atau coba lagi."
+                        )
+                    }
                 }
 
                 override fun onReceivedHttpError(
@@ -645,10 +657,15 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     errorResponse: WebResourceResponse
                 ) {
                     if (request.isForMainFrame && errorResponse.statusCode >= 400) {
-                        showError(
-                            "Halaman menjawab error ${errorResponse.statusCode}. " +
-                                "Coba lagi, atau kembali ke Muse."
-                        )
+                        if (isForeignUrl(request.url.toString())) {
+                            hideError()
+                            updateForeignBar(request.url.toString())
+                        } else {
+                            showError(
+                                "Halaman menjawab error ${errorResponse.statusCode}. " +
+                                    "Coba lagi, atau kembali ke Muse."
+                            )
+                        }
                     }
                 }
 
@@ -665,10 +682,15 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     view: WebView, request: WebResourceRequest, error: WebResourceError
                 ) {
                     if (request.isForMainFrame) {
-                        showError(
-                            "Halaman tidak termuat (${error.description}). " +
-                                "Periksa koneksi atau proxy akun ini, lalu coba lagi."
-                        )
+                        if (isForeignUrl(request.url.toString())) {
+                            hideError()
+                            updateForeignBar(request.url.toString())
+                        } else {
+                            showError(
+                                "Halaman tidak termuat (${error.description}). " +
+                                    "Periksa koneksi atau proxy akun ini, lalu coba lagi."
+                            )
+                        }
                     }
                 }
             }
@@ -861,9 +883,17 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     private fun isRestorable(url: String): Boolean {
         val uri = Uri.parse(url)
         val host = uri.host.orEmpty().lowercase()
-        return uri.scheme == "https" &&
-            (host == "muse.ai" || host.endsWith(".muse.ai") ||
-                host == "meta.ai" || host.endsWith(".meta.ai"))
+        if (uri.scheme != "https") return false
+        if (!(host == "muse.ai" || host.endsWith(".muse.ai") ||
+                host == "meta.ai" || host.endsWith(".meta.ai"))) return false
+        // URL callback/auth sekali pakai tidak boleh disimpan/dipulihkan:
+        // sesudah alur selesai alamat itu 404 dan ruangan nyangkut.
+        val path = uri.path.orEmpty().lowercase()
+        if (path.contains("callback") || path.contains("/oauth") ||
+            path.contains("/auth/")) return false
+        if (uri.getQueryParameter("code") != null ||
+            uri.getQueryParameter("state") != null) return false
+        return true
     }
 
     private fun hostOf(url: String?): String =
@@ -924,16 +954,19 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         }
     }
 
-    /** Jalan pulang yang tidak pernah hilang: muat URL Muse terakhir
-     *  akun ini dan bersihkan riwayat asing supaya Back tidak balik. */
+    /** Jalan pulang yang tidak pernah hilang: SELALU halaman utama
+     *  muse.ai, bukan URL terakhir (bisa callback hubungkan yang
+     *  sudah 404 dan membuat nyangkut). Riwayat asing dibersihkan
+     *  sesudah pulang supaya Back tidak balik ke situs asing. */
     private fun returnToMuse() {
         if (!routeReady) { recreate(); return }
         hideError()
         returnBar?.visibility = View.GONE
         clearHistoryOnFinish = true
-        val target = state.lastUrl.takeIf { isRestorable(it) }
-            ?: "https://muse.ai"
-        webView?.loadUrl(target)
+        state = state.copy(lastUrl = "https://muse.ai")
+        persistState()
+        webView?.stopLoading()
+        webView?.loadUrl("https://muse.ai")
     }
 
     private fun openForeignInBrowser() {
@@ -1009,10 +1042,14 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             // memuat langsung saat VPN gagal = bocor ke jaringan HP.
             if (routeReady) {
                 hideError()
-                val url = webView?.url?.takeIf { it.startsWith("http") }
-                    ?: state.lastUrl.takeIf { isRestorable(it) }
-                    ?: "https://muse.ai"
-                webView?.loadUrl(url)
+                if (isForeignUrl(webView?.url)) {
+                    returnToMuse()
+                } else {
+                    val url = webView?.url?.takeIf { it.startsWith("http") }
+                        ?: state.lastUrl.takeIf { isRestorable(it) }
+                        ?: "https://muse.ai"
+                    webView?.loadUrl(url)
+                }
             } else {
                 recreate()
             }
