@@ -41,6 +41,16 @@ data class QuotaGroup(
         if (quotaBytes > 0) ((usedBytes * 100) / quotaBytes).toInt().coerceIn(0, 999) else 0
 }
 
+/** Satu profil VPN WireGuard dari berkas .conf impor. Isi .conf utuh
+ *  (termasuk kunci privat) tersimpan terenkripsi Keystore, tidak pernah
+ *  ditampilkan lagi; yang tampil hanya nama dan endpoint. */
+data class VpnProfile(
+    val id: String,
+    var name: String,
+    val sealedConf: String,
+    val endpoint: String = "",
+)
+
 /** Satu akun Muse = satu slot proses Android. */
 data class Account(
     val id: String,
@@ -49,6 +59,8 @@ data class Account(
     var proxyId: String = "",
     /** Pilihan sadar: tanpa proxy, ikut jaringan/VPN HP. Beda dari belum dikunci. */
     var noProxy: Boolean = false,
+    /** Profil VPN terpilih; non-kosong berarti jalur VPN (menang atas proxy). */
+    var vpnId: String = "",
     var localCycleBytes: Long = 0,
     var localTodayBytes: Long = 0,
     var localDay: String = "",
@@ -66,6 +78,7 @@ object Store {
         val groups: MutableList<QuotaGroup> = mutableListOf(),
         val proxies: MutableList<ProxyEntry> = mutableListOf(),
         val accounts: MutableList<Account> = mutableListOf(),
+        val vpns: MutableList<VpnProfile> = mutableListOf(),
     )
 
     @Synchronized
@@ -118,9 +131,21 @@ object Store {
                         slot = o.optInt("slot"),
                         proxyId = o.optString("proxyId"),
                         noProxy = o.optBoolean("noProxy"),
+                        vpnId = o.optString("vpnId"),
                         localCycleBytes = o.optLong("localCycleBytes"),
                         localTodayBytes = o.optLong("localTodayBytes"),
                         localDay = o.optString("localDay"),
+                    )
+                }
+            }
+            root.optJSONArray("vpns")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    data.vpns += VpnProfile(
+                        id = o.getString("id"),
+                        name = o.optString("name"),
+                        sealedConf = o.optString("sealedConf"),
+                        endpoint = o.optString("endpoint"),
                     )
                 }
             }
@@ -163,9 +188,18 @@ object Store {
                     put("id", a.id); put("name", a.name); put("slot", a.slot)
                     put("proxyId", a.proxyId)
                     put("noProxy", a.noProxy)
+                    put("vpnId", a.vpnId)
                     put("localCycleBytes", a.localCycleBytes)
                     put("localTodayBytes", a.localTodayBytes)
                     put("localDay", a.localDay)
+                })
+            }
+        })
+        root.put("vpns", JSONArray().apply {
+            data.vpns.forEach { v ->
+                put(JSONObject().apply {
+                    put("id", v.id); put("name", v.name)
+                    put("sealedConf", v.sealedConf); put("endpoint", v.endpoint)
                 })
             }
         })
@@ -249,6 +283,16 @@ object Store {
         File(ctx.filesDir, "usage-$accountId.json").delete()
         File(ctx.filesDir, "state-$accountId.json").delete()
     }
+
+    /** Ruangan terakhir yang dilihat: id akun, atau "dashboard" bila Kukuh
+     *  sendiri kembali ke beranda. Ikon launcher meneruskan ke sini. */
+    fun writeLastRoom(ctx: Context, room: String) {
+        try { File(ctx.filesDir, "last-room.txt").writeText(room) } catch (e: Exception) { }
+    }
+
+    fun readLastRoom(ctx: Context): String = try {
+        File(ctx.filesDir, "last-room.txt").readText().trim()
+    } catch (e: Exception) { "" }
 
     fun sha256Hex(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))

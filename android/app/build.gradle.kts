@@ -29,6 +29,11 @@ android {
             // Rilis resmi nanti memakai keystore Kukuh lewat GitHub Secrets.
         }
     }
+    packaging {
+        // libwireproxy.so harus diekstrak ke nativeLibraryDir supaya bisa
+        // dieksekusi sebagai proses tunnel per akun (lihat VpnTunnel.kt).
+        jniLibs.useLegacyPackaging = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

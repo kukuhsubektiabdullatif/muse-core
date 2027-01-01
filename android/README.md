@@ -56,3 +56,18 @@ satu aksi utama Buka chat, aksi sekunder di menu, kelompok kuota ringkas
 dengan detail proxy satu ketukan di dalam, pencarian bila isi banyak, dan
 keadaan kosong yang mengajar langkah pertama. Proxy US tidak mengubah
 region akun yang sudah terkunci; MuseRoom tidak melakukan spoofing region.
+
+## VPN per akun + kembali ke chat (2027-01-01)
+
+- Impor berkas `.conf` WireGuard lewat tombol **+ VPN** di beranda
+  (mis. Proton JP-FREE#22). Isi berkas tersimpan terenkripsi Keystore,
+  tidak ditampilkan lagi. Pasang ke akun lewat **Ganti jalur
+  (proxy/VPN)** di menu akun atau menu chat.
+- Tunnel jalan userspace di proses slot akun itu (wireproxy terpin,
+  lihat `BAILIAN-WIREPROXY.md`), bukan slot VPN sistem Android, jadi
+  akun lain tetap bisa proxy/VPN berbeda bersamaan. Pilihan jalur per
+  akun: Proxy Webshare / VPN / Tanpa proxy (ikut jaringan/VPN HP).
+- Tekan Home lalu ketuk ikon MuseRoom: kembali ke chat akun terakhir
+  seperti ditinggal (task terpisah per slot + ruangan terakhir diingat).
+  Tombol kembali in-app ke dashboard dihormati: sesudah itu ikon
+  membuka dashboard. Recents menampilkan kartu per akun berlabel nama.

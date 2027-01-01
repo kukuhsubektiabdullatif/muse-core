@@ -62,6 +62,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
 
     private var webView: WebView? = null
     private var forwarder: Forwarder? = null
+    private var vpnTunnel: VpnTunnel? = null
     private var accountId: String = ""
     private var accountName: String = ""
     private var localCycle: Long = 0
@@ -121,9 +122,14 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
 
         val data = Store.load(this)
         val account = data.accounts.firstOrNull { it.id == accountId }
-        val noProxy = account?.noProxy == true
-        appliedRoute = if (noProxy) "tanpa-proxy" else account?.proxyId.orEmpty()
-        val proxy = if (noProxy) null
+        val vpn = data.vpns.firstOrNull { it.id == account?.vpnId }
+        val noProxy = vpn == null && account?.noProxy == true
+        appliedRoute = when {
+            vpn != null -> "vpn:" + vpn.id
+            noProxy -> "tanpa-proxy"
+            else -> account?.proxyId.orEmpty()
+        }
+        val proxy = if (noProxy || vpn != null) null
             else data.proxies.firstOrNull { it.id == account?.proxyId }
         val group = data.groups.firstOrNull { it.id == proxy?.groupId }
 
@@ -202,6 +208,8 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             "sisa ${fmtBytes(group.remainingBytes())}"
         } else if (group != null) {
             "kuota belum terbaca"
+        } else if (vpn != null) {
+            "VPN ${vpn.name}"
         } else if (noProxy) {
             "tanpa proxy · VPN HP"
         } else {
@@ -326,8 +334,43 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         setContentView(root)
 
         fun beginLoad() {
-            // Pasang proxy akun ini dulu, baru muat chat terakhirnya.
-            if (proxy != null) {
+            // Pasang jalur akun ini dulu, baru muat chat terakhirnya.
+            if (vpn != null) {
+                ipLine.text = "VPN ${vpn.name} · menyambung…"
+                io.execute {
+                    try {
+                        val conf = Crypto.unseal(vpn.sealedConf)
+                            ?: throw IllegalStateException(
+                                "Konfigurasi VPN akun ini tidak terbaca. Impor ulang berkas .conf-nya di beranda."
+                            )
+                        val tunnel = VpnTunnel(this, accountId)
+                        vpnTunnel = tunnel
+                        val tunnelPort = tunnel.start(conf)
+                        val fwd = Forwarder("127.0.0.1", tunnelPort, "", "") { n ->
+                            localCycle += n
+                            if (today() != localDay) { localDay = today(); localToday = 0 }
+                            localToday += n
+                        }
+                        forwarder = fwd
+                        localPort = fwd.start()
+                        applyProxyOverride(localPort) {
+                            runOnUiThread {
+                                wv.loadUrl(state.lastUrl.takeIf { isRestorable(it) } ?: "https://muse.ai")
+                                checkExitIp(localPort, ipLine)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            ipLine.text = "VPN ${vpn.name} gagal"
+                            showError(
+                                (e.message ?: "Tunnel VPN gagal mulai.") +
+                                    " Periksa berkas .conf dan koneksi HP, lalu coba lagi, " +
+                                    "atau ganti jalur akun ini."
+                            )
+                        }
+                    }
+                }
+            } else if (proxy != null) {
                 val password = Crypto.unseal(proxy.sealedPassword)
                 if (password == null) {
                     ipLine.text = "password proxy tidak terbaca"
@@ -395,7 +438,11 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         // awal, kecuali jalurnya diganti dari beranda (proxy <-> tanpa
         // proxy) selagi proses ini hidup. Override lama harus diganti.
         val account = Store.load(this).accounts.firstOrNull { it.id == accountId }
-        val route = if (account?.noProxy == true) "tanpa-proxy" else account?.proxyId.orEmpty()
+        val route = when {
+            !account?.vpnId.isNullOrBlank() -> "vpn:" + account!!.vpnId
+            account?.noProxy == true -> "tanpa-proxy"
+            else -> account?.proxyId.orEmpty()
+        }
         if (route != appliedRoute) recreate()
     }
 
@@ -438,7 +485,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             webView?.loadUrl(url)
         })
         panel.addView(spacer(this, 8))
-        panel.addView(ghostButton(this, "Ganti proxy") { hideError(); pickRouteInChat() })
+        panel.addView(ghostButton(this, "Ganti jalur") { hideError(); pickRouteInChat() })
         panel.visibility = View.VISIBLE
     }
 
@@ -469,12 +516,12 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     }
 
     private fun chatMenu() {
-        val items = arrayOf("Ganti proxy", "Pasang MCP")
+        val items = arrayOf("Ganti jalur (proxy/VPN)", "Pasang MCP")
         AlertDialog.Builder(this)
             .setTitle(accountName.ifBlank { "Chat" })
             .setItems(items) { _, which ->
                 when (items[which]) {
-                    "Ganti proxy" -> pickRouteInChat()
+                    "Ganti jalur (proxy/VPN)" -> pickRouteInChat()
                     "Pasang MCP" -> mcpDialog()
                 }
             }
@@ -630,16 +677,25 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             Toast.makeText(this, "Jalur diganti, memuat ulang chat…", Toast.LENGTH_SHORT).show()
             recreate()
         }
+        // Urutan label: tanpa proxy, profil VPN, lalu proxy Webshare.
         val labels = mutableListOf(
             "Tanpa proxy (ikut jaringan/VPN HP)" +
-                if (account.noProxy) " · dipakai akun ini" else ""
+                if (account.noProxy && account.vpnId.isBlank()) " · dipakai akun ini" else ""
         )
+        labels += data.vpns.map { v ->
+            val holder = data.accounts.firstOrNull { it.vpnId == v.id && it.id != account.id }
+            "VPN ${v.name} · ${v.endpoint}" + when {
+                v.id == account.vpnId -> " · dipakai akun ini"
+                holder != null -> " · dipakai ${holder.name}"
+                else -> " · bebas"
+            }
+        }
         labels += data.proxies.map { p ->
             val group = data.groups.firstOrNull { it.id == p.groupId }
             val holder = data.accounts.firstOrNull { it.proxyId == p.id && it.id != account.id }
             "${group?.name ?: "-"} · ${p.label()}" +
                 when {
-                    p.id == account.proxyId -> " · dipakai akun ini"
+                    p.id == account.proxyId && account.vpnId.isBlank() -> " · dipakai akun ini"
                     holder != null -> " · dipakai ${holder.name}"
                     else -> " · bebas"
                 }
@@ -647,42 +703,57 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Jalur jaringan untuk ${account.name}")
             .setItems(labels.toTypedArray()) { _, which ->
-                if (which == 0) {
-                    if (account.noProxy) return@setItems
-                    account.proxyId = ""
-                    account.noProxy = true
-                    finish()
-                } else {
-                    val chosen = data.proxies[which - 1]
-                    if (chosen.id == account.proxyId) return@setItems
-                    val holder = data.accounts.firstOrNull {
-                        it.proxyId == chosen.id && it.id != account.id
+                when {
+                    which == 0 -> {
+                        if (account.noProxy && account.vpnId.isBlank()) return@setItems
+                        account.proxyId = ""
+                        account.vpnId = ""
+                        account.noProxy = true
+                        finish()
                     }
-                    if (holder == null) {
-                        account.proxyId = chosen.id
+                    which <= data.vpns.size -> {
+                        val chosen = data.vpns[which - 1]
+                        if (chosen.id == account.vpnId) return@setItems
+                        account.vpnId = chosen.id
+                        account.proxyId = ""
                         account.noProxy = false
                         finish()
-                    } else {
-                        AlertDialog.Builder(this)
-                            .setTitle("Proxy dipakai ${holder.name}")
-                            .setMessage(
-                                "Pakai bersama, atau timpa supaya ${holder.name} " +
-                                    "kehilangan proxy ini?"
-                            )
-                            .setPositiveButton("Pakai bersama") { _, _ ->
-                                account.proxyId = chosen.id
-                                account.noProxy = false
-                                finish()
-                            }
-                            .setNegativeButton("Timpa") { _, _ ->
-                                holder.proxyId = ""
-                                holder.noProxy = false
-                                account.proxyId = chosen.id
-                                account.noProxy = false
-                                finish()
-                            }
-                            .setNeutralButton("Batal", null)
-                            .show()
+                    }
+                    else -> {
+                        val chosen = data.proxies[which - 1 - data.vpns.size]
+                        if (chosen.id == account.proxyId && account.vpnId.isBlank()) return@setItems
+                        val holder = data.accounts.firstOrNull {
+                            it.proxyId == chosen.id && it.id != account.id
+                        }
+                        if (holder == null) {
+                            account.proxyId = chosen.id
+                            account.vpnId = ""
+                            account.noProxy = false
+                            finish()
+                        } else {
+                            AlertDialog.Builder(this)
+                                .setTitle("Proxy dipakai ${holder.name}")
+                                .setMessage(
+                                    "Pakai bersama, atau timpa supaya ${holder.name} " +
+                                        "kehilangan proxy ini?"
+                                )
+                                .setPositiveButton("Pakai bersama") { _, _ ->
+                                    account.proxyId = chosen.id
+                                    account.vpnId = ""
+                                    account.noProxy = false
+                                    finish()
+                                }
+                                .setNegativeButton("Timpa") { _, _ ->
+                                    holder.proxyId = ""
+                                    holder.noProxy = false
+                                    account.proxyId = chosen.id
+                                    account.vpnId = ""
+                                    account.noProxy = false
+                                    finish()
+                                }
+                                .setNeutralButton("Batal", null)
+                                .show()
+                        }
                     }
                 }
             }
@@ -692,6 +763,12 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
 
     private fun goHome() {
         persistAll()
+        // Pilihan manual Kukuh: ikon launcher sesudah ini ke dashboard,
+        // bukan meneruskan ke chat ini lagi.
+        Store.writeLastRoom(this, "dashboard")
+        startActivity(Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        })
         finish()
     }
 
@@ -773,6 +850,14 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        if (accountId.isNotBlank()) Store.writeLastRoom(this, accountId)
+        try {
+            setTaskDescription(
+                android.app.ActivityManager.TaskDescription(
+                    accountName.ifBlank { "MuseRoom" }
+                )
+            )
+        } catch (e: Exception) { }
         state = state.copy(awake = true, lastOpenedUnix = System.currentTimeMillis() / 1000)
         persistState()
         webView?.onResume()
@@ -790,6 +875,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         persistAll()
         try { unregisterReceiver(sleepReceiver) } catch (e: Exception) { }
         forwarder?.stop()
+        vpnTunnel?.stop()
         webView?.destroy()
         super.onDestroy()
     }
@@ -802,7 +888,11 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
      */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && !foreground) {
+        // Akun terakhir yang dilihat tidak ditidurkan paksa: kembali dari
+        // Home harus persis seperti ditinggal. Akun latar lain tetap tidur.
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && !foreground &&
+            Store.readLastRoom(this) != accountId
+        ) {
             sleepNow()
         }
     }

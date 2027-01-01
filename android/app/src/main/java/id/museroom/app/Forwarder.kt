@@ -78,8 +78,11 @@ class Forwarder(
             upstream = Socket(upstreamHost, upstreamPort).apply { soTimeout = 60_000 }
             val uin = upstream.getInputStream()
             val uout = upstream.getOutputStream()
-            val auth = "Proxy-Authorization: Basic " +
-                Base64.encodeToString("$username:$password".toByteArray(), Base64.NO_WRAP) + "\r\n"
+            // Username kosong = upstream lokal tanpa auth (proxy HTTP
+            // wireproxy di 127.0.0.1 untuk jalur VPN akun ini).
+            val auth = if (username.isEmpty()) "" else
+                "Proxy-Authorization: Basic " +
+                    Base64.encodeToString("$username:$password".toByteArray(), Base64.NO_WRAP) + "\r\n"
 
             if (method == "CONNECT") {
                 // Minta terowongan ke proxy Webshare.

@@ -12,12 +12,15 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.MuseRoom"
         android:usesCleartextTraffic="false"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        android:extractNativeLibs="true">
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:taskAffinity="id.museroom.app.main"
+            android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.MuseRoom">
             <intent-filter>
@@ -35,6 +38,8 @@
             android:process=":slot1"
             android:exported="false"
             android:launchMode="singleTask"
+            android:taskAffinity="id.museroom.app.slot1"
+            android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.MuseRoom" />
         <activity
@@ -42,6 +47,8 @@
             android:process=":slot2"
             android:exported="false"
             android:launchMode="singleTask"
+            android:taskAffinity="id.museroom.app.slot2"
+            android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.MuseRoom" />
         <activity
@@ -49,6 +56,8 @@
             android:process=":slot3"
             android:exported="false"
             android:launchMode="singleTask"
+            android:taskAffinity="id.museroom.app.slot3"
+            android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.MuseRoom" />
         <activity
@@ -56,6 +65,8 @@
             android:process=":slot4"
             android:exported="false"
             android:launchMode="singleTask"
+            android:taskAffinity="id.museroom.app.slot4"
+            android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.MuseRoom" />
         <activity
@@ -63,6 +74,8 @@
             android:process=":slot5"
             android:exported="false"
             android:launchMode="singleTask"
+            android:taskAffinity="id.museroom.app.slot5"
+            android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.MuseRoom" />
         <activity
@@ -70,6 +83,8 @@
             android:process=":slot6"
             android:exported="false"
             android:launchMode="singleTask"
+            android:taskAffinity="id.museroom.app.slot6"
+            android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.MuseRoom" />
         <activity
@@ -77,6 +92,8 @@
             android:process=":slot7"
             android:exported="false"
             android:launchMode="singleTask"
+            android:taskAffinity="id.museroom.app.slot7"
+            android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.MuseRoom" />
         <activity
@@ -84,6 +101,8 @@
             android:process=":slot8"
             android:exported="false"
             android:launchMode="singleTask"
+            android:taskAffinity="id.museroom.app.slot8"
+            android:autoRemoveFromRecents="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.MuseRoom" />
     </application>

@@ -7,7 +7,9 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.OpenableColumns
 import android.os.Build
+import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
@@ -45,6 +47,7 @@ class MainActivity : Activity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        if (maybeReturnToLastRoom(intent)) return
         val scroll = ScrollView(this).apply { setBackgroundColor(Palette.BG) }
         container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -58,6 +61,28 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::container.isInitialized) render()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        maybeReturnToLastRoom(intent)
+    }
+
+    /**
+     * Ikon launcher sesudah Home: teruskan ke chat akun terakhir seperti
+     * ditinggal, kecuali Kukuh sendiri memilih dashboard lewat tombol
+     * kembali in-app (last-room = "dashboard"). Intent bukan launcher
+     * (mis. dari goHome) tidak diteruskan.
+     */
+    private fun maybeReturnToLastRoom(intent: Intent?): Boolean {
+        if (intent?.action != Intent.ACTION_MAIN) return false
+        if (intent.categories?.contains(Intent.CATEGORY_LAUNCHER) != true) return false
+        val last = Store.readLastRoom(this)
+        if (last.isBlank() || last == "dashboard") return false
+        val account = Store.load(this).accounts.firstOrNull { it.id == last } ?: return false
+        openAccount(account)
+        return true
     }
 
     private fun awakeSlots(): Set<Int> {
@@ -102,6 +127,10 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         addRow.addView(ghostButton(this, "+ Proxy") { addGroup(data) }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { leftMargin = dp(8) }
+        })
+        addRow.addView(ghostButton(this, "+ VPN") { importVpn() }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { leftMargin = dp(8) }
         })
@@ -163,6 +192,7 @@ class MainActivity : Activity() {
             container.addView(c)
         }
         accounts.forEach { account ->
+            val vpn = data.vpns.firstOrNull { it.id == account.vpnId }
             val proxy = data.proxies.firstOrNull { it.id == account.proxyId }
             val group = data.groups.firstOrNull { it.id == proxy?.groupId }
             val state = Store.readState(this, account.id)
@@ -182,6 +212,7 @@ class MainActivity : Activity() {
             mid.addView(body(
                 this,
                 (if (isAwake) "● Bangun" else "○ Tidur") + " · " + when {
+                    vpn != null -> "VPN ${vpn.name} · ${vpn.endpoint}"
                     account.noProxy -> "Tanpa proxy (ikut jaringan/VPN HP)"
                     proxy == null -> "belum dikunci ke proxy"
                     group != null && group.officialOk && group.quotaBytes > 0 ->
@@ -203,7 +234,7 @@ class MainActivity : Activity() {
                 this,
                 buildString {
                     if (state.exitIp.isNotBlank()) append("IP keluar terakhir ${state.exitIp} · ")
-                    if (account.noProxy) {
+                    if (account.noProxy && vpn == null) {
                         append("pemakaian lokal tidak dihitung (tanpa proxy)")
                     } else {
                         append("lokal hari ini ${fmtBytes(account.localTodayBytes)}")
@@ -309,17 +340,66 @@ class MainActivity : Activity() {
             }
             container.addView(c)
         }
+        renderVpns(data)
+    }
+
+    /** Kartu profil VPN di bawah Monitoring. */
+    private fun renderVpns(data: Store.Data) {
+        if (data.vpns.isEmpty()) return
+        container.addView(spacer(this, 4))
+        container.addView(sectionTitle(this, "VPN"))
+        container.addView(spacer(this, 8))
+        data.vpns.forEach { vpn ->
+            val holder = data.accounts.firstOrNull { it.vpnId == vpn.id }
+            val c = card(this)
+            val top = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            val mid = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            mid.addView(title(this, vpn.name, 16f).apply { maxLines = 1 })
+            mid.addView(body(
+                this,
+                "WireGuard · ${vpn.endpoint} · " + (holder?.let { "dipakai ${it.name}" } ?: "bebas"),
+                muted = true, size = 13f
+            ))
+            top.addView(mid)
+            top.addView(iconButton(this, "⋮", "Menu VPN ${vpn.name}") {
+                AlertDialog.Builder(this)
+                    .setTitle(vpn.name)
+                    .setItems(arrayOf("Hapus VPN")) { _, _ ->
+                        AlertDialog.Builder(this)
+                            .setTitle("Hapus VPN ${vpn.name}?")
+                            .setMessage("Profil dan konfigurasi terenkripsinya dihapus dari HP ini. Akun yang memakainya kembali belum dikunci.")
+                            .setPositiveButton("Hapus") { _, _ ->
+                                val fresh = Store.load(this)
+                                fresh.accounts.forEach {
+                                    if (it.vpnId == vpn.id) { it.vpnId = ""; it.noProxy = false }
+                                }
+                                fresh.vpns.removeAll { it.id == vpn.id }
+                                Store.save(this, fresh)
+                                render()
+                            }
+                            .setNegativeButton("Batal", null)
+                            .show()
+                    }
+                    .setNegativeButton("Batal", null)
+                    .show()
+            })
+            c.addView(top)
+            container.addView(c)
+        }
     }
 
     private fun accountMenu(data: Store.Data, account: Account, isAwake: Boolean) {
-        val items = mutableListOf("Ganti proxy", "Ganti nama")
+        val items = mutableListOf("Ganti jalur (proxy/VPN)", "Ganti nama")
         if (isAwake) items += "Tidurkan"
         items += "Hapus akun"
         AlertDialog.Builder(this)
             .setTitle(account.name)
             .setItems(items.toTypedArray()) { _, which ->
                 when (items[which]) {
-                    "Ganti proxy" -> pickRoute(data, account)
+                    "Ganti jalur (proxy/VPN)" -> pickRoute(data, account)
                     "Ganti nama" -> renameAccount(data, account)
                     "Tidurkan" -> sleepAccount(account)
                     "Hapus akun" -> deleteAccount(data, account)
@@ -441,6 +521,7 @@ class MainActivity : Activity() {
     }
 
     private fun openAccount(account: Account) {
+        Store.writeLastRoom(this, account.id)
         val cls = when (account.slot) {
             1 -> Slot1Activity::class.java
             2 -> Slot2Activity::class.java
@@ -504,16 +585,25 @@ class MainActivity : Activity() {
             Store.save(this, data)
             render()
         }
+        // Urutan label: tanpa proxy, profil VPN, proxy Webshare, belum dikunci.
         val labels = mutableListOf(
             "Tanpa proxy (ikut jaringan/VPN HP)" +
-                if (account.noProxy) " · dipakai akun ini" else ""
+                if (account.noProxy && account.vpnId.isBlank()) " · dipakai akun ini" else ""
         )
+        labels += data.vpns.map { v ->
+            val holder = data.accounts.firstOrNull { it.vpnId == v.id && it.id != account.id }
+            "VPN ${v.name} · ${v.endpoint}" + when {
+                v.id == account.vpnId -> " · dipakai akun ini"
+                holder != null -> " · dipakai ${holder.name}"
+                else -> " · bebas"
+            }
+        }
         labels += data.proxies.map { p ->
             val group = data.groups.firstOrNull { it.id == p.groupId }
             val holder = data.accounts.firstOrNull { it.proxyId == p.id && it.id != account.id }
             "${group?.name ?: "-"} · ${p.label()}" +
                 when {
-                    p.id == account.proxyId -> " · dipakai akun ini"
+                    p.id == account.proxyId && account.vpnId.isBlank() -> " · dipakai akun ini"
                     holder != null -> " · dipakai ${holder.name}"
                     else -> " · bebas"
                 }
@@ -525,21 +615,29 @@ class MainActivity : Activity() {
                 when {
                     which == 0 -> {
                         account.proxyId = ""
+                        account.vpnId = ""
                         account.noProxy = true
                         finish()
                     }
                     isNew && which == labels.lastIndex -> finish()
+                    which <= data.vpns.size -> {
+                        val chosen = data.vpns[which - 1]
+                        account.vpnId = chosen.id
+                        account.proxyId = ""
+                        account.noProxy = false
+                        finish()
+                    }
                     else -> {
-                        val chosen = data.proxies[which - 1]
+                        val chosen = data.proxies[which - 1 - data.vpns.size]
                         val holder = data.accounts.firstOrNull {
                             it.proxyId == chosen.id && it.id != account.id
                         }
                         if (holder == null) {
                             account.proxyId = chosen.id
+                            account.vpnId = ""
                             account.noProxy = false
                             finish()
                         } else {
-                            // Tidak ada timpa diam-diam.
                             AlertDialog.Builder(this)
                                 .setTitle("Proxy dipakai ${holder.name}")
                                 .setMessage(
@@ -548,6 +646,7 @@ class MainActivity : Activity() {
                                 )
                                 .setPositiveButton("Pakai bersama") { _, _ ->
                                     account.proxyId = chosen.id
+                                    account.vpnId = ""
                                     account.noProxy = false
                                     finish()
                                 }
@@ -555,6 +654,7 @@ class MainActivity : Activity() {
                                     holder.proxyId = ""
                                     holder.noProxy = false
                                     account.proxyId = chosen.id
+                                    account.vpnId = ""
                                     account.noProxy = false
                                     finish()
                                 }
@@ -566,6 +666,69 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Batal", null)
             .show()
+    }
+
+    /** Impor berkas .conf WireGuard (mis. Proton) jadi profil VPN.
+     *  Isi berkas langsung dienkripsi Keystore, tidak ditampilkan lagi. */
+    private fun importVpn() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_IMPORT_VPN)
+        } catch (e: Exception) {
+            toast("Pemilih berkas tidak bisa dibuka di HP ini")
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_IMPORT_VPN || resultCode != RESULT_OK) return
+        val uri: Uri = data?.data ?: return
+        val text = try {
+            contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+        } catch (e: Exception) { "" }
+        val info = WireGuardConf.parse(text)
+        if (info == null) {
+            errorDialog(
+                "Berkas tidak terbaca",
+                "Berkas itu bukan konfigurasi WireGuard yang lengkap " +
+                    "(perlu [Interface] PrivateKey+Address dan [Peer] PublicKey+Endpoint). " +
+                    "Unduh ulang .conf-nya dari penyedia VPN, lalu impor lagi."
+            )
+            return
+        }
+        var suggested = "VPN"
+        try {
+            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) {
+                    suggested = cursor.getString(idx)
+                        .substringBeforeLast('.')
+                        .ifBlank { "VPN" }
+                }
+            }
+        } catch (e: Exception) { }
+        inputDialog("Nama VPN", "Beri nama, mis. Proton Jepang", initial = suggested) { name ->
+            if (name.isBlank()) return@inputDialog
+            val fresh = Store.load(this)
+            if (fresh.vpns.any { it.name.equals(name, true) }) {
+                toast("Nama VPN sudah dipakai")
+                return@inputDialog
+            }
+            fresh.vpns += VpnProfile(
+                id = Store.newId("vpn"),
+                name = name,
+                sealedConf = Crypto.seal(text),
+                endpoint = info.endpoint,
+            )
+            Store.save(this, fresh)
+            toast("VPN $name tersimpan terenkripsi. Pasang ke akun lewat Ganti jalur.")
+            render()
+        }
     }
 
     private fun addGroup(data: Store.Data) {
@@ -737,4 +900,8 @@ class MainActivity : Activity() {
 
     private fun toast(text: String) =
         Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    companion object {
+        private const val REQ_IMPORT_VPN = 77
+    }
 }
