@@ -54,6 +54,23 @@ object Avatar {
         return save(ctx, accountId, bmp)
     }
 
+    /**
+     * Hapus sekali cache avatar tangkapan lama (termasuk salah tangkap
+     * ikon berkas) saat naik ke cara crop WebView. Avatar manual galeri
+     * tidak disentuh.
+     */
+    fun clearStaleOnce(ctx: Context) {
+        val prefs = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+        if (prefs.getInt("avatar-cache-version", 0) >= 2) return
+        ctx.filesDir.listFiles()?.forEach { f ->
+            if (f.name.startsWith("avatar-") && f.name.endsWith(".png")) {
+                val id = f.name.removePrefix("avatar-").removeSuffix(".png")
+                if (!prefs.getBoolean("avatar-manual-$id", false)) f.delete()
+            }
+        }
+        prefs.edit().putInt("avatar-cache-version", 2).apply()
+    }
+
     fun delete(ctx: Context, accountId: String) {
         try { file(ctx, accountId).delete() } catch (e: Exception) { }
     }
@@ -74,10 +91,8 @@ object Avatar {
      */
     val LIVE_JS = """
         (function(){
-          if (window.__mrLiveBusy) return 'busy';
-          window.__mrLiveBusy = true;
-          var statusRe = /(sedang|memeriksa|menanggapi|bekerja|menggenerate|membuat|berpikir|working|thinking|generating|responding|checking)/i;
-          var bestStatus = null, bestStatusText = '';
+          var statusRe = /(sedang bekerja|sedang menanggapi|sedang memeriksa|memeriksa|sedang berpikir|sedang membuat|menggenerate|thinking|working|generating|responding|checking)/i;
+          var best = null, bestText = '', bestScore = -1;
           var nodes = document.querySelectorAll('div,span,p');
           for (var i = 0; i < nodes.length; i++) {
             var el = nodes[i];
@@ -85,70 +100,15 @@ object Avatar {
             var t = (el.innerText || '').trim();
             if (!t || t.length > 60 || !statusRe.test(t)) continue;
             var r = el.getBoundingClientRect();
-            if (r.width === 0 || r.top > window.innerHeight * 0.45) continue;
-            if (!bestStatus || r.top < bestStatus.top) { bestStatus = r; bestStatusText = t; }
+            if (r.width === 0 || r.width > window.innerWidth * 0.75) continue;
+            if (r.top < 0 || r.top > window.innerHeight * 0.28) continue;
+            var cx = r.left + r.width / 2;
+            var off = Math.abs(cx - window.innerWidth / 2);
+            if (off > window.innerWidth * 0.28) continue;
+            var score = 100 - off / 4 - r.top / 8;
+            if (score > bestScore) { bestScore = score; best = r; bestText = t; }
           }
-          var kind = bestStatus ? 'working' : '';
-          var status = bestStatusText;
-          function finish(img) {
-            window.__mrLive = JSON.stringify({kind: kind, status: status, img: img || ''});
-            window.__mrLiveBusy = false;
-          }
-          var media = Array.prototype.slice.call(
-            document.querySelectorAll('img,canvas,video'));
-          var best = null, bestScore = -1;
-          media.forEach(function(m){
-            var r = m.getBoundingClientRect();
-            if (r.width < 36 || r.width > 260 || r.height < 36 || r.height > 260) return;
-            if (r.top > window.innerHeight * 0.5) return;
-            var ratio = r.width / r.height;
-            if (ratio < 0.65 || ratio > 1.55) return;
-            var hay = ((m.alt||'') + ' ' + (m.className||'') + ' ' +
-              (m.getAttribute && m.getAttribute('src') || '')).toLowerCase();
-            if (/logo|icon|sprite|emoji|sticker|thumbnail|upload|attachment|banner|cover|file/.test(hay)) return;
-            var score = 0;
-            if (/avatar|profile|assistant|muse/.test(hay)) score += 10;
-            if (r.width >= 56) score += 4;
-            if (Math.abs(ratio - 1) < 0.2) score += 3;
-            if (bestStatus) {
-              var dx = (r.left + r.width/2) - (bestStatus.left + bestStatus.width/2);
-              var dy = (r.top + r.height/2) - (bestStatus.top + bestStatus.height/2);
-              var dist = Math.sqrt(dx*dx + dy*dy);
-              if (dist > 340) return;
-              score += Math.max(0, 14 - dist / 28);
-            } else if (!/avatar|profile|assistant|muse/.test(hay)) {
-              return;
-            }
-            if (score > bestScore) { bestScore = score; best = m; }
-          });
-          if (!best) { finish(''); return 'status-only'; }
-          try {
-            var nw = best.naturalWidth || best.videoWidth || best.width;
-            var nh = best.naturalHeight || best.videoHeight || best.height;
-            if (!nw || !nh) { finish(''); return 'no-size'; }
-            var c = document.createElement('canvas');
-            c.width = 256; c.height = 256;
-            var x = c.getContext('2d');
-            var side = Math.min(nw, nh);
-            x.drawImage(best, (nw-side)/2, (nh-side)/2, side, side, 0, 0, 256, 256);
-            finish(c.toDataURL('image/png'));
-            return 'frame';
-          } catch (e) {
-            if (best.tagName === 'IMG' && best.src) {
-              fetch(best.currentSrc || best.src, {credentials: 'include'})
-                .then(function(r){ return r.blob(); })
-                .then(function(b){
-                  var fr = new FileReader();
-                  fr.onload = function(){ finish(fr.result); };
-                  fr.onerror = function(){ finish(''); };
-                  fr.readAsDataURL(b);
-                })
-                .catch(function(){ finish(''); });
-              return 'fetch';
-            }
-            finish('');
-            return 'blocked';
-          }
+          return JSON.stringify({kind: best ? 'working' : '', status: bestText});
         })()
     """.trimIndent()
 }

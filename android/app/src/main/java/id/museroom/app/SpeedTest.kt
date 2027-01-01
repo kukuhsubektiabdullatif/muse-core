@@ -58,7 +58,10 @@ object SpeedTest {
      * 127.0.0.1:localPort; 0 berarti langsung (tanpa proxy/VPN HP).
      * Dipanggil dari thread latar.
      */
-    fun run(localPort: Int, routeLabel: String): Result {
+    fun run(
+        localPort: Int, routeLabel: String,
+        onProgress: (String) -> Unit = {}
+    ): Result {
         val proxy = if (localPort > 0)
             Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", localPort))
         else Proxy.NO_PROXY
@@ -67,6 +70,7 @@ object SpeedTest {
         var down = 0.0
         var up = 0.0
         try {
+            onProgress("Menyambung lewat jalur akun…")
             // IP keluar + ping dari sambungan pertama.
             val t0 = System.nanoTime()
             val c = open("https://api.ipify.org", proxy)
@@ -74,6 +78,7 @@ object SpeedTest {
             c.disconnect()
             ping = (System.nanoTime() - t0) / 1_000_000
 
+            onProgress("Mengukur unduh… 0%")
             // Unduh ~5 MB dari endpoint uji Cloudflare.
             val bytes = 5_000_000
             val d0 = System.nanoTime()
@@ -85,12 +90,15 @@ object SpeedTest {
                     val n = input.read(buf)
                     if (n < 0) break
                     got += n
+                    onProgress("Mengukur unduh… " +
+                        (got * 100 / bytes).coerceAtMost(100) + "%")
                 }
             }
             dc.disconnect()
             val dSec = (System.nanoTime() - d0) / 1e9
             if (dSec > 0 && got > 0) down = got * 8.0 / dSec / 1e6
 
+            onProgress("Mengukur unggah… 0%")
             // Unggah ~2 MB.
             val upBytes = 2_000_000
             val u0 = System.nanoTime()
@@ -107,6 +115,8 @@ object SpeedTest {
                     val n = minOf(chunk.size, upBytes - sent)
                     out.write(chunk, 0, n)
                     sent += n
+                    onProgress("Mengukur unggah… " +
+                        (sent * 100 / upBytes).coerceAtMost(100) + "%")
                 }
                 out.flush()
             }

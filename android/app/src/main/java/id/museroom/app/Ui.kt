@@ -455,3 +455,43 @@ fun splashOverlay(ctx: Context, onDone: () -> Unit): View {
     }
     return root
 }
+
+/**
+ * Tombol tambah kecil premium: persegi panjang rounded, teks ringkas,
+ * tidak memenuhi layar. Dipakai +Akun/+Proxy/+VPN di beranda.
+ */
+fun premiumAddButton(
+    ctx: Context, text: String, primary: Boolean = false, onClick: () -> Unit
+): Button = Button(ctx).apply {
+    this.text = text
+    isAllCaps = false
+    textSize = 13.5f
+    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    setTextColor(if (primary) Palette.ON_PILL else Palette.TEXT)
+    minHeight = ctx.dp(40)
+    minimumHeight = ctx.dp(40)
+    setPadding(ctx.dp(10), 0, ctx.dp(10), 0)
+    background = GradientDrawable().apply {
+        setColor(if (primary) Palette.PILL else Palette.SURFACE2)
+        cornerRadius = ctx.dp(14).toFloat()
+        if (!primary) setStroke(ctx.dp(1), Palette.STROKE)
+    }
+    setOnClickListener { onClick() }
+}
+
+/** Label status dalam kolom pill rounded (Tidur/Bangun/Sedang bekerja…). */
+fun statusPill(ctx: Context, text: String, color: Int): TextView = TextView(ctx).apply {
+    this.text = text
+    textSize = 13f
+    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    setTextColor(color)
+    gravity = android.view.Gravity.CENTER
+    maxLines = 1
+    ellipsize = android.text.TextUtils.TruncateAt.END
+    setPadding(ctx.dp(10), ctx.dp(3), ctx.dp(10), ctx.dp(3))
+    background = GradientDrawable().apply {
+        cornerRadius = ctx.dp(999).toFloat()
+        setColor((color and 0x00FFFFFF) or 0x26000000)
+        setStroke(ctx.dp(1), (color and 0x00FFFFFF) or 0x66000000)
+    }
+}

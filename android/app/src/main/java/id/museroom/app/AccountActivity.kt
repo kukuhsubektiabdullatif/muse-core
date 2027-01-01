@@ -78,6 +78,8 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     @Volatile private var routeReady = false
 
     private var errorPanel: LinearLayout? = null
+    private var placeholder: FrameLayout? = null
+    private var frameTick = 0
     private var loadingBar: ProgressBar? = null
     @Volatile private var foreground = false
     private val io = Executors.newSingleThreadExecutor()
@@ -327,6 +329,9 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
 
                 override fun onPageFinished(view: WebView, url: String) {
                     loadingBar?.visibility = View.GONE
+                    placeholder?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction {
+                        placeholder?.visibility = View.GONE
+                    }?.start()
                     rememberUrl(url)
                     CookieManager.getInstance().flush()
                     startApprovalWatcher()
@@ -353,6 +358,47 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         webView = wv
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
         frame.addView(wv)
+
+        // Placeholder frame terakhir akun ini + avatar/nama menyambung,
+        // supaya pindah akun tidak terasa membuka aplikasi baru dari
+        // layar kosong. Hilang memudar begitu halaman selesai dimuat.
+        placeholder = FrameLayout(this).apply {
+            setBackgroundColor(Palette.BG)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            val frameFile = Store.frameFile(this@AccountActivity, accountId)
+            if (frameFile.exists()) {
+                addView(android.widget.ImageView(this@AccountActivity).apply {
+                    setImageBitmap(android.graphics.BitmapFactory.decodeFile(frameFile.absolutePath))
+                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    alpha = 0.55f
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                })
+            }
+            val center = LinearLayout(this@AccountActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER
+                )
+            }
+            center.addView(museAvatar(this@AccountActivity, accountId, 72).apply {
+                (layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL
+            })
+            center.addView(spacer(this@AccountActivity, 10))
+            center.addView(title(this@AccountActivity, accountName, 18f).apply {
+                gravity = Gravity.CENTER
+            })
+            center.addView(body(this@AccountActivity, "Menyambung…", muted = true, size = 13f).apply {
+                gravity = Gravity.CENTER
+            })
+            addView(center)
+        }
+        frame.addView(placeholder)
 
         errorPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -511,6 +557,8 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     /** Satu-satunya pintu memuat halaman awal: jalur sudah terpasang. */
     private fun readyLoad(wv: WebView) {
         routeReady = true
+        state = state.copy(forwarderPort = localPort)
+        persistState()
         hideError()
         wv.visibility = View.VISIBLE
         wv.loadUrl(state.lastUrl.takeIf { isRestorable(it) } ?: "https://muse.ai")
@@ -565,6 +613,8 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             putExtra(EXTRA_ACCOUNT_NAME, target.name)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         })
+        @Suppress("DEPRECATION")
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
     }
 
     private fun chatMenu() {
@@ -946,7 +996,8 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     }
 
     private fun sleepNow() {
-        state = state.copy(awake = false)
+        captureFrameAndAvatar()
+        state = state.copy(awake = false, forwarderPort = 0)
         persistAll()
         finish()
         Process.killProcess(Process.myPid())
@@ -970,6 +1021,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
 
     override fun onPause() {
         foreground = false
+        captureFrameAndAvatar()
         persistAll()
         // WebView tidak di-pause penuh: pemantau persetujuan harus tetap
         // hidup saat akun bangun di latar supaya notif bisa muncul.
@@ -999,7 +1051,7 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         // Akun terakhir yang dilihat tidak ditidurkan paksa: kembali dari
         // Home harus persis seperti ditinggal. Akun latar lain tetap tidur.
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && !foreground &&
-            Store.readLastRoom(this) != accountId
+            accountId !in Store.recentAccountIds(this, Store.load(this))
         ) {
             sleepNow()
         }
@@ -1030,36 +1082,85 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         val wv = webView ?: return
         if (!routeReady) return
         liveTick++
-        // Frame tiap putaran saat bekerja; saat idle cukup sesekali,
-        // status tetap dibaca tiap putaran pemantau (4 detik).
-        wv.evaluateJavascript(Avatar.LIVE_JS) { _ ->
-            approvalHandler.postDelayed({
-                wv.evaluateJavascript("window.__mrLive || ''") { raw ->
-                    try {
-                        val text = org.json.JSONTokener(raw ?: "\"\"").nextValue().toString()
-                        if (text.isBlank()) return@evaluateJavascript
-                        val o = org.json.JSONObject(text)
-                        val kind = o.optString("kind")
-                        val status = o.optString("status")
-                        val img = o.optString("img")
-                        val manual = getSharedPreferences("ui", MODE_PRIVATE)
-                            .getBoolean("avatar-manual-$accountId", false)
-                        if (!manual && img.startsWith("data:image") &&
-                            (kind == "working" || liveTick % 4 == 1)
-                        ) {
-                            io.execute { Avatar.saveDataUrl(this, accountId, img) }
-                        }
-                        if (state.liveKind != "approval" &&
-                            (state.liveKind != kind || state.liveStatus != status)
-                        ) {
-                            state = state.copy(liveKind = kind, liveStatus = status)
-                            persistState()
-                        }
-                    } catch (e: Exception) {
-                        // Halaman berubah struktur: dashboard pakai frame terakhir.
+        // Status dari pill di tengah atas saja; avatar dicrop langsung
+        // dari tampilan WebView (maskot di tengah atas chat), berhenti
+        // menebak elemen DOM yang selama ini gagal diam-diam.
+        wv.evaluateJavascript(Avatar.LIVE_JS) { raw ->
+            try {
+                val text = org.json.JSONTokener(raw ?: "\"\"").nextValue().toString()
+                if (text.isNotBlank()) {
+                    val o = org.json.JSONObject(text)
+                    val kind = o.optString("kind")
+                    val status = o.optString("status")
+                    if (state.liveKind != "approval" &&
+                        (state.liveKind != kind || state.liveStatus != status)
+                    ) {
+                        state = state.copy(liveKind = kind, liveStatus = status)
+                        persistState()
                     }
                 }
-            }, 900)
+            } catch (e: Exception) {
+                // Halaman berubah struktur: dashboard pakai frame terakhir.
+            }
+        }
+        if (foreground) captureFrameAndAvatar()
+    }
+
+    /**
+     * Crop maskot dari tampilan WebView sendiri + simpan frame terakhir
+     * chat sebagai placeholder pindah akun. Hanya saat halaman Muse
+     * tampil di depan supaya crop-nya benar-benar maskot akun ini.
+     */
+    private fun captureFrameAndAvatar() {
+        val wv = webView ?: return
+        if (!routeReady || wv.width <= 0 || wv.height <= 0) return
+        val url = wv.url.orEmpty()
+        if (!url.contains("muse.ai") && !url.contains("meta.ai")) return
+        try {
+            val scale = 0.5f
+            val bmp = android.graphics.Bitmap.createBitmap(
+                (wv.width * scale).toInt(), (wv.height * scale).toInt(),
+                android.graphics.Bitmap.Config.ARGB_8888
+            )
+            val canvas = android.graphics.Canvas(bmp)
+            canvas.scale(scale, scale)
+            wv.draw(canvas)
+            // Maskot Muse: tengah horizontal, dekat atas area chat.
+            val side = minOf((bmp.width * 0.20f).toInt(), (bmp.height * 0.11f).toInt())
+                .coerceAtLeast(48)
+            val cx = bmp.width / 2
+            val cy = (bmp.height * 0.078f).toInt()
+            val left = (cx - side / 2).coerceIn(0, bmp.width - side)
+            val top = (cy - side / 2).coerceIn(0, bmp.height - side)
+            val crop = android.graphics.Bitmap.createBitmap(bmp, left, top, side, side)
+            // Tolak crop kosong/seragam (halaman belum menggambar maskot).
+            var varied = false
+            val first = crop.getPixel(side / 2, side / 2)
+            outer@ for (yy in 0 until side step 8) {
+                for (xx in 0 until side step 8) {
+                    if (kotlin.math.abs(crop.getPixel(xx, yy) - first) > 0x101010) {
+                        varied = true; break@outer
+                    }
+                }
+            }
+            val manual = getSharedPreferences("ui", MODE_PRIVATE)
+                .getBoolean("avatar-manual-$accountId", false)
+            val saveFrame = ++frameTick % 8 == 1
+            io.execute {
+                if (varied && !manual) Avatar.save(this, accountId, crop)
+                if (saveFrame) {
+                    try {
+                        val small = android.graphics.Bitmap.createScaledBitmap(
+                            bmp, 360, (360f * bmp.height / bmp.width).toInt(), true
+                        )
+                        java.io.FileOutputStream(Store.frameFile(this, accountId)).use { out ->
+                            small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, out)
+                        }
+                    } catch (e: Exception) { }
+                }
+            }
+        } catch (e: Exception) {
+            // Crop gagal: dashboard pakai avatar/frame terakhir.
         }
     }
 

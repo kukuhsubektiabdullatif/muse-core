@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Palette.init(this)
+        Avatar.clearStaleOnce(this)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -156,20 +157,31 @@ class MainActivity : Activity() {
         container.addView(head)
         container.addView(spacer(this, 14))
 
-        // Aksi tambah selalu jelas dan terpisah dari membuka akun.
-        val addRow = row(this)
-        addRow.addView(accentButton(this, "+ Tambah akun") { addAccount(data) }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        // Aksi tambah kecil premium: tiga tombol ringkas dibalut satu
+        // elemen persegi panjang rounded, tidak memenuhi layar.
+        val addWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Palette.SURFACE)
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Palette.STROKE)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        addWrap.addView(premiumAddButton(this, "+ Akun", primary = true) { addAccount(data) }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
         })
-        addRow.addView(ghostButton(this, "+ Proxy") { addGroup(data) }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { leftMargin = dp(8) }
+        addWrap.addView(premiumAddButton(this, "+ Proxy") { addGroup(data) }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { leftMargin = dp(6) }
         })
-        addRow.addView(ghostButton(this, "+ VPN") { importVpn() }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { leftMargin = dp(8) }
+        addWrap.addView(premiumAddButton(this, "+ VPN") { importVpn() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { leftMargin = dp(6) }
         })
-        container.addView(addRow)
+        container.addView(addWrap)
         container.addView(spacer(this, 14))
 
         if (data.accounts.size + data.groups.size > 4) {
@@ -325,28 +337,29 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     .apply { leftMargin = dp(14) }
             }
-            // Baris 1: jalur · status sebaris, paling besar.
-            mid.addView(android.widget.TextView(this).apply {
-                text = android.text.SpannableString("$routeWord · $statusWord").apply {
-                    setSpan(
-                        android.text.style.ForegroundColorSpan(routeColor),
-                        0, routeWord.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                    setSpan(
-                        android.text.style.ForegroundColorSpan(statusColor),
-                        routeWord.length + 3, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                }
+            // Baris 1: jalur besar + status dalam kolom pill rounded,
+            // dijejerkan sebaris di kanan avatar.
+            val routeRow = row(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(28)
+                )
+            }
+            routeRow.addView(android.widget.TextView(this).apply {
+                text = routeWord
+                setTextColor(routeColor)
                 textSize = 20f
                 typeface = android.graphics.Typeface.create(
                     android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD
                 )
                 maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(26)
-                )
             })
+            routeRow.addView(statusPill(this, statusWord, statusColor).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(24)
+                ).apply { leftMargin = dp(8) }
+            })
+            mid.addView(routeRow)
             // Baris 2: label jalur dipotong beberapa huruf depan saja.
             mid.addView(body(this, shortLabel, muted = true, size = 14f).apply {
                 maxLines = 1
@@ -585,8 +598,9 @@ class MainActivity : Activity() {
         if (excess <= 0) return
         val now = System.currentTimeMillis() / 1000
         val graceSec = Store.autoSleepGraceMin(this) * 60L
+        val recent = Store.recentAccountIds(this, data)
         val candidate = awakeAccounts
-            .filter { !it.keepAwake }
+            .filter { !it.keepAwake && it.id !in recent }
             .map { it to Store.readState(this, it.id) }
             .filter { (_, st) ->
                 st.liveKind != "working" && st.liveKind != "approval" &&
@@ -778,6 +792,8 @@ class MainActivity : Activity() {
             putExtra(AccountActivity.EXTRA_ACCOUNT_NAME, account.name)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         })
+        @Suppress("DEPRECATION")
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
     }
 
     private fun inputDialog(
@@ -1245,37 +1261,43 @@ class MainActivity : Activity() {
         account: Account, vpn: VpnProfile?, proxy: ProxyEntry?,
         isAwake: Boolean, routeLabel: String
     ) {
-        toast("Mengetes kecepatan ${account.name} lewat $routeLabel…")
-        val startedAt = System.currentTimeMillis() / 1000
-        if (isAwake) {
-            sendBroadcast(Intent(AccountActivity.ACTION_SPEED_TEST).apply {
-                setPackage(packageName)
-                putExtra(AccountActivity.EXTRA_ACCOUNT_ID, account.id)
+        // Progres tampil selama tes, bukan dialog gagal sesudah menunggu.
+        val progressText = body(this, "Menyiapkan jalur…", muted = true, size = 14f)
+        val progressBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(16), dp(24), dp(8))
+            addView(ProgressBar(this@MainActivity).apply {
+                isIndeterminate = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { gravity = Gravity.CENTER_HORIZONTAL }
             })
-            // Tunggu hasil dari proses slot (maks ~60 detik).
-            io.execute {
-                var result: SpeedTest.Result? = null
-                for (i in 0 until 60) {
-                    Thread.sleep(1000)
-                    val r = Store.readSpeed(this, account.id)
-                    if (r != null && r.atUnix >= startedAt) { result = r; break }
-                }
-                runOnUiThread {
-                    if (result == null) errorDialog(
-                        "Tes kecepatan belum selesai",
-                        "Proses akun belum menulis hasil. Buka chat akun itu sebentar " +
-                            "supaya jalurnya siap, lalu tes lagi."
-                    ) else showSpeedResult(account, result!!)
-                    render()
-                }
-            }
-            return
+            addView(spacer(this@MainActivity, 12))
+            addView(progressText)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Tes kecepatan ${account.name}")
+            .setView(progressBox)
+            .setCancelable(false)
+            .show()
+        val onProgress: (String) -> Unit = { stage ->
+            runOnUiThread { progressText.text = stage }
         }
         io.execute {
             var tunnel: VpnTunnel? = null
             var fwd: Forwarder? = null
             val result = try {
+                val awakePort = if (isAwake)
+                    Store.readState(this, account.id).forwarderPort else 0
                 val localPort = when {
+                    // Akun bangun: tes langsung dari beranda lewat port
+                    // forwarder akun yang sudah terpasang di HP yang sama.
+                    // Tidak broadcast antarproses, tidak tunnel kedua.
+                    isAwake && awakePort > 0 -> awakePort
+                    isAwake && account.noProxy -> 0
+                    isAwake -> throw IllegalStateException(
+                        "jalur akun belum siap, buka chatnya sebentar lalu tes lagi"
+                    )
                     vpn != null -> {
                         val conf = Crypto.unseal(vpn.sealedConf)
                             ?: throw IllegalStateException("Konfigurasi VPN tidak terbaca")
@@ -1292,7 +1314,7 @@ class MainActivity : Activity() {
                     }
                     else -> 0
                 }
-                SpeedTest.run(localPort, routeLabel)
+                SpeedTest.run(localPort, routeLabel, onProgress)
             } catch (e: Exception) {
                 SpeedTest.Result(0.0, 0.0, -1, "", System.currentTimeMillis() / 1000,
                     routeLabel, e.message ?: e.javaClass.simpleName)
@@ -1301,7 +1323,11 @@ class MainActivity : Activity() {
                 try { tunnel?.stop() } catch (e: Exception) { }
             }
             Store.writeSpeed(this, account.id, result)
-            runOnUiThread { showSpeedResult(account, result); render() }
+            runOnUiThread {
+                dialog.dismiss()
+                showSpeedResult(account, result)
+                render()
+            }
         }
     }
 

@@ -248,6 +248,9 @@ object Store {
         val liveStatus: String = "",
         /** Kapan proses akun ini bangun (untuk tenggang auto tidur). */
         val awakeSinceUnix: Long = 0,
+        /** Port forwarder lokal akun bangun (0 = tidak ada), untuk tes
+         *  kecepatan langsung dari beranda tanpa broadcast antarproses. */
+        val forwarderPort: Int = 0,
     )
 
     fun writeState(ctx: Context, accountId: String, state: AccountState) {
@@ -261,6 +264,7 @@ object Store {
                     put("liveKind", state.liveKind)
                     put("liveStatus", state.liveStatus)
                     put("awakeSinceUnix", state.awakeSinceUnix)
+                    put("forwarderPort", state.forwarderPort)
                 }.toString()
             )
         } catch (e: Exception) {
@@ -279,6 +283,7 @@ object Store {
                 liveKind = o.optString("liveKind"),
                 liveStatus = o.optString("liveStatus"),
                 awakeSinceUnix = o.optLong("awakeSinceUnix"),
+                forwarderPort = o.optInt("forwarderPort"),
             )
         }
     } catch (e: Exception) {
@@ -306,7 +311,17 @@ object Store {
         if (!f.exists()) null else SpeedTest.Result.fromJson(f.readText())
     } catch (e: Exception) { null }
 
+    /** Frame terakhir chat akun (placeholder saat pindah akun). */
+    fun frameFile(ctx: Context, accountId: String) =
+        File(ctx.filesDir, "frame-$accountId.jpg")
+
+    /** Dua akun terakhir dibuka: dilindungi keep-alive ringan. */
+    fun recentAccountIds(ctx: Context, data: Data): Set<String> =
+        data.accounts.sortedByDescending { readState(ctx, it.id).lastOpenedUnix }
+            .take(2).map { it.id }.toSet()
+
     fun deleteAccountFiles(ctx: Context, accountId: String) {
+        frameFile(ctx, accountId).delete()
         File(ctx.filesDir, "usage-$accountId.json").delete()
         File(ctx.filesDir, "state-$accountId.json").delete()
         File(ctx.filesDir, "speed-$accountId.json").delete()
