@@ -95,51 +95,11 @@ tasks.named("preBuild") { dependsOn(buildWireproxy) }
 
 // Logo asli (lockup ada teks + pintu) dan gambar panduan disimpan base64
 // teks (konektor GitHub hanya bisa push teks), didecode ulang jadi aset
-// sebelum build. Piksel logo tidak diubah, bukan gambar ulang.
-val decodeLogoAndGuide by tasks.registering {
-    doLast {
-        try {
-        val lockupB64 = file("../assets/logo-lockup-crop.png.b64")
-        if (lockupB64.exists()) {
-            val out = file("src/main/assets/logo_lockup.png")
-            out.parentFile.mkdirs()
-            out.writeBytes(Base64.getMimeDecoder().decode(lockupB64.readText()))
-        }
-        val doorB64 = file("../assets/museroom-door-icon-exact.png.b64")
-        if (doorB64.exists()) {
-            val out = file("src/main/assets/logo_door.png")
-            out.parentFile.mkdirs()
-            out.writeBytes(Base64.getMimeDecoder().decode(doorB64.readText()))
-        }
-        val zipB64 = file("../assets/guide-images.zip.b64")
-        if (zipB64.exists()) {
-            val bytes = Base64.getMimeDecoder().decode(zipB64.readText())
-            val guideDir = file("src/main/assets/guide")
-            guideDir.mkdirs()
-            val zip = java.util.zip.ZipInputStream(bytes.inputStream())
-            var entry = zip.nextEntry
-            while (entry != null) {
-                val current = entry
-                if (!current.isDirectory) {
-                    val out = java.io.File(guideDir, java.io.File(current.name).name)
-                    val buffer = ByteArray(8192)
-                    out.outputStream().use { sink ->
-                        var read = zip.read(buffer)
-                        while (read > 0) {
-                            sink.write(buffer, 0, read)
-                            read = zip.read(buffer)
-                        }
-                    }
-                }
-                entry = zip.nextEntry
-            }
-            zip.close()
-        }
-        println("::notice title=decode::logo dan panduan terdecode")
-        } catch (e: Exception) {
-            println("::error title=decode::" + e.javaClass.name + " " + e.message)
-            throw e
-        }
-    }
+// sebelum build oleh tools/decode-logo-guide.py. Piksel logo tidak diubah.
+val decodeLogoAndGuide by tasks.registering(Exec::class) {
+    commandLine(
+        "python3",
+        file("../tools/decode-logo-guide.py").absolutePath
+    )
 }
 tasks.named("preBuild") { dependsOn(decodeLogoAndGuide) }
