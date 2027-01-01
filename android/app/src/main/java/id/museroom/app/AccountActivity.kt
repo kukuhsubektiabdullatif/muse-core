@@ -363,21 +363,23 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     val multi = fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE
                     // Menu 4 pilihan persis aplikasi Muse asli:
                     // Kamera, Foto, Video, File (yang cocok saja).
-                    val choices = mutableListOf<Pair<String, String>>()
+                    // Menu + aplikasi Muse itu UI native, bukan bagian
+                    // halaman web, jadi tidak bisa diaktifkan dari
+                    // WebView; popup kecil melayang ini meniru tampilannya.
+                    val choices = mutableListOf<PopupItem>()
                     if (wantsImage || fileChooserParams.isCaptureEnabled)
-                        choices += "Kamera" to "Ambil foto sekarang"
-                    if (wantsImage) choices += "Foto" to "Pilih foto dari galeri"
-                    if (wantsVideo) choices += "Video" to "Rekam baru atau pilih video"
-                    choices += "File" to "Pilih berkas apa saja"
+                        choices += PopupItem("Kamera", "camera")
+                    if (wantsImage) choices += PopupItem("Foto", "photo")
+                    if (wantsVideo) choices += PopupItem("Video", "video")
+                    choices += PopupItem("File", "file")
                     if (choices.size == 1) {
-                        launchAttachment(choices[0].first, multi, accepts)
+                        launchAttachment(choices[0].label, multi, accepts)
                         return true
                     }
-                    optionDialog(
-                        this@AccountActivity, "Lampiran",
-                        choices.map { DialogOption(it.first, it.second) },
+                    attachmentPopup(
+                        this@AccountActivity, webView, choices,
                         onCancel = { cancelFileChooser() }
-                    ) { which -> launchAttachment(choices[which].first, multi, accepts) }
+                    ) { which -> launchAttachment(choices[which].label, multi, accepts) }
                     return true
                 }
 
@@ -1758,11 +1760,11 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     startActivityForResult(intent, REQ_FILE_CHOOSER)
                 }
                 "Foto" -> pickFiles("image/*", multi)
-                "Video" -> optionDialog(
-                    this, "Video",
+                "Video" -> attachmentPopup(
+                    this, webView ?: window.decorView,
                     listOf(
-                        DialogOption("Rekam video baru", "pakai kamera HP"),
-                        DialogOption("Pilih dari galeri", "video yang sudah ada")
+                        PopupItem("Rekam video baru", "video"),
+                        PopupItem("Pilih dari galeri", "photo")
                     ),
                     onCancel = { cancelFileChooser() }
                 ) { which ->

@@ -497,3 +497,137 @@ fun statusPill(ctx: Context, text: String, color: Int): TextView = TextView(ctx)
         setStroke(ctx.dp(1), (color and 0x00FFFFFF) or 0x66000000)
     }
 }
+
+/** Ikon garis menu lampiran, digambar Canvas meniru ikon aplikasi Muse. */
+class AttachmentIconView(ctx: Context, private val kind: String) : View(ctx) {
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat(); val h = height.toFloat()
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Palette.TEXT
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = w * 0.07f
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        fun r(l: Float, t: Float, rr: Float, b: Float, rad: Float) =
+            canvas.drawRoundRect(android.graphics.RectF(w*l, h*t, w*rr, h*b), w*rad, w*rad, p)
+        when (kind) {
+            "camera" -> {
+                r(0.08f, 0.30f, 0.92f, 0.82f, 0.12f)
+                canvas.drawLine(w*0.34f, h*0.30f, w*0.42f, h*0.18f, p)
+                canvas.drawLine(w*0.42f, h*0.18f, w*0.58f, h*0.18f, p)
+                canvas.drawLine(w*0.58f, h*0.18f, w*0.66f, h*0.30f, p)
+                canvas.drawCircle(w*0.50f, h*0.56f, w*0.16f, p)
+            }
+            "photo" -> {
+                r(0.10f, 0.16f, 0.90f, 0.84f, 0.14f)
+                canvas.drawCircle(w*0.34f, h*0.38f, w*0.07f, p)
+                val path = android.graphics.Path().apply {
+                    moveTo(w*0.14f, h*0.78f); lineTo(w*0.42f, h*0.52f)
+                    lineTo(w*0.58f, h*0.66f); lineTo(w*0.70f, h*0.56f)
+                    lineTo(w*0.86f, h*0.78f)
+                }
+                canvas.drawPath(path, p)
+            }
+            "video" -> {
+                canvas.drawCircle(w*0.50f, h*0.50f, w*0.40f, p)
+                val path = android.graphics.Path().apply {
+                    moveTo(w*0.42f, h*0.34f); lineTo(w*0.68f, h*0.50f)
+                    lineTo(w*0.42f, h*0.66f); close()
+                }
+                canvas.drawPath(path, p)
+            }
+            else -> { // paperclip / file
+                val path = android.graphics.Path().apply {
+                    moveTo(w*0.68f, h*0.78f)
+                    lineTo(w*0.34f, h*0.44f)
+                    arcTo(android.graphics.RectF(w*0.20f, h*0.16f, w*0.62f, h*0.58f), 135f, 180f)
+                    lineTo(w*0.66f, h*0.62f)
+                    arcTo(android.graphics.RectF(w*0.48f, h*0.44f, w*0.80f, h*0.76f), 45f, 180f)
+                }
+                canvas.drawPath(path, p)
+            }
+        }
+    }
+}
+
+data class PopupItem(val label: String, val icon: String)
+
+/**
+ * Popup dropdown kecil melayang di kiri bawah dekat tombol +,
+ * meniru menu lampiran aplikasi Muse asli (bukan dialog besar).
+ * Menu + itu UI native aplikasi Muse, bukan bagian halaman web,
+ * jadi tidak bisa diaktifkan dari WebView; tampilannya ditiru di sini.
+ * Ketuk di luar / Back = batal (onCancel), pilihan = onPick.
+ */
+fun attachmentPopup(
+    ctx: Context,
+    anchor: View,
+    items: List<PopupItem>,
+    onCancel: () -> Unit,
+    onPick: (Int) -> Unit
+) {
+    var picked = false
+    val box = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8))
+        background = GradientDrawable().apply {
+            setColor(Palette.SURFACE)
+            cornerRadius = ctx.dp(24).toFloat()
+            setStroke(ctx.dp(1), Palette.STROKE)
+        }
+        elevation = ctx.dp(12).toFloat()
+    }
+    val popup = android.widget.PopupWindow(
+        box, ctx.dp(228), ViewGroup.LayoutParams.WRAP_CONTENT, true
+    ).apply {
+        isOutsideTouchable = true
+        setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        elevation = ctx.dp(12).toFloat()
+        setOnDismissListener { if (!picked) onCancel() }
+    }
+    items.forEachIndexed { index, item ->
+        val rowView = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            val ripple = android.util.TypedValue()
+            ctx.theme.resolveAttribute(
+                android.R.attr.selectableItemBackground, ripple, true)
+            setBackgroundResource(ripple.resourceId)
+            setPadding(ctx.dp(14), ctx.dp(13), ctx.dp(14), ctx.dp(13))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            contentDescription = item.label
+            setOnClickListener {
+                picked = true
+                popup.dismiss()
+                onPick(index)
+            }
+        }
+        rowView.addView(AttachmentIconView(ctx, item.icon).apply {
+            layoutParams = LinearLayout.LayoutParams(ctx.dp(26), ctx.dp(26))
+        })
+        rowView.addView(TextView(ctx).apply {
+            text = item.label
+            textSize = 16f
+            setTextColor(Palette.TEXT)
+            setPadding(ctx.dp(16), 0, 0, 0)
+        })
+        box.addView(rowView)
+    }
+    // Melayang di kiri bawah, di atas kotak chat tempat tombol + berada.
+    popup.showAtLocation(
+        anchor, Gravity.BOTTOM or Gravity.START, ctx.dp(12), ctx.dp(104)
+    )
+    box.pivotX = 0f
+    box.pivotY = box.height.toFloat()
+    box.alpha = 0f
+    box.scaleX = 0.92f; box.scaleY = 0.92f
+    box.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160)
+        .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+}
