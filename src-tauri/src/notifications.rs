@@ -951,7 +951,7 @@ fn show_windows_toast(
             move |_sender, args| {
                 // Button clicks carry their argument; body click is "".
                 let mut argument = String::new();
-                if let Some(args) = args {
+                if let Some(args) = args.as_ref() {
                     use windows::core::Interface;
                     if let Ok(activated) =
                         args.cast::<windows::UI::Notifications::ToastActivatedEventArgs>()
