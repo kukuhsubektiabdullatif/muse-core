@@ -143,8 +143,19 @@ class MainActivity : Activity() {
 
         // Kepala: nama aplikasi + info, tanpa panel uji bukti memenuhi layar.
         val head = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        // Logo lockup asli ada teks; tanpa tulisan judul lain.
-        head.addView(logoLockup(this, 54))
+        // Logo lockup asli ada teks; nomor versi kecil di bawahnya
+        // supaya Kukuh langsung tahu sudah update atau belum.
+        val logoCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        logoCol.addView(logoLockup(this, 54))
+        val versionName = try {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        } catch (e: Exception) { "?" }
+        logoCol.addView(body(this, "v$versionName", muted = true, size = 11f).apply {
+            setPadding(dp(2), dp(2), 0, 0)
+        })
+        head.addView(logoCol)
         head.addView(android.view.View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         })

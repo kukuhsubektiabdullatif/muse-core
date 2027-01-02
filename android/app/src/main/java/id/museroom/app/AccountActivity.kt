@@ -540,6 +540,12 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                     resultMsg: Message
                 ): Boolean {
                     val temp = WebView(this@AccountActivity)
+                    // Menu Unduh halaman sering membuka link file di
+                    // jendela baru; tanpa listener ini unduhannya diam.
+                    temp.setDownloadListener { url, ua, cd, mime, _ ->
+                        handleDownload(url, ua, cd, mime)
+                        temp.destroy()
+                    }
                     temp.webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(
                             v: WebView, request: WebResourceRequest
@@ -1134,7 +1140,18 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             webView?.loadUrl(url.buildUpon().scheme("https").build().toString())
             return true
         }
-        if (isTrusted(host)) return false
+        if (isTrusted(host)) {
+            // Link lampiran/file Muse diunduh lewat link langsungnya
+            // (streaming native cookie+jalur akun), bukan dinavigasi
+            // sebagai halaman: navigasi ke alamat file berakhir
+            // halaman kosong/error dan unduhan tidak pernah mulai.
+            if (isFileLink(url)) {
+                handleDownload(url.toString(),
+                    webView?.settings?.userAgentString, null, null)
+                return true
+            }
+            return false
+        }
         // Tautan connect yang diklik dari Muse (mis. hubungkan GitHub):
         // tetap di dalam supaya alurnya selesai, bilah pulang menjaga.
         if (isConnectHost(host) && isMuseHost(hostOf(webView?.url))) return false
@@ -1959,6 +1976,23 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
      *  redirect ke storage bertanda tangan kena CORS dan berkas besar
      *  meledak di memori/bridge. blob:/data: (ekspor Markdown/PDF)
      *  tetap diambil dari konteks halaman, kini chunked. */
+    /** Link yang menunjuk file lampiran Muse, bukan halaman chat:
+     *  path files/download/attachment atau berakhiran ekstensi file. */
+    private fun isFileLink(url: Uri): Boolean {
+        val path = (url.path ?: "").lowercase()
+        if (path.contains("/files/") || path.contains("/file/") ||
+            path.contains("/download") || path.contains("/attachment")) {
+            return true
+        }
+        val last = path.substringAfterLast('/')
+        val ext = last.substringAfterLast('.', "")
+        return ext in setOf(
+            "apk", "zip", "pdf", "md", "txt", "csv", "json", "png", "jpg",
+            "jpeg", "gif", "webp", "mp4", "mp3", "wav", "doc", "docx",
+            "xls", "xlsx", "ppt", "pptx", "html", "htm"
+        )
+    }
+
     private fun handleDownload(url: String, ua: String?, cd: String?, mime: String?) {
         // Unduhan hanya dari halaman Muse/auth ruangan ini.
         if (!isMuseOrAuthHost(hostOf(webView?.url))) {
@@ -2007,6 +2041,10 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                         readTimeout = 60000
                         setRequestProperty("User-Agent", agent)
                         setRequestProperty("Accept", "*/*")
+                        // Identity: panjang isi harus sama byte yang
+                        // ditulis, gzip transparan mengacaukan cek utuh.
+                        setRequestProperty("Accept-Encoding", "identity")
+                        setRequestProperty("Referer", "https://muse.ai/")
                         CookieManager.getInstance().getCookie(url)?.let {
                             setRequestProperty("Cookie", it)
                         }
@@ -2104,8 +2142,19 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                 try { legacyFile?.delete() } catch (_: Exception) { }
                 val reason = e.message?.take(180) ?: e.javaClass.simpleName
                 runOnUiThread {
+                    // Fallback terakhir: buka link unduhan langsungnya
+                    // di browser HP, supaya file tetap bisa diambil
+                    // walau unduh native ditolak server/jalur.
+                    var opened = false
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW,
+                            Uri.parse(startUrl)))
+                        opened = true
+                    } catch (_: Exception) { }
                     Toast.makeText(this,
-                        "Gagal mengunduh $hintName: $reason",
+                        "Gagal mengunduh $hintName: $reason" +
+                            if (opened) ". Link dibuka di browser."
+                            else "",
                         Toast.LENGTH_LONG).show()
                 }
             } finally {
@@ -2586,9 +2635,18 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             if (!a) return;
             var href = a.getAttribute('href') || '';
             var dl = a.hasAttribute('download');
-            if (!dl && href.indexOf('blob:') !== 0 && href.indexOf('data:') !== 0) return;
+            // Lampiran chat sering berupa link file biasa tanpa atribut
+            // download; link seperti itu harus diunduh lewat link
+            // langsungnya, bukan dinavigasi jadi halaman kosong.
+            var fileLink = /\/files\/|\/file\/|\/download|\/attachment/.test(href) ||
+              /\.(apk|zip|pdf|md|txt|csv|json|png|jpe?g|gif|webp|mp4|mp3|wav|docx?|xlsx?|pptx?|html?)(\?|#|$)/i.test(href);
+            if (!dl && !fileLink && href.indexOf('blob:') !== 0 && href.indexOf('data:') !== 0) return;
             e.preventDefault(); e.stopPropagation();
             var name = a.getAttribute('download') || '';
+            if (!name && fileLink) {
+              var t = (a.textContent || '').trim().split(/\s+/)[0] || '';
+              if (/\.[a-z0-9]{2,5}$/i.test(t)) name = t;
+            }
             if (href.indexOf('http') === 0) {
               // Lampiran chat: streaming native lewat jalur akun ini.
               // fetch-blob di halaman gagal kena CORS redirect storage

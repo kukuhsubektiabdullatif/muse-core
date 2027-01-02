@@ -16,10 +16,14 @@ android {
         // Android 9+: WebView.setDataDirectorySuffix per proses akun.
         minSdk = 28
         targetSdk = 35
-        // versionCode naik tiap build CI (workflow mengisi VERSION_CODE
-        // dari nomor run), supaya update selalu menimpa versi sebelumnya.
-        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = System.getenv("VERSION_NAME") ?: "1.0.0"
+        // Nomor versi naik tiap build CI: GitHub Actions selalu mengisi
+        // GITHUB_RUN_NUMBER, jadi versionCode/versionName naik sendiri
+        // tanpa workflow harus diubah. Cadangan 40 = build sesudah run
+        // #39 terakhir yang terpasang di HP Kukuh.
+        val buildNumber = System.getenv("VERSION_CODE")?.toIntOrNull()
+            ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 40
+        versionCode = buildNumber
+        versionName = System.getenv("VERSION_NAME") ?: "1.0.$buildNumber"
     }
 
     // Kunci rilis tetap dari GitHub Secrets (tidak pernah di-commit).

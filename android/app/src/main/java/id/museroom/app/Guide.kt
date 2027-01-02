@@ -130,7 +130,13 @@ class AboutActivity : Activity() {
         })
         container.addView(spacer(this, 14))
         val version = try {
-            packageManager.getPackageInfo(packageName, 0).versionName
+            val info = packageManager.getPackageInfo(packageName, 0)
+            val code = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION") info.versionCode.toLong()
+            }
+            "${info.versionName} (build $code)"
         } catch (e: Exception) {
             "?"
         }
