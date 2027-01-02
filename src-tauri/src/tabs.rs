@@ -1467,7 +1467,8 @@ pub(crate) fn download_handler(
             }
             DownloadEvent::Finished { path, success, .. } => {
                 let name = path
-                    .file_name()
+                    .as_ref()
+                    .and_then(|p| p.file_name())
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| "unduhan".to_string());
                 let _ = app.emit(
