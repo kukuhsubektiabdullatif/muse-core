@@ -1355,9 +1355,9 @@ pub(crate) enum LinkTarget {
     Block,
 }
 
-const AUTH_SUFFIXES: [&str; 8] = [
+const AUTH_SUFFIXES: [&str; 9] = [
     "google.com", "facebook.com", "instagram.com", "apple.com",
-    "microsoftonline.com", "live.com", "meta.com", "fbcdn.net",
+    "microsoftonline.com", "live.com", "meta.com", "fbcdn.net", "github.com",
 ];
 
 pub(crate) fn classify_link(url: &url::Url) -> LinkTarget {
@@ -1392,7 +1392,7 @@ mod link_tests {
         assert_eq!(class("https://muse.ai/chat/1"), LinkTarget::InView);
         assert_eq!(class("https://www.meta.ai/"), LinkTarget::InView);
         assert_eq!(class("https://accounts.google.com/signin"), LinkTarget::InView);
-        assert_eq!(class("https://github.com/apps/meta-muse-ai/installations/new"), LinkTarget::External);
+        assert_eq!(class("https://github.com/apps/meta-muse-ai/installations/new"), LinkTarget::InView);
         assert_eq!(class("https://example.com/x?y=1"), LinkTarget::External);
         assert_eq!(class("file:///C:/secret.txt"), LinkTarget::Block);
         assert_eq!(class("javascript:alert(1)"), LinkTarget::Block);

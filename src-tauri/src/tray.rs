@@ -56,7 +56,7 @@ struct TrayStrings {
 fn strings(lang: Language) -> TrayStrings {
     match lang {
         Language::Id => TrayStrings {
-            app_name: "Musecore",
+            app_name: "MuseRoom",
             no_accounts: "Belum ada akun",
             hide: "Sembunyikan",
             show: "Tampilkan",
@@ -64,7 +64,7 @@ fn strings(lang: Language) -> TrayStrings {
             quit: "Keluar",
         },
         Language::En => TrayStrings {
-            app_name: "Musecore",
+            app_name: "MuseRoom",
             no_accounts: "No accounts",
             hide: "Hide",
             show: "Show",
@@ -87,7 +87,7 @@ pub fn init(app: &AppHandle) {
     let mut builder = TrayIconBuilder::with_id("musecore-tray")
         // Left click toggles the window; the menu opens on right click.
         .show_menu_on_left_click(false)
-        .tooltip("Musecore")
+        .tooltip("MuseRoom")
         .on_menu_event(|app, event| on_menu_event(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
             // Left button release on the tray icon: toggle the main window.

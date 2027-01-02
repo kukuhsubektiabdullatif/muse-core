@@ -9,7 +9,8 @@
 // is a new body for the same URL.
 import { build } from 'vite'
 import react from '@vitejs/plugin-react'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, copyFileSync, existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -23,7 +24,7 @@ writeFileSync(
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Musecore</title>
+    <title>MuseRoom</title>
   </head>
   <body>
     <div id="root"></div>
@@ -59,3 +60,19 @@ try {
   rmSync(entryDir, { recursive: true, force: true })
 }
 console.log('ui/ rebuilt: index.html + assets/app.js + assets/app.css')
+
+// MuseRoom 0.8.0: ikon aplikasi + tray dari logo pintu asli Android.
+// Berkas ikon biner tidak bisa didorong lewat konektor GitHub (teks saja),
+// jadi sumbernya teks base64 dan ikon dibuat ulang tiap build.
+try {
+  const b64 = readFileSync(join(ui, 'door-icon.b64.txt'), 'utf8').trim()
+  const src = join(tmpdir(), 'museroom-door-icon.png')
+  writeFileSync(src, Buffer.from(b64, 'base64'))
+  const iconsDir = resolve(import.meta.dirname, 'src-tauri', 'icons')
+  execFileSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['tauri', 'icon', src, '-o', iconsDir], { stdio: 'inherit' })
+  const traySrc = join(iconsDir, '32x32.png')
+  if (existsSync(traySrc)) copyFileSync(traySrc, resolve(import.meta.dirname, 'src-tauri', 'tray.png'))
+  console.log('icons regenerated from door logo')
+} catch (err) {
+  console.warn('icon regeneration skipped:', err.message)
+}

@@ -4,6 +4,7 @@ import type { Account } from '../types'
 import { avatarColorHex, avatarImage, initialOf } from '../avatar'
 import { useI18n } from '../I18nContext'
 import { setQuotaGroups, useQuotaGroups, type QuotaGroup } from '../quotaGroups'
+import { LOGO_LOCKUP } from '../logo'
 
 // MuseRoom 0.4.0 "Satu Fokus": dock akun melayang di kolom kiri sempit,
 // topbar ramping (Menu, nama akun, chip status, Tidurkan/Bangunkan, pill
@@ -93,6 +94,8 @@ type TopBarProps = {
 export function FocusTopBar(p: TopBarProps): JSX.Element {
   const { t } = useI18n()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [version, setVersion] = useState('')
+  useEffect(() => { window.muse.getVersion().then((v) => { if (v) setVersion(v) }).catch(() => undefined) }, [])
   const [quotaOpen, setQuotaOpen] = useState(false)
   const groups = useQuotaGroups()
   const [meter, setMeter] = useState<MeterEntry[]>([])
@@ -197,6 +200,10 @@ export function FocusTopBar(p: TopBarProps): JSX.Element {
           </nav>
         )}
       </div>
+      <span className="focus-brand" title={version ? `MuseRoom versi ${version}` : 'MuseRoom'}>
+        <img src={LOGO_LOCKUP} alt="MuseRoom" />
+        {version ? <small>v{version}</small> : null}
+      </span>
 
       {acc ? (
         <>
@@ -212,6 +219,7 @@ export function FocusTopBar(p: TopBarProps): JSX.Element {
 
       <span className="focus-spacer" />
 
+      <button type="button" className="focus-btn quiet focus-home-btn" title="Kembali ke Muse (halaman utama)" onClick={() => window.muse.loadUrl('https://muse.ai')}>Kembali ke Muse</button>
       <button type="button" className="focus-icon-btn" title={t.back} aria-label={t.back} onClick={() => window.muse.goBack()}>‹</button>
       <button type="button" className="focus-icon-btn" title={t.forward} aria-label={t.forward} onClick={() => window.muse.goForward()}>›</button>
       <button type="button" className="focus-icon-btn" title={t.reload} aria-label={t.reload} onClick={() => window.muse.reload()}>⟳</button>
@@ -256,13 +264,13 @@ export function FocusTopBar(p: TopBarProps): JSX.Element {
               <>{group.name} <b>belum terbaca</b></>
             )
           ) : (
-            <>Kuota <b>belum ada kelompok</b></>
+            <>Proxy <b>belum ada</b></>
           )}
         </button>
         {quotaOpen && (
           <div className="focus-quota-pop">
             <div className="focus-quota-head">
-              <strong>{group ? group.name : 'Kelompok kuota'}</strong>
+              <strong>{group ? group.name : 'Monitoring'}</strong>
               <button type="button" className="focus-btn quiet small" onClick={() => setQuotaOpen(false)}>Tutup</button>
             </div>
             {readable && group ? (
@@ -287,7 +295,7 @@ export function FocusTopBar(p: TopBarProps): JSX.Element {
                 p.onOpenPanel('pool')
               }}
             >
-              Buka proxy dan kuota
+              Buka Proxy
             </button>
           </div>
         )}

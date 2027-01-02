@@ -4194,3 +4194,14 @@ button:focus-visible{outline:2px solid #e8b34b;outline-offset:2px}
 .mcp-ok{font-size:13px;color:#81c784;margin:0}
 .mcp-paste{align-self:flex-start;background:#e8b34b;color:#171a1e;border:none;border-radius:8px;padding:10px 16px;font-weight:600;cursor:pointer}
 .mcp-paste:disabled{opacity:.45;cursor:not-allowed}
+
+/* ---------- MuseRoom 0.8.0 samakan identitas Android ---------- */
+.focus-brand{display:inline-flex;align-items:center;gap:6px;background:#000;border-radius:8px;padding:3px 8px 3px 6px}
+.focus-brand img{height:26px;width:auto;display:block}
+.focus-brand small{color:#e8b34b;font-size:10.5px;font-weight:700;white-space:nowrap}
+.focus-topbar{border-bottom:1px solid transparent;background-image:linear-gradient(var(--bg),var(--bg)),linear-gradient(90deg,#e8b34b,#3b82f6);background-origin:border-box;background-clip:padding-box,border-box}
+.focus-drawer,.focus-quota-pop{border-color:rgba(59,130,246,.45)}
+.focus-quota-bar span{background:linear-gradient(90deg,#e8b34b,#3b82f6)}
+.slot-card{border-left:3px solid rgba(232,179,75,.65);box-shadow:0 4px 14px rgba(0,0,0,.18)}
+.slot-card.active{border-left-color:#3b82f6}
+@media (max-width:1250px){.focus-home-btn{display:none}}
