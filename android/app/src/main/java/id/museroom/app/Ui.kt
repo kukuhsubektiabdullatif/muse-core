@@ -78,12 +78,20 @@ object Palette {
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-fun card(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
+/** Kartu beranda; [accent] memberi bingkai tipis sewarna jalur
+ *  (VPN biru, Proxy oranye, Jaringan HP hijau) tanpa mengubah tata
+ *  letak presisi di dalamnya. */
+fun card(ctx: Context, accent: Int? = null): LinearLayout = LinearLayout(ctx).apply {
     orientation = LinearLayout.VERTICAL
+    elevation = ctx.dp(2).toFloat()
     background = GradientDrawable().apply {
         setColor(Palette.SURFACE)
         cornerRadius = ctx.dp(24).toFloat()
-        setStroke(ctx.dp(1), Palette.STROKE)
+        setStroke(
+            ctx.dp(1),
+            if (accent == null) Palette.STROKE
+            else (accent and 0x00FFFFFF) or 0x59000000
+        )
     }
     setPadding(ctx.dp(18), ctx.dp(16), ctx.dp(18), ctx.dp(16))
     layoutParams = LinearLayout.LayoutParams(
@@ -199,13 +207,42 @@ fun smallIconButton(ctx: Context, text: String, desc: String, onClick: () -> Uni
         setOnClickListener { onClick() }
     }
 
-/** Judul bagian gaya premium: kapital kecil renggang. */
-fun sectionTitle(ctx: Context, text: String): TextView = TextView(ctx).apply {
-    this.text = text.uppercase()
-    textSize = 12f
-    letterSpacing = 0.18f
-    setTextColor(Palette.MUTED)
-    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+/** Judul bagian gaya premium: kapital kecil renggang dengan garis
+ *  aksen emas tipis di kirinya. */
+fun sectionTitle(ctx: Context, text: String): View =
+    LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(View(ctx).apply {
+            background = GradientDrawable().apply {
+                setColor(Palette.GOLD)
+                cornerRadius = ctx.dp(2).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(ctx.dp(3), ctx.dp(14))
+                .apply { rightMargin = ctx.dp(8) }
+        })
+        addView(TextView(ctx).apply {
+            this.text = text.uppercase()
+            textSize = 12f
+            letterSpacing = 0.18f
+            setTextColor(Palette.MUTED)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+    }
+
+/** Garis pemisah tipis gradasi emas ke biru Muse. */
+fun accentDivider(ctx: Context): View = View(ctx).apply {
+    background = GradientDrawable(
+        GradientDrawable.Orientation.LEFT_RIGHT,
+        intArrayOf(
+            (Palette.GOLD and 0x00FFFFFF) or 0x80000000.toInt(),
+            (Palette.ACCENT and 0x00FFFFFF) or 0x80000000.toInt(),
+            (Palette.ACCENT and 0x00FFFFFF)
+        )
+    ).apply { cornerRadius = ctx.dp(1).toFloat() }
+    layoutParams = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(2)
+    )
 }
 
 /**
@@ -276,7 +313,7 @@ fun optionDialog(
                     when {
                         opt.selected -> Palette.ACCENT
                         opt.danger -> Palette.DANGER
-                        else -> Palette.STROKE
+                        else -> (Palette.ACCENT and 0x00FFFFFF) or 0x33000000
                     }
                 )
             }
@@ -575,7 +612,7 @@ fun attachmentPopup(
         background = GradientDrawable().apply {
             setColor(Palette.SURFACE)
             cornerRadius = ctx.dp(24).toFloat()
-            setStroke(ctx.dp(1), Palette.STROKE)
+            setStroke(ctx.dp(1), (Palette.ACCENT and 0x00FFFFFF) or 0x4D000000)
         }
         elevation = ctx.dp(12).toFloat()
     }

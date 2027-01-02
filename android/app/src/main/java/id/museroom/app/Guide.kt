@@ -9,9 +9,12 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -108,8 +111,13 @@ fun guideBitmap(ctx: Context, name: String) = try {
     null
 }
 
-/** Halaman Tentang dari tombol (i): logo lockup, versi, Panduan, PDF. */
+/** Halaman Tentang dari tombol (i): logo lockup, versi, Panduan, PDF,
+ *  Pengaturan, dan Cadangan terenkripsi. Isi Panduan tidak diubah. */
 class AboutActivity : Activity() {
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var pendingExport: ByteArray? = null
+    private var pendingImportBytes: ByteArray? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Palette.init(this)
@@ -268,6 +276,31 @@ class AboutActivity : Activity() {
         settings.addView(doneRow)
         container.addView(settings)
 
+        // Cadangan terenkripsi untuk pindah HP / install ulang.
+        val backup = card(this)
+        backup.addView(title(this, "Cadangan", 16f))
+        backup.addView(spacer(this, 6))
+        backup.addView(body(
+            this,
+            "Satu berkas terenkripsi kata sandimu berisi akun, proxy, VPN, " +
+                "dan pengaturan. Sesi login tidak ikut; sesudah impor, login " +
+                "tiap akun sekali lagi. Berkas ini setara kunci akun: simpan " +
+                "aman, jangan kirim ke orang lain. Tanpa kata sandi tidak " +
+                "bisa dibuka siapa pun, termasuk Muse.",
+            muted = true, size = 13f
+        ))
+        backup.addView(spacer(this, 12))
+        val backupRow = row(this)
+        backupRow.addView(accentButton(this, "Ekspor cadangan") { exportBackup() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        backupRow.addView(ghostButton(this, "Impor cadangan") { importBackup() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { leftMargin = dp(8) }
+        })
+        backup.addView(backupRow)
+        container.addView(backup)
+
         val webViewVersion = WebViewCompat.getCurrentWebViewPackage(this)?.versionName
             ?: "tidak diketahui"
         val c = card(this)
@@ -293,6 +326,289 @@ class AboutActivity : Activity() {
             muted = true, size = 13f
         ))
         container.addView(c)
+    }
+
+    // --- Cadangan terenkripsi (lihat Backup.kt) ---
+
+    private fun passwordField(hint: String) = EditText(this).apply {
+        this.hint = hint
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        setTextColor(Palette.TEXT)
+        setHintTextColor(Palette.MUTED)
+        setSingleLine(true)
+    }
+
+    private fun progressDialog(text: String): AlertDialog =
+        AlertDialog.Builder(this)
+            .setMessage(text)
+            .setCancelable(false)
+            .show()
+
+    private fun backupError(message: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Cadangan")
+            .setMessage(message)
+            .setPositiveButton("Mengerti", null)
+            .show()
+    }
+
+    private fun exportBackup() {
+        val data = Store.load(this)
+        if (data.accounts.isEmpty() && data.groups.isEmpty() && data.vpns.isEmpty()) {
+            backupError("Belum ada akun, proxy, atau VPN untuk dicadangkan.")
+            return
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        box.addView(body(
+            this,
+            "Buat kata sandi cadangan (minimal 8 karakter). Kata sandi ini " +
+                "satu-satunya kunci berkasnya; lupa berarti cadangan tidak " +
+                "bisa dibuka lagi.",
+            muted = true, size = 13f
+        ))
+        val first = passwordField("Kata sandi cadangan")
+        val second = passwordField("Ulangi kata sandi")
+        box.addView(first)
+        box.addView(second)
+        AlertDialog.Builder(this)
+            .setTitle("Ekspor cadangan")
+            .setView(box)
+            .setPositiveButton("Buat cadangan") { _, _ ->
+                val pw = first.text.toString()
+                when {
+                    pw.length < 8 ->
+                        backupError("Kata sandi minimal 8 karakter. Coba lagi.")
+                    pw != second.text.toString() ->
+                        backupError("Kata sandi tidak sama. Coba lagi.")
+                    else -> {
+                        val progress = progressDialog("Membuat cadangan terenkripsi…")
+                        io.execute {
+                            try {
+                                val bytes = Backup.export(this, pw.toCharArray())
+                                runOnUiThread {
+                                    progress.dismiss()
+                                    pendingExport = bytes
+                                    chooseExportDestination()
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    progress.dismiss()
+                                    backupError(e.message ?: "Cadangan gagal dibuat.")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun backupFileName(): String =
+        "museroom-cadangan-" +
+            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .format(java.util.Date()) + ".mrbak"
+
+    private fun chooseExportDestination() {
+        optionDialog(
+            this, "Cadangan siap",
+            listOf(
+                DialogOption("Simpan berkas", "pilih folder, mis. Downloads"),
+                DialogOption("Bagikan", "kirim ke Drive, Telegram, dan lain-lain"),
+            )
+        ) { which ->
+            val bytes = pendingExport ?: return@optionDialog
+            if (which == 0) {
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_TITLE, backupFileName())
+                }
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_EXPORT_BACKUP)
+                } catch (e: Exception) {
+                    backupError("Pemilih folder tidak bisa dibuka di HP ini. Pakai Bagikan.")
+                }
+            } else {
+                try {
+                    val dir = File(cacheDir, "cadangan").apply { mkdirs() }
+                    val file = File(dir, backupFileName())
+                    file.writeBytes(bytes)
+                    pendingExport = null
+                    val uri = FileProvider.getUriForFile(
+                        this, "$packageName.fileprovider", file
+                    )
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/octet-stream"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "Cadangan MuseRoom")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(intent, "Bagikan cadangan MuseRoom"))
+                } catch (e: Exception) {
+                    backupError("Cadangan tidak bisa dibagikan: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private fun importBackup() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_IMPORT_BACKUP)
+        } catch (e: Exception) {
+            backupError("Pemilih berkas tidak bisa dibuka di HP ini.")
+        }
+    }
+
+    private fun askImportPassword(bytes: ByteArray) {
+        val field = passwordField("Kata sandi cadangan")
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(field)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Impor cadangan")
+            .setView(box)
+            .setPositiveButton("Buka") { _, _ ->
+                val pw = field.text.toString()
+                if (pw.isEmpty()) {
+                    backupError("Isi kata sandi cadangannya dulu.")
+                    return@setPositiveButton
+                }
+                val progress = progressDialog("Membuka cadangan…")
+                io.execute {
+                    try {
+                        val payload = Backup.decrypt(bytes, pw.toCharArray())
+                        runOnUiThread {
+                            progress.dismiss()
+                            previewImport(payload)
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            progress.dismiss()
+                            backupError(e.message ?: "Cadangan tidak bisa dibuka.")
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun previewImport(payload: Backup.Payload) {
+        val names = payload.accounts.joinToString(", ") { it.name }
+        AlertDialog.Builder(this)
+            .setTitle("Isi cadangan")
+            .setMessage(
+                "Dibuat ${payload.createdAt.ifBlank { "tidak diketahui" }}.\n\n" +
+                    "${payload.accounts.size} akun" +
+                    (if (names.isNotBlank()) " ($names)" else "") + "\n" +
+                    "${payload.groups.size} grup proxy · " +
+                    "${payload.proxies.size} proxy · " +
+                    "${payload.vpns.size} VPN\n\n" +
+                    "Gabung: akun yang namanya sudah ada dilewati, sisanya " +
+                    "ditambahkan. Ganti semua: data sekarang diganti isi " +
+                    "cadangan. Sesudah impor, login tiap akun sekali lagi."
+            )
+            .setPositiveButton("Gabung") { _, _ -> applyImport(payload, replace = false) }
+            .setNeutralButton("Ganti semua") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Ganti semua data?")
+                    .setMessage(
+                        "Akun, proxy, dan VPN di HP ini diganti isi cadangan. " +
+                            "Tindakan ini tidak bisa dibatalkan."
+                    )
+                    .setPositiveButton("Ya, ganti semua") { _, _ ->
+                        applyImport(payload, replace = true)
+                    }
+                    .setNegativeButton("Batal", null)
+                    .show()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun applyImport(payload: Backup.Payload, replace: Boolean) {
+        val progress = progressDialog("Mengimpor cadangan…")
+        io.execute {
+            try {
+                val result = Backup.apply(this, payload, replace)
+                runOnUiThread {
+                    progress.dismiss()
+                    val skipped = if (result.accountsSkipped > 0) {
+                        " ${result.accountsSkipped} akun dilewati (nama sama/slot penuh)."
+                    } else ""
+                    Toast.makeText(
+                        this,
+                        "Impor selesai: ${result.accountsAdded} akun, " +
+                            "${result.groupsAdded} grup proxy, ${result.vpnsAdded} VPN." +
+                            skipped + " Login tiap akun sekali lagi.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    recreate()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    progress.dismiss()
+                    backupError(e.message ?: "Impor gagal. Data lama tidak berubah.")
+                }
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQ_EXPORT_BACKUP) pendingExport = null
+            return
+        }
+        val uri: Uri = data?.data ?: return
+        when (requestCode) {
+            REQ_EXPORT_BACKUP -> {
+                val bytes = pendingExport
+                pendingExport = null
+                if (bytes == null) return
+                try {
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw IllegalStateException("folder tidak bisa ditulis")
+                    Toast.makeText(
+                        this, "Cadangan tersimpan. Jaga kata sandinya.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (e: Exception) {
+                    backupError("Cadangan gagal disimpan: ${e.message}")
+                }
+            }
+            REQ_IMPORT_BACKUP -> {
+                val bytes = try {
+                    contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                } catch (e: Exception) {
+                    null
+                }
+                if (bytes == null || bytes.isEmpty()) {
+                    backupError("Berkas cadangan tidak terbaca.")
+                    return
+                }
+                pendingImportBytes = bytes
+                askImportPassword(bytes)
+            }
+        }
+    }
+
+    companion object {
+        private const val REQ_EXPORT_BACKUP = 9101
+        private const val REQ_IMPORT_BACKUP = 9102
     }
 }
 

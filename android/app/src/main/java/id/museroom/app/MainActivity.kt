@@ -166,6 +166,8 @@ class MainActivity : Activity() {
             ).apply { leftMargin = dp(8) }
         })
         container.addView(head)
+        container.addView(spacer(this, 10))
+        container.addView(accentDivider(this))
         container.addView(spacer(this, 14))
 
         // Aksi tambah kecil premium: tiga tombol ringkas dibalut satu
@@ -259,9 +261,6 @@ class MainActivity : Activity() {
             val group = data.groups.firstOrNull { it.id == proxy?.groupId }
             val state = Store.readState(this, account.id)
             val isAwake = account.slot in awake
-            val c = card(this)
-            c.isClickable = true
-            c.setOnClickListener { openAccount(account) }
 
             // Tata letak presisi sesuai Kukuh: nama di atas avatar,
             // VPN/Proxy/Jaringan HP · status dijejerkan sebaris di kanan
@@ -280,6 +279,9 @@ class MainActivity : Activity() {
                 proxy != null -> 0xFFF2994A.toInt()
                 else -> Palette.DANGER
             }
+            val c = card(this, routeColor)
+            c.isClickable = true
+            c.setOnClickListener { openAccount(account) }
             val statusWord = when {
                 !isAwake -> "Tidur"
                 state.liveKind == "approval" -> "Butuh persetujuan"
@@ -407,13 +409,23 @@ class MainActivity : Activity() {
         container.addView(sectionTitle(this, "Monitoring"))
         container.addView(spacer(this, 8))
         if (data.groups.isEmpty()) {
-            val c = card(this)
+            val c = card(this, 0xFFF2994A.toInt())
+            c.addView(logoLockup(this, 48).apply {
+                (layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL
+            })
+            c.addView(spacer(this, 8))
             c.addView(body(
                 this,
-                "Belum ada proxy. Ketuk + Proxy di atas, tempel API key Webshare, " +
-                    "10 proxy dan meteran resminya muncul otomatis.",
+                "Belum ada proxy. Tempel API key Webshare, 10 proxy dan " +
+                    "meteran resminya muncul otomatis.",
                 muted = true, size = 13f
             ))
+            c.addView(spacer(this, 10))
+            c.addView(premiumAddButton(this, "+ Proxy") { addGroup(data) }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)
+                ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            })
             container.addView(c)
         } else if (groups.isEmpty()) {
             val c = card(this)
@@ -423,7 +435,7 @@ class MainActivity : Activity() {
         groups.forEach { group ->
             val proxies = data.proxies.filter { it.groupId == group.id }
             val free = proxies.count { p -> data.accounts.none { it.proxyId == p.id } }
-            val c = card(this)
+            val c = card(this, 0xFFF2994A.toInt())
             c.isClickable = true
             c.setOnClickListener { groupDetail(data, group) }
             val headRow = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -471,6 +483,8 @@ class MainActivity : Activity() {
                     progressTintList = android.content.res.ColorStateList.valueOf(
                         if (group.percent() >= 80) Palette.DANGER else Palette.ACCENT
                     )
+                    progressBackgroundTintList =
+                        android.content.res.ColorStateList.valueOf(Palette.SURFACE2)
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, dp(6)
                     )
@@ -496,13 +510,29 @@ class MainActivity : Activity() {
 
     /** Kartu profil VPN di bawah Monitoring. */
     private fun renderVpns(data: Store.Data) {
-        if (data.vpns.isEmpty()) return
         container.addView(spacer(this, 4))
         container.addView(sectionTitle(this, "VPN"))
         container.addView(spacer(this, 8))
+        if (data.vpns.isEmpty()) {
+            val c = card(this, Palette.ACCENT)
+            c.addView(body(
+                this,
+                "Belum ada VPN. Impor berkas .conf WireGuard, mis. dari " +
+                    "Proton VPN, lalu pasang ke akun lewat Ganti jalur.",
+                muted = true, size = 13f
+            ))
+            c.addView(spacer(this, 10))
+            c.addView(premiumAddButton(this, "+ VPN") { importVpn() }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)
+                ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            })
+            container.addView(c)
+            return
+        }
         data.vpns.forEach { vpn ->
             val holder = data.accounts.firstOrNull { it.vpnId == vpn.id }
-            val c = card(this)
+            val c = card(this, Palette.ACCENT)
             val top = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
             val mid = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
