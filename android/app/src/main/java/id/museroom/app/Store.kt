@@ -434,6 +434,15 @@ object Store {
             .putBoolean("doneNotif", on).apply()
     }
 
+    // --- Mode Jalan di latar (prefs "ui", bawaan nyala) ---
+    fun backgroundOn(ctx: Context): Boolean =
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+            .getBoolean("background", true)
+    fun setBackground(ctx: Context, on: Boolean) {
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit()
+            .putBoolean("background", on).apply()
+    }
+
     fun sha256Hex(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }

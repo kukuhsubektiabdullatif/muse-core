@@ -651,6 +651,8 @@ class MainActivity : Activity() {
             .filter { !it.keepAwake && it.id !in recent }
             .map { it to Store.readState(this, it.id) }
             .filter { (_, st) ->
+                // Mode Jalan di latar: yang sedang bekerja/menunggu
+                // persetujuan tidak pernah ditidurkan otomatis.
                 st.liveKind != "working" && st.liveKind != "approval" &&
                     now - maxOf(st.awakeSinceUnix, st.lastOpenedUnix) >= graceSec &&
                     st.awakeSinceUnix > 0 && now - st.awakeSinceUnix >= graceSec

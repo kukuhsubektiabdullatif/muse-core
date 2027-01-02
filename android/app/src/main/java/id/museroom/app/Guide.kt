@@ -274,6 +274,34 @@ class AboutActivity : Activity() {
             }
         })
         settings.addView(doneRow)
+        settings.addView(spacer(this, 14))
+        val bgRow = row(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val bgTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        bgTexts.addView(body(this, "Jalan di latar", size = 15f))
+        bgTexts.addView(body(
+            this,
+            "Akun bangun dijaga tetap bekerja saat kamu pindah aplikasi, " +
+                "dengan satu notifikasi senyap berikon logo MuseRoom. " +
+                "Baterai lebih boros. Di HP Xiaomi izinkan juga Autostart " +
+                "dan baterai Tanpa batasan untuk MuseRoom.",
+            muted = true, size = 13f
+        ))
+        bgRow.addView(bgTexts)
+        bgRow.addView(android.widget.Switch(this).apply {
+            isChecked = Store.backgroundOn(this@AboutActivity)
+            contentDescription = "Switch jalan di latar"
+            setOnCheckedChangeListener { _, checked ->
+                Store.setBackground(this@AboutActivity, checked)
+                toast(
+                    if (checked) "Jalan di latar menyala untuk akun bangun"
+                    else "Jalan di latar mati"
+                )
+            }
+        })
+        settings.addView(bgRow)
         container.addView(settings)
 
         // Cadangan terenkripsi untuk pindah HP / install ulang.

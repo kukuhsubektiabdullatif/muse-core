@@ -135,7 +135,10 @@ object Approvals {
      * tidak seberisik persetujuan. Satu id tetap per akun: notif selesai
      * berikutnya menimpa yang lama, tidak menumpuk.
      */
-    fun notifyDone(ctx: Context, slot: Int, accountId: String, accountName: String) {
+    fun notifyDone(
+        ctx: Context, slot: Int, accountId: String, accountName: String,
+        detail: String = ""
+    ) {
         val channel = "selesai-$accountId"
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(channel) == null) {
@@ -171,7 +174,21 @@ object Approvals {
                 builder
                     .setSmallIcon(R.mipmap.ic_launcher)
                     .setContentTitle("$accountName selesai")
-                    .setContentText("Ketuk untuk membuka chat $accountName.")
+                    .setContentText(
+                        detail.lineSequence().firstOrNull { it.isNotBlank() }
+                            ?.take(120) ?: "Ketuk untuk membuka chat $accountName."
+                    )
+                    .setStyle(
+                        Notification.BigTextStyle()
+                            .setBigContentTitle("$accountName selesai")
+                            .bigText(
+                                detail.ifBlank {
+                                    "Pekerjaan $accountName selesai. " +
+                                        "Ketuk untuk membuka chatnya."
+                                }
+                            )
+                            .setSummaryText("Perluas untuk detail · ketuk untuk buka chat")
+                    )
                     .setSubText(accountName)
                     .setContentIntent(openPi)
                     .setAutoCancel(true)
@@ -181,6 +198,70 @@ object Approvals {
         } catch (e: SecurityException) {
             // Izin notifikasi belum diberikan; hasil tetap menunggu di chat.
         }
+    }
+
+    /**
+     * Balasan belum terbaca per akun: ringkasan tertutup, detail balasan
+     * saat diperluas/digulir (hide and seek), bisa digeser hilang,
+     * ketuk membuka chat. Kanal dan id sama dengan notif selesai akun
+     * itu supaya tidak menumpuk; persetujuan kanal terpisah.
+     */
+    fun notifyReply(
+        ctx: Context, slot: Int, accountId: String, accountName: String,
+        detail: String
+    ) {
+        val channel = "selesai-$accountId"
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(channel) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    channel, "Selesai $accountName",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Akun $accountName selesai bekerja"
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                }
+            )
+        }
+        val notifId = 12000 + Math.floorMod(accountId.hashCode(), 2000)
+        val openPi = PendingIntent.getActivity(
+            ctx, notifId,
+            Intent(ctx, slotClass(slot)).apply {
+                putExtra(AccountActivity.EXTRA_ACCOUNT_ID, accountId)
+                putExtra(AccountActivity.EXTRA_ACCOUNT_NAME, accountName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(ctx, channel)
+        } else {
+            @Suppress("DEPRECATION") Notification.Builder(ctx)
+        }
+        try {
+            nm.notify(
+                notifId,
+                builder
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle("$accountName membalas")
+                    .setContentText(
+                        detail.lineSequence().firstOrNull { it.isNotBlank() }
+                            ?.take(120) ?: "Ada balasan belum terbaca."
+                    )
+                    .setSubText(accountName)
+                    .setStyle(
+                        Notification.BigTextStyle()
+                            .setBigContentTitle("$accountName membalas")
+                            .bigText(detail)
+                            .setSummaryText("Perluas untuk detail · ketuk untuk buka chat")
+                    )
+                    .setContentIntent(openPi)
+                    .setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .build()
+            )
+        } catch (e: SecurityException) { }
     }
 
     fun notifyDecisionDone(

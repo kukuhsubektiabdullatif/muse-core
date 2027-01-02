@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
@@ -177,5 +179,21 @@
             android:name=".Slot8ApprovalReceiver"
             android:process=":slot8"
             android:exported="false" />
+        <service android:name=".Slot1BackgroundService" android:process=":slot1"
+            android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".Slot2BackgroundService" android:process=":slot2"
+            android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".Slot3BackgroundService" android:process=":slot3"
+            android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".Slot4BackgroundService" android:process=":slot4"
+            android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".Slot5BackgroundService" android:process=":slot5"
+            android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".Slot6BackgroundService" android:process=":slot6"
+            android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".Slot7BackgroundService" android:process=":slot7"
+            android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".Slot8BackgroundService" android:process=":slot8"
+            android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

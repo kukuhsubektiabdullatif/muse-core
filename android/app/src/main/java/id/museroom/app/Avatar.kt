@@ -123,7 +123,20 @@ object Avatar {
               img = c.toDataURL('image/png');
             } catch (e) { img = ''; }
           }
-          return JSON.stringify({kind: bestText ? 'working' : '', status: bestText, img: img, videos: videos.length});
+          var reply = '';
+          var blocks = document.querySelectorAll('div,p');
+          for (var k = blocks.length - 1; k >= 0 && !reply; k--) {
+            var b = blocks[k];
+            if (b.children.length > 6) continue;
+            var bt = (b.innerText || '').trim();
+            if (bt.length < 20 || bt.length > 2500) continue;
+            var br = b.getBoundingClientRect();
+            if (br.width < window.innerWidth * 0.45) continue;
+            if (br.bottom < window.innerHeight * 0.15) continue;
+            if (/kirim pesan|send a message/i.test(bt)) continue;
+            reply = bt.slice(0, 800);
+          }
+          return JSON.stringify({kind: bestText ? 'working' : '', status: bestText, img: img, videos: videos.length, reply: reply});
         })()
     """.trimIndent()
 }

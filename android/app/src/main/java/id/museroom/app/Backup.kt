@@ -107,6 +107,7 @@ object Backup {
             put("autoSleepMax", Store.autoSleepMax(ctx))
             put("autoSleepGrace", Store.autoSleepGraceMin(ctx))
             put("doneNotif", Store.doneNotifOn(ctx))
+            put("background", Store.backgroundOn(ctx))
         })
         root.put("groups", JSONArray().apply {
             data.groups.forEach { g ->
@@ -442,5 +443,6 @@ object Backup {
             grace = if (s.has("autoSleepGrace")) s.optInt("autoSleepGrace") else null,
         )
         if (s.has("doneNotif")) Store.setDoneNotif(ctx, s.optBoolean("doneNotif"))
+        if (s.has("background")) Store.setBackground(ctx, s.optBoolean("background"))
     }
 }

@@ -126,6 +126,9 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var accountRef: Account? = null
     private var ipLineRef: android.widget.TextView? = null
+    private var lastReplyHash = ""
+    private var lastReplyText = ""
+    private var lastReplyNotifAt = 0L
     private var workingStreak = 0
     private var idleStreak = 0
     private var wasWorking = false
@@ -1617,6 +1620,8 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         state = state.copy(awake = true, lastOpenedUnix = System.currentTimeMillis() / 1000)
         persistState()
         webView?.onResume()
+        // Penjaga latar proses slot ini (switch Jalan di latar).
+        BackgroundService.ensure(this, slot)
     }
 
     override fun onPause() {
@@ -1651,7 +1656,9 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         // Akun terakhir yang dilihat tidak ditidurkan paksa: kembali dari
         // Home harus persis seperti ditinggal. Akun latar lain tetap tidur.
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && !foreground &&
-            accountId !in Store.recentAccountIds(this, Store.load(this))
+            accountId !in Store.recentAccountIds(this, Store.load(this)) &&
+            !(Store.backgroundOn(this) &&
+                (state.liveKind == "working" || state.liveKind == "approval"))
         ) {
             sleepNow()
         }
@@ -1713,6 +1720,11 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
                         state = state.copy(liveKind = kind, liveStatus = status)
                         persistState()
                     }
+                    val reply = o.optString("reply")
+                    if (reply.isNotBlank()) {
+                        lastReplyText = reply
+                        trackUnreadReply(reply, kind)
+                    }
                     trackDoneTransition(kind)
                 }
             } catch (e: Exception) {
@@ -1765,7 +1777,29 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         if (!Store.doneNotifOn(this)) return
         if (now - lastDoneNotifAt < 60_000) return
         lastDoneNotifAt = now
-        Approvals.notifyDone(this, slot, accountId, accountName)
+        Approvals.notifyDone(this, slot, accountId, accountName, lastReplyText)
+    }
+
+    /**
+     * Balasan belum terbaca: cuplikan balasan terakhir berubah selagi
+     * chat tidak dibuka di depan dan Muse tidak sedang bekerja.
+     * Ringkasan tertutup, detail saat notif diperluas (hide and seek),
+     * jeda 60 detik, switch Notifikasi selesai yang sama.
+     */
+    private fun trackUnreadReply(reply: String, kind: String) {
+        val hash = Store.sha256Hex(reply)
+        if (foreground || kind == "working" || state.liveKind == "approval") {
+            lastReplyHash = hash
+            return
+        }
+        if (lastReplyHash.isBlank()) { lastReplyHash = hash; return }
+        if (hash == lastReplyHash) return
+        lastReplyHash = hash
+        if (!Store.doneNotifOn(this)) return
+        val now = System.currentTimeMillis()
+        if (now - lastReplyNotifAt < 60_000) return
+        lastReplyNotifAt = now
+        Approvals.notifyReply(this, slot, accountId, accountName, reply)
     }
 
     /**
