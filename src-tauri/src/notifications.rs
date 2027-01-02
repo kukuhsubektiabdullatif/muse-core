@@ -1015,7 +1015,7 @@ mod tests {
         let xml = toast_xml("A & B <x>", "hi \"there\"");
         assert!(xml.contains("A &amp; B &lt;x&gt;"));
         assert!(xml.contains("hi &quot;there&quot;"));
-        let long: String = "x".repeat(300);
+        let long: String = "x".repeat(1300);
         let xml_actions = toast_xml_actions(
             "Purbaya butuh persetujuan",
             "ringkasan",
@@ -1028,7 +1028,7 @@ mod tests {
         assert!(xml_actions.contains(r#"content="Izinkan" arguments="allow""#));
         assert!(xml_actions.contains("detail total"));
         let clipped = clip_body(&long);
-        assert_eq!(clipped.chars().count(), 300);
+        assert_eq!(clipped.chars().count(), 1198);
         assert!(clipped.ends_with('.'));
     }
 }
