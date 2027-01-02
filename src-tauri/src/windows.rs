@@ -227,11 +227,17 @@ impl AccountWindows {
                 }
             });
 
+        builder = builder.on_download(crate::tabs::download_handler(
+            app.clone(),
+            spec.account_id.clone(),
+        ));
+
         let account_for_tz = spec.account_id.clone();
         builder = builder.on_page_load(move |window, _payload| {
             let app = window.app_handle();
             let tz = crate::timezone::effective_for(app, &account_for_tz);
-            crate::timezone::apply_to_view(window.as_ref(), tz.as_deref());
+            let locale = crate::timezone::locale_effective_for(app, &account_for_tz);
+            crate::timezone::apply_to_view(window.as_ref(), tz.as_deref(), locale.as_deref());
         });
 
         builder

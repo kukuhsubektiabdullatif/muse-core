@@ -179,6 +179,11 @@ export type Dict = {
   vpsCountryHint: string
   vpsCountryShort: string
   tzSaved: string
+  localeLabel: string
+  localeAuto: string
+  localeSaved: string
+  stripScrollLeft: string
+  stripScrollRight: string
   tzSourceVps: string
   tzSourceProxy: string
   tzSourcePc: string
@@ -967,6 +972,11 @@ const id: Dict = {
   vpsCountryHint: 'Kode ISO 2 huruf negara IP keluar VPS ini. Jadi zona waktu default (world time) akun yang lewat profil ini.',
   vpsCountryShort: 'Negara',
   tzSaved: 'Zona waktu diperbarui.',
+  localeLabel: 'Bahasa halaman',
+  localeAuto: 'Otomatis (ikut negara jalur)',
+  localeSaved: 'Bahasa diperbarui.',
+  stripScrollLeft: 'Gulir akun ke kiri',
+  stripScrollRight: 'Gulir akun ke kanan',
   tzSourceVps: 'Otomatis dari VPS',
   tzSourceProxy: 'Otomatis dari proxy',
   tzSourcePc: 'Otomatis: belum ada negara VPS/proxy - ikut jam PC',
@@ -1587,6 +1597,11 @@ const en: Dict = {
   vpsCountryHint: '2-letter ISO code of the VPS exit country. Used as the default timezone (world time) of accounts routed through this profile.',
   vpsCountryShort: 'Country',
   tzSaved: 'Timezone updated.',
+  localeLabel: 'Page language',
+  localeAuto: 'Automatic (follow route country)',
+  localeSaved: 'Language updated.',
+  stripScrollLeft: 'Scroll accounts left',
+  stripScrollRight: 'Scroll accounts right',
   tzSourceVps: 'Automatic from VPS',
   tzSourceProxy: 'Automatic from proxy',
   tzSourcePc: 'Automatic: no VPS/proxy country yet - follows the PC clock',

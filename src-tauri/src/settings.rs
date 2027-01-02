@@ -45,6 +45,13 @@ pub struct AppSettings {
     pub language: Language,
     /// User-saved skills (Skill Library). Optional in old files: default empty.
     pub custom_skills: Vec<CustomSkill>,
+    /// "Selalu izinkan" approval kinds, `accountId|kind` (Android parity:
+    /// only the same kind of approval is auto-allowed, never everything).
+    #[serde(default)]
+    pub approval_always: Vec<String>,
+    /// Last approval decisions from notifications (newest first, cap 100).
+    #[serde(default)]
+    pub approval_log: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -57,6 +64,8 @@ impl Default for AppSettings {
             // with the first-run step; this keeps old files identical.
             language: Language::En,
             custom_skills: Vec::new(),
+            approval_always: Vec::new(),
+            approval_log: Vec::new(),
         }
     }
 }
@@ -70,6 +79,8 @@ pub struct SettingsPatch {
     pub sidebar_hidden: Option<bool>,
     pub language: Option<Language>,
     pub custom_skills: Option<Vec<CustomSkill>>,
+    pub approval_always: Option<Vec<String>>,
+    pub approval_log: Option<Vec<String>>,
 }
 
 pub struct SettingsStore {
@@ -106,6 +117,12 @@ impl SettingsStore {
         }
         if let Some(v) = patch.custom_skills {
             self.current.custom_skills = v;
+        }
+        if let Some(v) = patch.approval_always {
+            self.current.approval_always = v;
+        }
+        if let Some(v) = patch.approval_log {
+            self.current.approval_log = v.into_iter().take(100).collect();
         }
         self.save()?;
         Ok(self.get())

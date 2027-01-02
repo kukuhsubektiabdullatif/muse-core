@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl, Window};
 
 /// Panels narrower than this go to the next row (same as Electron).
@@ -763,6 +763,9 @@ fn embedded_view(
                 LinkTarget::Block => false,
             }
         })
+        // Attachment downloads stay in this account's view, so they exit
+        // through its proxy/VPS route with its session (never the browser).
+        .on_download(download_handler(window.app_handle().clone(), entry.account_id.clone()))
         // `add_child` returns before the browser process has the child window:
         // the first page load is the moment the view can be placed for sure.
         .on_page_load(move |view, payload| {
@@ -1234,6 +1237,7 @@ fn create_extra_view(app: &AppHandle, spec: &ExtraViewSpec) {
             _ => NewWindowResponse::Deny,
         })
         .on_navigation(|url| classify_link(url) == LinkTarget::InView)
+        .on_download(|_, _| false)
         .on_page_load({
             // Hidden monitor views load Muse on their own: scan usage after the
             // page is ready so accounts that are only monitored still show usage.
@@ -1367,10 +1371,127 @@ pub(crate) fn classify_link(url: &url::Url) -> LinkTarget {
         _ => return LinkTarget::Block,
     }
     let Some(host) = url.host_str() else { return LinkTarget::Block };
+    // File/attachment links download inside the account view (its route +
+    // session), never handed to the default browser where they would leak
+    // the PC connection and lose the login.
+    if is_download_url(url) {
+        return LinkTarget::InView;
+    }
     let in_view = SITES.iter().chain(AUTH_SUFFIXES.iter()).any(|site| {
         host == *site || host.ends_with(&format!(".{site}"))
     });
     if in_view { LinkTarget::InView } else { LinkTarget::External }
+}
+
+
+/// True for attachment/file URLs: Muse file paths and known file
+/// extensions. Navigating to one in the view starts a WebView2 download
+/// through the account route instead of replacing the chat page.
+pub(crate) fn is_download_url(url: &url::Url) -> bool {
+    let path = url.path().to_lowercase();
+    if path.contains("/files/") || path.contains("/download") || path.contains("/attachment") {
+        return true;
+    }
+    const EXTS: [&str; 24] = [
+        ".apk", ".zip", ".rar", ".7z", ".tar", ".gz", ".pdf", ".md", ".txt",
+        ".csv", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4",
+        ".mp3", ".wav", ".docx", ".xlsx", ".pptx", ".exe", ".msi",
+    ];
+    EXTS.iter().any(|ext| path.ends_with(ext))
+}
+
+fn downloads_dir() -> PathBuf {
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        return PathBuf::from(profile).join("Downloads");
+    }
+    std::env::temp_dir()
+}
+
+/// `name (1).ext` style de-duplication inside the Downloads folder.
+fn unique_destination(dir: &std::path::Path, file_name: &str) -> PathBuf {
+    let safe: String = file_name
+        .chars()
+        .map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '_' } else { c })
+        .collect();
+    let safe = if safe.trim().is_empty() { "unduhan".to_string() } else { safe };
+    let candidate = dir.join(&safe);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = std::path::Path::new(&safe);
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(safe.clone());
+    let ext = path.extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
+    for n in 1..1000 {
+        let next = dir.join(format!("{stem} ({n}){ext}"));
+        if !next.exists() {
+            return next;
+        }
+    }
+    candidate
+}
+
+/// Download handler shared by tab views and standalone account windows:
+/// save into Downloads (de-duplicated), toast start and finish/failure.
+pub(crate) fn download_handler(
+    app: AppHandle,
+    account_id: String,
+) -> impl Fn(Webview, DownloadEvent<'_>) -> bool + Send + Sync + 'static {
+    move |_view, event| {
+        match event {
+            DownloadEvent::Requested { url, destination } => {
+                let suggested = destination
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .filter(|n| !n.is_empty())
+                    .or_else(|| {
+                        url.path_segments()
+                            .and_then(|mut s| s.next_back())
+                            .map(|s| s.to_string())
+                            .filter(|n| !n.is_empty())
+                    })
+                    .unwrap_or_else(|| "unduhan".to_string());
+                let dir = downloads_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                *destination = unique_destination(&dir, &suggested);
+                let name = destination
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or(suggested);
+                let _ = app.emit("download:started", name.clone());
+                crate::notifications::show_toast(
+                    "Mengunduh".to_string(),
+                    name,
+                    || {},
+                );
+                true
+            }
+            DownloadEvent::Finished { path, success, .. } => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "unduhan".to_string());
+                let _ = app.emit(
+                    "download:finished",
+                    serde_json::json!({ "name": name, "success": success, "accountId": account_id }),
+                );
+                if success {
+                    crate::notifications::show_toast(
+                        "Unduhan selesai".to_string(),
+                        format!("{name} tersimpan di Downloads"),
+                        || {},
+                    );
+                } else {
+                    crate::notifications::show_toast(
+                        "Unduhan gagal".to_string(),
+                        format!("{name} tidak selesai diunduh"),
+                        || {},
+                    );
+                }
+                true
+            }
+            _ => true,
+        }
+    }
 }
 
 /// Opens an external link in the default browser and tells the UI, so the
@@ -1398,6 +1519,8 @@ mod link_tests {
         assert_eq!(class("javascript:alert(1)"), LinkTarget::Block);
         assert_eq!(class("https://muse.ai.evil.com/"), LinkTarget::External);
         assert_eq!(class("about:blank"), LinkTarget::InView);
+        assert_eq!(class("https://muse.ai/files/abc/ProxyLab.apk"), LinkTarget::InView);
+        assert_eq!(class("https://example.com/report.pdf"), LinkTarget::InView);
     }
 }
 

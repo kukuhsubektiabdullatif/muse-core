@@ -135,6 +135,10 @@ pub struct Account {
     /// IANA timezone the account's Muse views report (empty = follow the
     /// exit country of its route: VPS profile country, else proxy country).
     pub timezone: String,
+    /// BCP-47 locale the account's views report (empty = follow the exit
+    /// country of its route, same source as the automatic timezone).
+    #[serde(default)]
+    pub locale: String,
     /// `false` while the add-account popup is still open: not listed, no tab.
     pub siap: bool,
 }
@@ -163,6 +167,7 @@ impl Default for Account {
             proxy_id: None,
             vps_id: None,
             timezone: String::new(),
+            locale: String::new(),
             siap: true,
         }
     }
@@ -206,6 +211,12 @@ impl Account {
             match crate::timezone::normalize(&self.timezone) {
                 Some(tz) => self.timezone = tz,
                 None => self.timezone = String::new(),
+            }
+        }
+        if !self.locale.trim().is_empty() {
+            match crate::timezone::normalize_locale(&self.locale) {
+                Some(loc) => self.locale = loc,
+                None => self.locale = String::new(),
             }
         }
         if self.label.is_empty() {
@@ -280,6 +291,8 @@ pub struct AccountPatch {
     pub vps_id: Option<Option<String>>,
     /// IANA timezone id; empty string clears (auto = follow the route country).
     pub timezone: Option<String>,
+    /// BCP-47 locale; empty string clears (auto = follow the route country).
+    pub locale: Option<String>,
     pub siap: Option<bool>,
 }
 
@@ -479,6 +492,14 @@ impl AccountStore {
                 let id = crate::timezone::normalize(&tz)
                     .ok_or_else(|| invalid_input("Zona waktu tidak valid".into()))?;
                 account.timezone = id;
+            }
+        }
+        if let Some(loc) = patch.locale {
+            if loc.trim().is_empty() {
+                account.locale = String::new();
+            } else {
+                account.locale = crate::timezone::normalize_locale(&loc)
+                    .ok_or_else(|| invalid_input("Bahasa tidak valid".into()))?;
             }
         }
         if let Some(v) = patch.siap {

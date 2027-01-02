@@ -39,6 +39,9 @@ type Props = {
   tzOptions: TimezoneOption[]
   /** Account id -> automatic zone (route country), when known. */
   tzAuto: Record<string, string>
+  localeOptions: string[]
+  localeAuto: Record<string, string>
+  localeEffective: Record<string, string>
   onClose: () => void
 }
 
@@ -56,6 +59,7 @@ type SlotPatch = {
   loggedIn?: boolean
   focal?: boolean
   timezone?: string
+  locale?: string
 }
 
 const PAGE_SIZE = 48
@@ -98,6 +102,9 @@ export function SlotPanel({
   onVpsStatuses,
   tzOptions,
   tzAuto,
+  localeOptions,
+  localeAuto,
+  localeEffective,
   onClose
 }: Props): JSX.Element {
   const { t, lang } = useI18n()
@@ -763,7 +770,7 @@ export function SlotPanel({
                                 className="slot-tz-clock"
                                 title={account.timezone ? account.timezone : `${t.tzAutoShort}: ${tzAuto[account.id] ?? ''}`}
                               >
-                                {formatClock(account.timezone || tzAuto[account.id], now)}
+                                {formatClock(account.timezone || tzAuto[account.id], now)}{localeEffective[account.id] ? ` · ${localeEffective[account.id]}` : ''}
                               </span>
                             ) : (
                               '-'
@@ -1107,6 +1114,21 @@ export function SlotPanel({
                   disabled={busy}
                   options={tzOptions}
                 />
+              </div>
+              <div className="slot-tz-editor">
+                <label className="modal-field-label" htmlFor="slot-locale">{t.localeLabel}</label>
+                <select
+                  id="slot-locale"
+                  className="modal-input modal-select"
+                  value={selected.locale || ''}
+                  disabled={busy}
+                  onChange={(e) => void apply(selected.id, { locale: e.target.value }, t.localeSaved)}
+                >
+                  <option value="">{t.localeAuto}{localeAuto[selected.id] ? ` · ${localeAuto[selected.id]}` : ''}</option>
+                  {localeOptions.map((loc) => (
+                    <option key={loc} value={loc}>{loc}</option>
+                  ))}
+                </select>
               </div>
               <div className="slot-vps-editor">
                 <label className="modal-field-label" htmlFor="slot-vps-profile">{t.vpsAssignTitle}</label>

@@ -142,6 +142,8 @@ export type Account = {
    * exit country of the account's route - VPS profile country, else proxy).
    */
   timezone: string
+  /** BCP-47 page locale (empty = auto, follow route country). */
+  locale: string
   /** `false` while the add-account popup is still open: the account is hidden. */
   siap: boolean
 }
@@ -408,6 +410,9 @@ export type TimezonesResult = {
   explicit: Record<string, string>
   /** accountId -> zone used on auto (route country), when known. */
   auto: Record<string, string>
+  localeOptions: string[]
+  localeEffective: Record<string, string>
+  localeAuto: Record<string, string>
 }
 
 /** Live VPS tunnel status (`vps:status-changed`). */

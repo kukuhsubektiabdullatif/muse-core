@@ -145,6 +145,8 @@ fn accounts_timezones(app: AppHandle) -> serde_json::Value {
     let mut effective = serde_json::Map::new();
     let mut explicit = serde_json::Map::new();
     let mut auto = serde_json::Map::new();
+    let mut locale_effective = serde_json::Map::new();
+    let mut locale_auto = serde_json::Map::new();
     // Every stored account, hidden unconfirmed ones included: the add-account
     // popup reads its effective zone before the account is listed.
     let stored: Vec<(String, String)> = app
@@ -166,14 +168,23 @@ fn accounts_timezones(app: AppHandle) -> serde_json::Value {
             effective.insert(id.clone(), serde_json::Value::String(zone));
         }
         if let Some(zone) = timezone::auto_for(&app, &id) {
-            auto.insert(id, serde_json::Value::String(zone));
+            auto.insert(id.clone(), serde_json::Value::String(zone));
+        }
+        if let Some(loc) = timezone::locale_effective_for(&app, &id) {
+            locale_effective.insert(id.clone(), serde_json::Value::String(loc));
+        }
+        if let Some(loc) = timezone::locale_auto_for(&app, &id) {
+            locale_auto.insert(id, serde_json::Value::String(loc));
         }
     }
     serde_json::json!({
         "options": timezone::options(),
         "effective": effective,
         "explicit": explicit,
-        "auto": auto
+        "auto": auto,
+        "localeOptions": timezone::locale_options(),
+        "localeEffective": locale_effective,
+        "localeAuto": locale_auto
     })
 }
 
@@ -296,7 +307,7 @@ fn accounts_update(app: AppHandle, accounts: State<'_, Accounts>, id: String, pa
         .lock()
         .expect("account store poisoned")
         .get(&id)
-        .map(|a| a.timezone.clone())
+        .map(|a| (a.timezone.clone(), a.locale.clone()))
         .unwrap_or_default();
     let updated = accounts
         .0
@@ -311,7 +322,7 @@ fn accounts_update(app: AppHandle, accounts: State<'_, Accounts>, id: String, pa
     // view and the session monitor; push the whole list + refresh watchers.
     notify_list_changed(&app);
     // A new timezone applies to the live views right away (no reload needed).
-    if updated.as_ref().is_some_and(|a| a.timezone != before_tz) {
+    if updated.as_ref().is_some_and(|a| (a.timezone.clone(), a.locale.clone()) != before_tz) {
         timezone::apply_account_views(&app, &id);
     }
     Ok(updated)

@@ -96,7 +96,7 @@ export function App(): JSX.Element {
   const [vpsStatuses, setVpsStatuses] = useState<Record<string, VpsTunnelStatus>>({})
   /** "World time": dropdown options + effective/auto/explicit timezone per account. */
   const [tzOptions, setTzOptions] = useState<TimezoneOption[]>([])
-  const [tzInfo, setTzInfo] = useState<TimezonesResult>({ options: [], effective: {}, explicit: {}, auto: {} })
+  const [tzInfo, setTzInfo] = useState<TimezonesResult>({ options: [], effective: {}, explicit: {}, auto: {}, localeOptions: [], localeEffective: {}, localeAuto: {} })
   const t = getDict(appSettings.language)
   /** Bahasa terbaru untuk callback async (pesan error tetap ikut bahasa aktif). */
   const appSettingsRef = useRef(appSettings)
@@ -856,6 +856,9 @@ export function App(): JSX.Element {
             onVpsStatuses={refreshVpsStatuses}
             tzOptions={tzOptions}
             tzAuto={tzInfo.auto}
+            localeOptions={tzInfo.localeOptions}
+            localeAuto={tzInfo.localeAuto}
+            localeEffective={tzInfo.localeEffective}
             onClose={() => setSlotOpen(false)}
           />
         )}

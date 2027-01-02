@@ -38,6 +38,20 @@ export function TabBar({
   const [dragId, setDragId] = useState<string | null>(null)
   const [overIndex, setOverIndex] = useState<number | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuEntry[] } | null>(null)
+  // Strip akun gulir (Android parity): arrows only scroll, never switch.
+  const [canLeft, setCanLeft] = useState(false)
+  const [canRight, setCanRight] = useState(false)
+  const updateArrows = (): void => {
+    const el = stripRef.current
+    if (!el) return
+    setCanLeft(el.scrollLeft > 4)
+    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4)
+  }
+  useEffect(() => {
+    updateArrows()
+    window.addEventListener('resize', updateArrows)
+    return () => window.removeEventListener('resize', updateArrows)
+  }, [tabs])
 
   // Keep the active tab visible when it changes or the strip overflows.
   useEffect(() => {
@@ -77,7 +91,28 @@ export function TabBar({
 
   return (
     <div className="tab-bar">
-      <div className="tab-strip" ref={stripRef}>
+      {(canLeft || canRight) && (
+        <button
+          type="button"
+          className="tab-scroll-arrow"
+          aria-label={t.stripScrollLeft}
+          title={t.stripScrollLeft}
+          disabled={!canLeft}
+          onClick={() => stripRef.current?.scrollBy({ left: -240, behavior: 'smooth' })}
+        >
+          ‹
+        </button>
+      )}
+      <div
+        className="tab-strip"
+        ref={stripRef}
+        onScroll={updateArrows}
+        onWheel={(e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && stripRef.current) {
+            stripRef.current.scrollLeft += e.deltaY
+          }
+        }}
+      >
         {tabs.map((tab, index) => (
           <button
             key={tab.id}
@@ -149,6 +184,18 @@ export function TabBar({
           </button>
         ))}
       </div>
+      {(canLeft || canRight) && (
+        <button
+          type="button"
+          className="tab-scroll-arrow"
+          aria-label={t.stripScrollRight}
+          title={t.stripScrollRight}
+          disabled={!canRight}
+          onClick={() => stripRef.current?.scrollBy({ left: 240, behavior: 'smooth' })}
+        >
+          ›
+        </button>
+      )}
       <button type="button" className="tab-new" title={t.newTab} aria-label={t.newTab} onClick={onNew}>
         +
       </button>

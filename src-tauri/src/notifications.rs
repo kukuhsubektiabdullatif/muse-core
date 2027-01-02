@@ -146,7 +146,40 @@ const DRAIN_SCRIPT: &str = r#"(() => {
   window.__museNotifyQueue = [];
   const seen = window.__museNotifySeen || [];
   window.__museNotifySeen = [];
-  return { q, seen };
+  // Approval cards: visible Izinkan/Selalu izinkan/Tolak buttons, detail
+  // from the card around them (same detection as Android).
+  const labels = /^(izinkan|selalu izinkan|allow|always allow|setuju|approve|tolak|deny|reject)$/i;
+  const approvals = [];
+  document.querySelectorAll('button,[role="button"]').forEach((b) => {
+    const text = (b.innerText || b.textContent || '').trim();
+    const r = b.getBoundingClientRect();
+    if (!labels.test(text) || r.width === 0 || r.height === 0) return;
+    let el = b;
+    for (let i = 0; i < 8 && el.parentElement; i++) {
+      el = el.parentElement;
+      const txt = (el.innerText || '').trim();
+      if (txt.length > 40 && txt.length < 4000) break;
+    }
+    const detail = (el.innerText || '').trim().replace(/\n{3,}/g, '\n\n');
+    if (!detail) return;
+    const id = 'mr' + Math.abs(detail.split('').reduce((a, c) => ((a << 5) - a + c.charCodeAt(0)) | 0, 0));
+    el.setAttribute('data-museroom-approval', id);
+    if (!approvals.some((c) => c.id === id)) approvals.push({ id, detail: detail.slice(0, 3000) });
+  });
+  // Working status pill near the top centre (same signal as Android).
+  const statusRe = /(sedang bekerja|sedang menanggapi|sedang memeriksa|memeriksa|sedang berpikir|sedang membuat|menggenerate|thinking|working|generating|responding|checking)/i;
+  let working = false;
+  document.querySelectorAll('div,span,p').forEach((el) => {
+    if (working || el.children.length > 2) return;
+    const text = (el.innerText || '').trim();
+    if (!text || text.length > 60 || !statusRe.test(text)) return;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.width > window.innerWidth * 0.75) return;
+    if (r.top < 0 || r.top > window.innerHeight * 0.28) return;
+    if (Math.abs(r.left + r.width / 2 - window.innerWidth / 2) > window.innerWidth * 0.28) return;
+    working = true;
+  });
+  return { q, seen, approvals, working };
 })()"#;
 
 /// One new reply pulled from a view.
@@ -156,11 +189,21 @@ pub struct Reply {
     pub text: String,
 }
 
-/// Result of one drain: new replies to report + ids seen during priming.
+/// One approval card pulled from a view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Approval {
+    pub id: String,
+    pub detail: String,
+}
+
+/// Result of one drain: new replies + ids seen during priming + approval
+/// cards currently visible + whether the working pill is showing.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Drained {
     pub replies: Vec<Reply>,
     pub seen: Vec<String>,
+    pub approvals: Vec<Approval>,
+    pub working: bool,
 }
 
 /// Parses the answer of `DRAIN_SCRIPT` from `eval_with_callback`: the browser
@@ -203,7 +246,28 @@ pub fn parse_drain(raw: &str) -> Drained {
                 .collect()
         })
         .unwrap_or_default();
-    Drained { replies, seen }
+    let approvals = unwrapped
+        .get("approvals")
+        .and_then(|v| v.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item.get("id")?.as_str()?.to_string();
+                    let detail = item.get("detail")?.as_str()?.to_string();
+                    if id.is_empty() || detail.is_empty() {
+                        return None;
+                    }
+                    Some(Approval { id, detail })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let working = unwrapped
+        .get("working")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    Drained { replies, seen, approvals, working }
 }
 
 /// Ids already seen per account, so a reload of the page (or the hidden
@@ -322,6 +386,7 @@ async fn drain_once(app: &AppHandle, label: &str, account_id: &str) {
     }
     let app = app.clone();
     let account_id = account_id.to_string();
+    let label = label.to_string();
     let script = DRAIN_SCRIPT.to_string();
     let _ = tokio::task::spawn_blocking(move || {
         let (tx, rx) = std::sync::mpsc::channel::<String>();
@@ -335,13 +400,313 @@ async fn drain_once(app: &AppHandle, label: &str, account_id: &str) {
             if let Ok(raw) = rx.recv_timeout(Duration::from_millis(1500)) {
                 let drained = parse_drain(&raw);
                 remember_seen(&account_id, &drained.seen);
-                for reply in drained.replies {
+                for reply in &drained.replies {
+                    remember_last_reply(&account_id, &reply.text);
                     handle_message(&app, &account_id, &reply.text);
                 }
+                handle_approvals(&app, &label, &account_id, &drained.approvals);
+                track_done(&app, &account_id, drained.working, !drained.approvals.is_empty());
             }
         }
     })
     .await;
+}
+
+
+// ---------------------------------------------------------------------------
+// Approval cards + done notifications (Android parity)
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct LiveState {
+    seen_approvals: std::collections::HashSet<String>,
+    working_streak: u32,
+    idle_streak: u32,
+    was_working: bool,
+    last_done_at: Option<std::time::Instant>,
+    last_reply: String,
+}
+
+fn live_states() -> &'static Mutex<std::collections::HashMap<String, LiveState>> {
+    static STATES: std::sync::OnceLock<Mutex<std::collections::HashMap<String, LiveState>>> =
+        std::sync::OnceLock::new();
+    STATES.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn remember_last_reply(account_id: &str, text: &str) {
+    live_states()
+        .lock()
+        .expect("live states poisoned")
+        .entry(account_id.to_string())
+        .or_default()
+        .last_reply = text.to_string();
+}
+
+fn account_label(app: &AppHandle, account_id: &str) -> String {
+    app.try_state::<Accounts>()
+        .and_then(|accounts| {
+            let store = accounts.0.lock().ok()?;
+            store.get(account_id).map(|a| a.label.clone())
+        })
+        .unwrap_or_else(|| "Muse".into())
+}
+
+fn notifications_on(app: &AppHandle) -> bool {
+    app.try_state::<Settings>()
+        .is_some_and(|s| s.0.lock().expect("settings poisoned").get().notifications_enabled)
+}
+
+fn approval_kind(detail: &str) -> String {
+    let title = detail.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let kind: String = title
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ')
+        .collect();
+    let kind = kind.trim().chars().take(60).collect::<String>();
+    if kind.is_empty() { "persetujuan".into() } else { kind }
+}
+
+fn always_allowed(app: &AppHandle, account_id: &str, kind: &str) -> bool {
+    let key = format!("{account_id}|{kind}");
+    app.try_state::<Settings>().is_some_and(|s| {
+        s.0.lock()
+            .expect("settings poisoned")
+            .get()
+            .approval_always
+            .contains(&key)
+    })
+}
+
+fn record_decision(app: &AppHandle, account_id: &str, label: &str, decision: &str, kind: &str, detail: &str) {
+    let Some(settings) = app.try_state::<Settings>() else { return };
+    let mut store = settings.0.lock().expect("settings poisoned");
+    let current = store.get();
+    let mut always = current.approval_always.clone();
+    if decision == "always" {
+        let key = format!("{account_id}|{kind}");
+        if !always.contains(&key) {
+            always.push(key);
+        }
+    }
+    let decision_label = match decision {
+        "allow" => "Diizinkan",
+        "always" => "Selalu diizinkan (jenis yang sama)",
+        "auto" => "Diizinkan otomatis (selalu izinkan)",
+        _ => "Ditolak",
+    };
+    let entry = format!(
+        "{} · {} · {} · jenis {} · {}",
+        crate::proxies::now_iso(),
+        label,
+        decision_label,
+        kind,
+        detail.replace('\n', " ").chars().take(240).collect::<String>()
+    );
+    let mut log = vec![entry];
+    log.extend(current.approval_log.iter().cloned());
+    log.truncate(100);
+    let _ = store.update(crate::settings::SettingsPatch {
+        approval_always: Some(always),
+        approval_log: Some(log),
+        ..Default::default()
+    });
+}
+
+/// Presses the approval button in the account's page. If the card changed
+/// or vanished, the account is opened instead of pressing blindly.
+fn apply_decision(app: &AppHandle, label: &str, account_id: &str, approval_id: &str, decision: &str) {
+    let wanted: &[&str] = match decision {
+        "always" => &["selalu izinkan", "always allow", "izinkan", "allow"],
+        "allow" | "auto" => &["izinkan", "allow", "setuju", "approve"],
+        _ => &["tolak", "deny", "reject"],
+    };
+    let wanted_json = serde_json::to_string(wanted).unwrap_or_else(|_| "[]".into());
+    let script = format!(
+        r#"(() => {{
+          const wanted = {wanted_json};
+          const card = document.querySelector('[data-museroom-approval="{approval_id}"]');
+          if (!card) return 'tidak-ada';
+          const btns = Array.from(card.querySelectorAll('button,[role="button"]'));
+          for (const w of wanted) {{
+            for (const b of btns) {{
+              const t = (b.innerText || b.textContent || '').trim().toLowerCase();
+              if (t === w) {{ b.click(); return 'ok:' + t; }}
+            }}
+          }}
+          return 'tidak-ada';
+        }})()"#
+    );
+    let Some(view) = app.get_webview(label) else {
+        let app = app.clone();
+        let id = account_id.to_string();
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::accounts_show(app, id).await;
+        });
+        return;
+    };
+    let app = app.clone();
+    let account_id = account_id.to_string();
+    std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let ok = view
+            .eval_with_callback(script, move |result| {
+                let _ = tx.send(result);
+            })
+            .is_ok()
+            && rx
+                .recv_timeout(Duration::from_millis(2000))
+                .map(|raw| raw.contains("ok:"))
+                .unwrap_or(false);
+        if !ok {
+            tauri::async_runtime::spawn(async move {
+                let _ = crate::accounts_show(app, account_id).await;
+            });
+        }
+    });
+}
+
+/// New approval card -> toast with detail + Izinkan/Selalu izinkan/Tolak
+/// actions (no need to open the chat first). Kinds already set to
+/// "Selalu izinkan" are pressed automatically and logged.
+fn handle_approvals(app: &AppHandle, label: &str, account_id: &str, approvals: &[Approval]) {
+    if approvals.is_empty() {
+        live_states()
+            .lock()
+            .expect("live states poisoned")
+            .entry(account_id.to_string())
+            .or_default()
+            .seen_approvals
+            .clear();
+        return;
+    }
+    for approval in approvals {
+        let fresh = live_states()
+            .lock()
+            .expect("live states poisoned")
+            .entry(account_id.to_string())
+            .or_default()
+            .seen_approvals
+            .insert(approval.id.clone());
+        if !fresh {
+            continue;
+        }
+        let kind = approval_kind(&approval.detail);
+        let name = account_label(app, account_id);
+        if always_allowed(app, account_id, &kind) {
+            record_decision(app, account_id, &name, "auto", &kind, &approval.detail);
+            apply_decision(app, label, account_id, &approval.id, "allow");
+            continue;
+        }
+        if !notifications_on(app) {
+            continue;
+        }
+        let summary = approval
+            .detail
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("Butuh persetujuan")
+            .chars()
+            .take(120)
+            .collect::<String>();
+        let app_action = app.clone();
+        let label = label.to_string();
+        let account_id = account_id.to_string();
+        let approval_id = approval.id.clone();
+        let detail = approval.detail.clone();
+        show_toast_actions(
+            format!("{name} butuh persetujuan"),
+            summary,
+            detail.clone(),
+            vec![
+                ("Izinkan".to_string(), "allow".to_string()),
+                ("Selalu izinkan".to_string(), "always".to_string()),
+                ("Tolak".to_string(), "deny".to_string()),
+            ],
+            move |decision| {
+                if decision.is_empty() {
+                    // Body click: open the account chat.
+                    let app = app_action.clone();
+                    let id = account_id.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = crate::accounts_show(app, id).await;
+                    });
+                    return;
+                }
+                record_decision(&app_action, &account_id, &name, &decision, &kind, &detail);
+                apply_decision(&app_action, &label, &account_id, &approval_id, &decision);
+            },
+        );
+    }
+}
+
+/// Done notification: only a real working -> idle transition, each side
+/// observed at least twice in a row, never while viewing the account or
+/// while an approval is waiting, at most once a minute per account.
+fn track_done(app: &AppHandle, account_id: &str, working: bool, approval_waiting: bool) {
+    let detail = {
+        let mut states = live_states().lock().expect("live states poisoned");
+        let state = states.entry(account_id.to_string()).or_default();
+        if approval_waiting {
+            state.idle_streak = 0;
+            return;
+        }
+        if working {
+            state.working_streak += 1;
+            state.idle_streak = 0;
+            if state.working_streak >= 2 {
+                state.was_working = true;
+            }
+            return;
+        }
+        state.working_streak = 0;
+        if !state.was_working {
+            state.idle_streak = 0;
+            return;
+        }
+        state.idle_streak += 1;
+        if state.idle_streak < 2 {
+            return;
+        }
+        state.was_working = false;
+        state.idle_streak = 0;
+        if state
+            .last_done_at
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
+        {
+            return;
+        }
+        state.last_done_at = Some(std::time::Instant::now());
+        state.last_reply.clone()
+    };
+    if is_viewing_this(app, account_id) || !notifications_on(app) {
+        return;
+    }
+    let name = account_label(app, account_id);
+    let summary = detail
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .map(|l| l.chars().take(120).collect::<String>())
+        .unwrap_or_else(|| format!("Pekerjaan {name} selesai."));
+    let app_click = app.clone();
+    let id = account_id.to_string();
+    show_toast_actions(
+        format!("{name} selesai"),
+        summary,
+        if detail.is_empty() {
+            format!("Pekerjaan {name} selesai. Klik untuk membuka chatnya.")
+        } else {
+            detail
+        },
+        Vec::new(),
+        move |_| {
+            let app = app_click.clone();
+            let id = id.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = crate::accounts_show(app, id).await;
+            });
+        },
+    );
 }
 
 /// The reply handler (Electron `handleMessage`): count unread when the reply
@@ -393,10 +758,15 @@ pub fn handle_message(app: &AppHandle, account_id: &str, text: &str) {
         .map(|s| s.0.lock().expect("settings poisoned").get().language)
         .unwrap_or(crate::settings::Language::En);
     let label = account.as_ref().map(|a| a.label.clone()).unwrap_or_else(|| "Muse".into());
-    let title = format!("{label} - {}", new_reply(language));
+    let title = format!("{label} {}", new_reply(language));
     let account_id = account_id.to_string();
     let app_click = app.clone();
-    show_toast(title, text.to_string(), move || {
+    let summary = text
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .map(|l| l.chars().take(120).collect::<String>())
+        .unwrap_or_default();
+    show_toast_actions(title, summary, text.to_string(), Vec::new(), move |_| {
         let app = app_click.clone();
         let id = account_id.clone();
         tauri::async_runtime::spawn(async move {
@@ -422,8 +792,8 @@ fn is_viewing_this(app: &AppHandle, account_id: &str) -> bool {
 
 fn new_reply(language: crate::settings::Language) -> &'static str {
     match language {
-        crate::settings::Language::Id => "Balasan baru",
-        crate::settings::Language::En => "New reply",
+        crate::settings::Language::Id => "membalas",
+        crate::settings::Language::En => "replied",
     }
 }
 
@@ -444,10 +814,11 @@ fn xml_escape(text: &str) -> String {
     out
 }
 
-/// Clip like Electron: a body over 260 chars is cut to 257 plus a dot.
+/// Detail clip: collapsed toast shows the summary line, the expanded
+/// toast / notification centre shows this detail (hide-and-seek).
 fn clip_body(body: &str) -> String {
-    if body.chars().count() > 260 {
-        let mut clipped: String = body.chars().take(257).collect();
+    if body.chars().count() > 1200 {
+        let mut clipped: String = body.chars().take(1197).collect();
         clipped.push('.');
         clipped
     } else {
@@ -458,26 +829,71 @@ fn clip_body(body: &str) -> String {
 /// Toast XML with the same AppUserModelID the installed shortcut carries
 /// (`com.noobicore.musecore`), so Windows attributes the toast to Musecore.
 fn toast_xml(title: &str, body: &str) -> String {
+    toast_xml_actions(title, body, body, &[])
+}
+
+/// Summary line collapsed, detail expanded, optional action buttons
+/// (Izinkan/Selalu izinkan/Tolak for approval cards).
+fn toast_xml_actions(
+    title: &str,
+    summary: &str,
+    detail: &str,
+    actions: &[(String, String)],
+) -> String {
+    let detail_text = if detail.trim().is_empty() || detail.trim() == summary.trim() {
+        String::new()
+    } else {
+        format!("<text>{}</text>", xml_escape(&clip_body(detail)))
+    };
+    let actions_xml = if actions.is_empty() {
+        String::new()
+    } else {
+        let buttons: String = actions
+            .iter()
+            .map(|(label, arg)| {
+                format!(
+                    r#"<action content="{}" arguments="{}" activationType="foreground"/>"#,
+                    xml_escape(label),
+                    xml_escape(arg)
+                )
+            })
+            .collect();
+        format!("<actions>{buttons}</actions>")
+    };
+    let duration = if actions.is_empty() { "" } else { r#" duration="long""# };
     format!(
-        r#"<toast activationType="foreground"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual></toast>"#,
+        r#"<toast{duration} activationType="foreground"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text>{detail_text}</binding></visual>{actions_xml}</toast>"#,
         xml_escape(title),
-        xml_escape(&clip_body(body))
+        xml_escape(&clip_body(summary))
     )
 }
 
 /// Shows a Windows toast; clicking it runs `on_click` (Electron
 /// `showMuseNotification`). No-op on non-Windows or if the WinRT call fails.
 pub fn show_toast(title: String, body: String, on_click: impl Fn() + Send + Sync + 'static) {
+    show_toast_actions(title, body.clone(), body, Vec::new(), move |_| on_click());
+}
+
+/// Toast with summary + expandable detail + optional action buttons.
+/// `on_action` receives the button argument, or "" for a body click.
+pub fn show_toast_actions(
+    title: String,
+    summary: String,
+    detail: String,
+    actions: Vec<(String, String)>,
+    on_action: impl Fn(String) + Send + Sync + 'static,
+) {
     #[cfg(windows)]
     {
-        let click: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(on_click);
+        let click: std::sync::Arc<dyn Fn(String) + Send + Sync> =
+            std::sync::Arc::new(on_action);
         let _ = std::thread::Builder::new()
             .name("musecore-toast".into())
-            .spawn(move || show_windows_toast(title, body, click));
+            .spawn(move || show_windows_toast(title, summary, detail, actions, click));
     }
     #[cfg(not(windows))]
     {
-        let _ = (title, body, on_click);
+        let _ = (title, summary, detail, actions, on_action);
     }
 }
 
@@ -495,8 +911,10 @@ fn live_toasts() -> &'static Mutex<Vec<windows::UI::Notifications::ToastNotifica
 #[cfg(windows)]
 fn show_windows_toast(
     title: String,
-    body: String,
-    on_click: std::sync::Arc<dyn Fn() + Send + Sync>,
+    summary: String,
+    detail: String,
+    actions: Vec<(String, String)>,
+    on_click: std::sync::Arc<dyn Fn(String) + Send + Sync>,
 ) {
     use windows::core::HSTRING;
     use windows::Data::Xml::Dom::XmlDocument;
@@ -507,7 +925,7 @@ fn show_windows_toast(
 
     unsafe {
         let _ = RoInitialize(RO_INIT_MULTITHREADED);
-        let xml = toast_xml(&title, &body);
+        let xml = toast_xml_actions(&title, &summary, &detail, &actions);
         let document = match XmlDocument::new() {
             Ok(doc) => doc,
             Err(e) => {
@@ -530,8 +948,20 @@ fn show_windows_toast(
         let _ = notification.SetTag(&HSTRING::from(format!("musecore-{sequence}")));
         let _ = notification.SetGroup(&HSTRING::from("musecore"));
         let handler = TypedEventHandler::<ToastNotification, windows::core::IInspectable>::new(
-            move |_sender, _args| {
-                on_click();
+            move |_sender, args| {
+                // Button clicks carry their argument; body click is "".
+                let mut argument = String::new();
+                if let Some(args) = args {
+                    use windows::core::Interface;
+                    if let Ok(activated) =
+                        args.cast::<windows::UI::Notifications::ToastActivatedEventArgs>()
+                    {
+                        if let Ok(value) = activated.Arguments() {
+                            argument = value.to_string();
+                        }
+                    }
+                }
+                on_click(argument);
                 Ok(())
             },
         );
@@ -555,7 +985,7 @@ fn show_windows_toast(
         }
         let _ = (handler,);
     }
-    let _ = (title, body);
+    let _ = (title, summary, detail, actions);
 }
 
 #[cfg(test)]
@@ -586,8 +1016,19 @@ mod tests {
         assert!(xml.contains("A &amp; B &lt;x&gt;"));
         assert!(xml.contains("hi &quot;there&quot;"));
         let long: String = "x".repeat(300);
+        let xml_actions = toast_xml_actions(
+            "Purbaya butuh persetujuan",
+            "ringkasan",
+            "detail total",
+            &[
+                ("Izinkan".to_string(), "allow".to_string()),
+                ("Tolak".to_string(), "deny".to_string()),
+            ],
+        );
+        assert!(xml_actions.contains(r#"content="Izinkan" arguments="allow""#));
+        assert!(xml_actions.contains("detail total"));
         let clipped = clip_body(&long);
-        assert_eq!(clipped.chars().count(), 258);
+        assert_eq!(clipped.chars().count(), 300);
         assert!(clipped.ends_with('.'));
     }
 }

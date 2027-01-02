@@ -241,6 +241,61 @@ pub fn resolve(explicit: Option<&str>, vps_country: Option<&str>, proxy_country:
     None
 }
 
+/// Country -> BCP-47 locale reported by the account's views on auto, so the
+/// page language follows the exit country like Android (JP -> ja-JP).
+/// Only countries in the timezone table need an entry; unknown -> PC locale.
+pub fn locale_for_country(country: &str) -> Option<String> {
+    let code = country.trim().to_uppercase();
+    let loc = match code.as_str() {
+        "ID" => "id-ID", "SG" => "en-SG", "MY" => "ms-MY", "TH" => "th-TH",
+        "VN" => "vi-VN", "PH" => "en-PH", "JP" => "ja-JP", "KR" => "ko-KR",
+        "CN" => "zh-CN", "HK" => "zh-HK", "TW" => "zh-TW", "IN" => "en-IN",
+        "PK" => "ur-PK", "BD" => "bn-BD", "AE" => "ar-AE", "SA" => "ar-SA",
+        "TR" => "tr-TR", "AU" => "en-AU", "NZ" => "en-NZ", "GB" => "en-GB",
+        "IE" => "en-IE", "DE" => "de-DE", "FR" => "fr-FR", "ES" => "es-ES",
+        "IT" => "it-IT", "NL" => "nl-NL", "BE" => "nl-BE", "LU" => "fr-LU",
+        "CH" => "de-CH", "AT" => "de-AT", "SE" => "sv-SE", "NO" => "nb-NO",
+        "DK" => "da-DK", "FI" => "fi-FI", "IS" => "is-IS", "PL" => "pl-PL",
+        "CZ" => "cs-CZ", "RO" => "ro-RO", "GR" => "el-GR", "PT" => "pt-PT",
+        "RU" => "ru-RU", "UA" => "uk-UA", "US" => "en-US", "CA" => "en-CA",
+        "MX" => "es-MX", "BR" => "pt-BR", "AR" => "es-AR", "CL" => "es-CL",
+        "CO" => "es-CO", "PE" => "es-PE", "ZA" => "en-ZA", "NG" => "en-NG",
+        "EG" => "ar-EG", "KE" => "en-KE", "KH" => "km-KH", "MM" => "my-MM",
+        "LK" => "si-LK", "NP" => "ne-NP", "MN" => "mn-MN", "IL" => "he-IL",
+        "QA" => "ar-QA", "KW" => "ar-KW", "BH" => "ar-BH", "OM" => "ar-OM",
+        "JO" => "ar-JO", "LB" => "ar-LB", "BA" => "bs-BA", "RS" => "sr-RS",
+        "BG" => "bg-BG", "HR" => "hr-HR", "SK" => "sk-SK", "SI" => "sl-SI",
+        "HU" => "hu-HU", "LT" => "lt-LT", "LV" => "lv-LV", "EE" => "et-EE",
+        "BY" => "be-BY", "KZ" => "kk-KZ", "UZ" => "uz-UZ", "CR" => "es-CR",
+        "PA" => "es-PA", "DO" => "es-DO", "GT" => "es-GT", "EC" => "es-EC",
+        "VE" => "es-VE", "UY" => "es-UY", "PR" => "es-PR", "MA" => "ar-MA",
+        "TN" => "ar-TN", "DZ" => "ar-DZ", "GH" => "en-GH", "ET" => "am-ET",
+        "TZ" => "sw-TZ",
+        _ => return None,
+    };
+    Some(loc.to_string())
+}
+
+/// Locales offered in the per-account language dropdown (manual presets).
+pub fn locale_options() -> Vec<String> {
+    let mut list: Vec<String> = Vec::new();
+    for (code, _, _) in table() {
+        if let Some(loc) = locale_for_country(code) {
+            if !list.contains(&loc) {
+                list.push(loc);
+            }
+        }
+    }
+    list.sort();
+    list
+}
+
+/// Normalizes a stored/entered locale: only known presets are accepted.
+pub fn normalize_locale(raw: &str) -> Option<String> {
+    let id = raw.trim();
+    locale_options().into_iter().find(|loc| loc.eq_ignore_ascii_case(id))
+}
+
 
 // ---------------------------------------------------------------------------
 // Runtime: resolve an account's timezone and apply it to its views
@@ -263,33 +318,56 @@ pub fn effective_for(app: &AppHandle, account_id: &str) -> Option<String> {
 /// Timezone an account would use on auto (explicit choice ignored): the
 /// country of its route binding - VPS profile, otherwise pool proxy.
 pub fn auto_for(app: &AppHandle, account_id: &str) -> Option<String> {
+    resolve(None, route_country(app, account_id).as_deref(), None)
+}
+
+/// Exit country of the account's route binding: VPS profile, else pool proxy.
+pub fn route_country(app: &AppHandle, account_id: &str) -> Option<String> {
     let account = {
         let accounts = app.try_state::<crate::Accounts>()?;
         let store = accounts.0.lock().ok()?;
         store.get(account_id)?.clone()
     };
-    let vps_country = account.vps_id.as_deref().and_then(|id| {
+    if let Some(country) = account.vps_id.as_deref().and_then(|id| {
         let vps = app.try_state::<crate::Vps>()?;
         let store = vps.0.lock().ok()?;
         store.country_of(id)
-    });
-    let proxy_country = account.proxy_id.as_deref().and_then(|pid| {
+    }) {
+        return Some(country);
+    }
+    account.proxy_id.as_deref().and_then(|pid| {
         let proxies = app.try_state::<crate::Proxies>()?;
         let pool = proxies.0.lock().ok()?;
         pool.view(pid).map(|v| v.negara_lokasi).filter(|c| !c.is_empty())
-    });
-    resolve(None, vps_country.as_deref(), proxy_country.as_deref())
+    })
+}
+
+/// Locale an account uses on auto (explicit choice ignored).
+pub fn locale_auto_for(app: &AppHandle, account_id: &str) -> Option<String> {
+    route_country(app, account_id).and_then(|c| locale_for_country(&c))
+}
+
+/// Locale an account should report right now: explicit choice, else the
+/// route country. `None` = follow the PC locale.
+pub fn locale_effective_for(app: &AppHandle, account_id: &str) -> Option<String> {
+    let explicit = {
+        let accounts = app.try_state::<crate::Accounts>()?;
+        let store = accounts.0.lock().ok()?;
+        store.get(account_id)?.locale.clone()
+    };
+    normalize_locale(&explicit).or_else(|| locale_auto_for(app, account_id))
 }
 
 /// Applies (or clears with `None`) the timezone of a live view through the
 /// DevTools protocol `Emulation.setTimezoneOverride`. Fire-and-forget: errors
 /// only get logged, the view keeps working on the PC clock.
-pub fn apply_to_view(view: &tauri::Webview, tz: Option<&str>) {
+pub fn apply_to_view(view: &tauri::Webview, tz: Option<&str>, locale: Option<&str>) {
     #[cfg(windows)]
     {
         use ::windows::core::PCWSTR;
         use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
         let id = tz.unwrap_or("").to_string();
+        let locale_id = locale.unwrap_or("").to_string();
         let sent = view.with_webview(move |platform| {
             let result: Result<(), String> = (|| unsafe {
                 let core = platform.controller().CoreWebView2().map_err(|e| e.to_string())?;
@@ -308,6 +386,27 @@ pub fn apply_to_view(view: &tauri::Webview, tz: Option<&str>) {
                     &handler,
                 )
                 .map_err(|e| e.to_string())?;
+                // Per-account language follows the exit country (Android
+                // parity): navigator.language / Intl locale of the page.
+                let locale_params =
+                    serde_json::json!({ "locale": locale_id }).to_string();
+                let locale_method =
+                    ::windows::core::HSTRING::from("Emulation.setLocaleOverride");
+                let locale_params = ::windows::core::HSTRING::from(locale_params);
+                let locale_handler =
+                    CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                        move |hr, _json| {
+                            if hr.is_err() {
+                                eprintln!("[musecore] locale override gagal: {hr:?}");
+                            }
+                            Ok(())
+                        },
+                    ));
+                let _ = core.CallDevToolsProtocolMethod(
+                    PCWSTR::from_raw(locale_method.as_ptr()),
+                    PCWSTR::from_raw(locale_params.as_ptr()),
+                    &locale_handler,
+                );
                 Ok(())
             })();
             if let Err(err) = result {
@@ -320,7 +419,7 @@ pub fn apply_to_view(view: &tauri::Webview, tz: Option<&str>) {
     }
     #[cfg(not(windows))]
     {
-        let _ = (view, tz);
+        let _ = (view, tz, locale);
     }
 }
 
@@ -345,7 +444,8 @@ pub fn apply_for_view_label(view: &tauri::Webview) {
     let app = view.app_handle();
     if let Some(owner) = owner_of_label(app, view.label()) {
         let tz = effective_for(app, &owner);
-        apply_to_view(view, tz.as_deref());
+        let locale = locale_effective_for(app, &owner);
+        apply_to_view(view, tz.as_deref(), locale.as_deref());
     }
 }
 
@@ -353,10 +453,11 @@ pub fn apply_for_view_label(view: &tauri::Webview) {
 /// account's timezone or its route country changed; no reload needed).
 pub fn apply_account_views(app: &AppHandle, account_id: &str) {
     let tz = effective_for(app, account_id);
+    let locale = locale_effective_for(app, account_id);
     let views = app.webviews();
     for (label, view) in views {
         if owner_of_label(app, &label).as_deref() == Some(account_id) {
-            apply_to_view(&view, tz.as_deref());
+            apply_to_view(&view, tz.as_deref(), locale.as_deref());
         }
     }
 }
@@ -406,6 +507,15 @@ mod tests {
         assert_eq!(resolve(Some("???") , Some("SG"), None).as_deref(), Some("Asia/Singapore"));
         assert_eq!(resolve(None, None, Some("jp")).as_deref(), Some("Asia/Tokyo"));
         assert_eq!(resolve(None, None, None), None);
+    }
+
+    #[test]
+    fn locale_follows_country() {
+        assert_eq!(locale_for_country("JP").as_deref(), Some("ja-JP"));
+        assert_eq!(locale_for_country("id").as_deref(), Some("id-ID"));
+        assert_eq!(locale_for_country("ZZ"), None);
+        assert_eq!(normalize_locale("ja-jp").as_deref(), Some("ja-JP"));
+        assert_eq!(normalize_locale("xx-YY"), None);
     }
 
     #[test]
