@@ -75,7 +75,11 @@ if (doorPng.length < 8 || doorPng.subarray(0, 8).toString('hex') !== '89504e470d
 const src = join(tmpdir(), 'museroom-door-icon.png')
 writeFileSync(src, doorPng)
 const iconsDir = resolve(import.meta.dirname, 'src-tauri', 'icons')
-execFileSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['tauri', 'icon', src, '-o', iconsDir], { stdio: 'inherit' })
+execFileSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['tauri', 'icon', src, '-o', iconsDir], {
+  stdio: 'inherit',
+  // Windows: berkas .cmd hanya bisa dijalankan lewat shell (Node >= 20.12).
+  shell: process.platform === 'win32'
+})
 const traySrc = join(iconsDir, '32x32.png')
 if (!existsSync(traySrc)) throw new Error('ikon 32x32.png tidak terbuat: tray tidak bisa dibuat')
 copyFileSync(traySrc, resolve(import.meta.dirname, 'src-tauri', 'tray.png'))
