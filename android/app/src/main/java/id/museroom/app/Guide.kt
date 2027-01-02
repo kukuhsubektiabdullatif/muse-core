@@ -295,10 +295,12 @@ class AboutActivity : Activity() {
             contentDescription = "Switch jalan di latar"
             setOnCheckedChangeListener { _, checked ->
                 Store.setBackground(this@AboutActivity, checked)
-                toast(
+                Toast.makeText(
+                    this@AboutActivity,
                     if (checked) "Jalan di latar menyala untuk akun bangun"
-                    else "Jalan di latar mati"
-                )
+                    else "Jalan di latar mati",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         })
         settings.addView(bgRow)
