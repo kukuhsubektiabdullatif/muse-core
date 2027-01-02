@@ -1,6 +1,6 @@
 [package]
-name = "musecore"
-version = "1.1.0"
+name = "museroom"
+version = "1.2.0"
 description = "MuseRoom — Muse account manager"
 edition = "2021"
 rust-version = "1.77"

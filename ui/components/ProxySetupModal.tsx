@@ -4,12 +4,12 @@ import { useI18n } from '../I18nContext'
 import { VpsQuickSection } from './VpsQuickSection'
 import { TimezoneSelect } from './TimezoneSelect'
 import { countryZone } from '../timezone'
-import { cleanEmail, findEmailConflict, isValidEmail, slotNumber } from '../email'
+import { cleanEmail, findEmailConflict, isValidEmail, accountPosition } from '../email'
 
 type Props = {
   /** New account the connection popup is being set up for. */
   accountId: string
-  /** Existing accounts (duplicate-email check for the new slot). */
+  /** Existing accounts (duplicate-email check for the new account). */
   accounts: Account[]
   onClose: () => void
   /** Next without proxy/VPS: the account is kept and opens on the direct connection. */
@@ -151,11 +151,11 @@ export function ProxySetupModal({
     const current = cleanEmail(accounts.find((a) => a.id === accountId)?.email ?? '')
     if (next === current) return true
     if (next && !isValidEmail(next)) {
-      setEmailError(t.slotEmailInvalid)
+      setEmailError(t.accountEmailInvalid)
       return false
     }
     if (emailConflict?.kind === 'exact') {
-      setEmailError(t.slotEmailTaken(emailConflict.account.label, slotNumber(emailConflict.slot)))
+      setEmailError(t.accountEmailTaken(emailConflict.account.label, accountPosition(emailConflict.position)))
       return false
     }
     try {
@@ -341,7 +341,7 @@ export function ProxySetupModal({
         </div>
 
         <label className="modal-field-label" htmlFor="popup-email">
-          {t.slotEmail}
+          {t.accountEmail}
         </label>
         <input
           id="popup-email"
@@ -349,7 +349,7 @@ export function ProxySetupModal({
           type="email"
           value={email}
           maxLength={254}
-          placeholder={t.slotEmailPlaceholder}
+          placeholder={t.accountEmailPlaceholder}
           autoComplete="off"
           spellCheck={false}
           disabled={busy}
@@ -361,11 +361,11 @@ export function ProxySetupModal({
         {emailError ? (
           <div className="modal-hint modal-error">{emailError}</div>
         ) : emailConflict?.kind === 'alias' ? (
-          <div className="modal-hint slot-email-warn">
-            {t.slotEmailAlias(emailConflict.account.label, slotNumber(emailConflict.slot))}
+          <div className="modal-hint account-email-warn">
+            {t.accountEmailAlias(emailConflict.account.label, accountPosition(emailConflict.position))}
           </div>
         ) : (
-          <div className="modal-hint">{t.slotEmailHint}</div>
+          <div className="modal-hint">{t.accountEmailHint}</div>
         )}
 
         <div className="modal-field-row">

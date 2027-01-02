@@ -14,4 +14,9 @@ ui/*.css.map
 src-tauri/gen/
 
 # Bundled third-party binaries
-src-tauri/bin/xray.exe
+src-tauri/wireproxy.exe
+
+# Ikon hasil regenerasi tauri icon dari logo pintu (dibuat ulang tiap build)
+src-tauri/icons/android/
+src-tauri/icons/ios/
+src-tauri/icons/icon.icns

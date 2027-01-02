@@ -1,10 +1,9 @@
-//! Backup & restore terenkripsi (`.musecorebackup`).
-//!
-//! Satu file berisi semua data aplikasi (akun, pool proxy + password, profil
-//! VPS + secret/link, private key SSH, `known_hosts`, pengaturan) yang
-//! dienkripsi password memakai PBKDF2-SHA256 + AES-256-GCM lewat Windows CNG
-//! (tanpa crate tambahan). Sebelum restore, data yang ada disalin ke folder
-//! `backup-undo/` supaya bisa dibatalkan dengan satu klik.
+//! Cadangan seragam HP <-> PC (`.mrbak`, format MuseRoom Android):
+//! envelope JSON magic MUSEROOM-BACKUP, PBKDF2-HMAC-SHA256 210.000
+//! iterasi, AES-256-GCM lewat Windows CNG (tanpa crate tambahan).
+//! Format cadangan lama sudah dibuang; hanya `.mrbak` yang hidup.
+//! Sebelum impor, data yang ada disalin ke `backup-undo/` supaya bisa
+//! dibatalkan dengan satu klik.
 
 use crate::accounts::AccountStore;
 use crate::proxies::ProxyStore;
@@ -15,64 +14,20 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const EXTENSION: &str = "musecorebackup";
 pub const MIN_PASSWORD_LEN: usize = 8;
-const MAGIC: &[u8] = b"MUSECORE-BACKUP\n";
-const DEFAULT_ITERATIONS: u32 = 600_000;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
-pub const MAX_BACKUP_FILE_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_KEY_BYTES: u64 = 1024 * 1024;
 const UNDO_DIR: &str = "backup-undo";
 const UNDO_MANIFEST: &str = "undo.json";
-/// Data files copied into the backup/undo snapshot.
-const DATA_FILES: [&str; 7] = [
+/// Data files copied into the undo snapshot.
+const DATA_FILES: [&str; 5] = [
     "accounts.json",
     "pool.json",
     "vps.json",
     "settings.json",
-    "known_hosts",
     "quota-groups.json",
-    "vpns-imported.json",
 ];
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct Header {
-    format: String,
-    version: u32,
-    kdf: String,
-    iterations: u32,
-    salt: String,
-    cipher: String,
-    nonce: String,
-    created_at: String,
-}
-
-impl Default for Header {
-    fn default() -> Self {
-        Self {
-            format: "musecore-backup".into(),
-            version: 1,
-            kdf: "PBKDF2-SHA256".into(),
-            iterations: DEFAULT_ITERATIONS,
-            salt: String::new(),
-            cipher: "AES-256-GCM".into(),
-            nonce: String::new(),
-            created_at: String::new(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-pub struct BackupKey {
-    /// Original `key_path` of the VPS profile.
-    pub original_path: String,
-    pub file_name: String,
-    pub content_b64: String,
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -86,16 +41,6 @@ pub struct BackupPayload {
     /// VPS state with `secretEnc` replaced by plain `secret`.
     pub vps: serde_json::Value,
     pub settings: AppSettings,
-    pub known_hosts: Option<String>,
-    pub keys: Vec<BackupKey>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct UndoKey {
-    original_path: String,
-    /// File name inside `backup-undo/keys`; empty = the file did not exist.
-    saved_name: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -103,7 +48,6 @@ struct UndoKey {
 struct UndoManifest {
     created_at: String,
     files: Vec<String>,
-    keys: Vec<UndoKey>,
 }
 
 /// Ringkasan isi backup/restore untuk ditampilkan di UI.
@@ -124,11 +68,6 @@ fn today() -> String {
     now_iso().chars().take(10).collect()
 }
 
-/// Default file name shown in the save dialog.
-pub fn default_file_name() -> String {
-    format!("musecore-backup-{}.{EXTENSION}", today())
-}
-
 // ---------------------------------------------------------------------------
 // Payload build / apply
 // ---------------------------------------------------------------------------
@@ -137,7 +76,6 @@ pub fn default_file_name() -> String {
 /// backup can be restored on another machine/user; the whole payload is then
 /// encrypted with the backup password.
 pub fn build_payload(
-    data_dir: &Path,
     accounts: &AccountStore,
     pool: &ProxyStore,
     vps: &VpsStore,
@@ -161,44 +99,19 @@ pub fn build_payload(
     }
 
     let mut vps_json = serde_json::to_value(vps.raw()).map_err(|e| e.to_string())?;
-    let mut keys: Vec<BackupKey> = Vec::new();
     if let Some(profiles) = vps_json.get_mut("profiles").and_then(|v| v.as_array_mut()) {
         for item in profiles.iter_mut() {
             let Some(obj) = item.as_object_mut() else { continue };
+            // .conf WireGuard dibuka dari segel DPAPI; seluruh payload lalu
+            // dienkripsi password cadangan.
             let plain = obj
                 .remove("secretEnc")
                 .and_then(|v| v.as_str().map(str::to_string))
                 .and_then(|stored| unseal(&stored))
                 .unwrap_or_default();
             obj.insert("secret".into(), serde_json::Value::String(plain));
-            let key_path = obj
-                .get("keyPath")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            if key_path.is_empty() {
-                continue;
-            }
-            let path = Path::new(&key_path);
-            let Ok(meta) = fs::metadata(path) else { continue };
-            if !meta.is_file() || meta.len() > MAX_KEY_BYTES {
-                continue;
-            }
-            let Ok(bytes) = fs::read(path) else { continue };
-            let file_name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "id_key".into());
-            keys.push(BackupKey {
-                original_path: key_path,
-                file_name,
-                content_b64: b64_encode(&bytes),
-            });
         }
     }
-
-    let known_hosts = fs::read_to_string(data_dir.join("known_hosts")).ok();
 
     Ok(BackupPayload {
         app_version: app_version.to_string(),
@@ -207,8 +120,6 @@ pub fn build_payload(
         proxies: proxies.as_array().cloned().unwrap_or_default(),
         vps: vps_json,
         settings: settings.get(),
-        known_hosts,
-        keys,
     })
 }
 
@@ -222,7 +133,7 @@ pub fn summary_of(payload: &BackupPayload) -> BackupSummary {
             .and_then(|v| v.as_array())
             .map(|a| a.len())
             .unwrap_or(0),
-        keys: payload.keys.len(),
+        keys: 0,
     }
 }
 
@@ -235,40 +146,10 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::rename(&tmp, path).map_err(|e| format!("gagal menulis file: {e}"))
 }
 
-/// A backup file is untrusted input: `file_name` must be one plain file name
-/// (no separators, no `..`, no drive/colon) before it is joined to `keys/`.
-fn safe_key_file_name(name: &str) -> Option<String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty()
-        || trimmed == "."
-        || trimmed == ".."
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains(':')
-        || trimmed.contains("..")
-        || trimmed.chars().any(|c| c.is_control())
-    {
-        return None;
-    }
-    Some(trimmed.to_string())
-}
-
-/// The undo manifest is written by the app itself (never by a backup file);
-/// its key paths may point outside the data dir (a user-picked `~/.ssh` key),
-/// but they must still be clean absolute paths without `..` segments.
-fn is_clean_absolute_path(path: &Path) -> bool {
-    path.is_absolute()
-        && !path
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-}
-
-/// Writes the payload back into the data dir (files re-sealed with DPAPI),
-/// restoring SSH private key files too. The caller reloads the stores after.
-///
-/// The whole payload is validated before anything is written, and SSH key
-/// files are only ever written inside `<data_dir>/keys/` (never to a path
-/// supplied by the backup file).
+/// Writes the payload back into the data dir (secrets re-sealed with
+/// DPAPI). The caller reloads the stores after. The whole payload is
+/// validated before anything is written; profil non-WireGuard dari
+/// cadangan lama dibuang, bukan dipulihkan.
 pub fn write_payload(data_dir: &Path, payload: &BackupPayload) -> Result<BackupSummary, String> {
     // Validate the stores first so a corrupt/tampered backup cannot leave
     // half-overwritten live files behind.
@@ -337,47 +218,16 @@ pub fn write_payload(data_dir: &Path, payload: &BackupPayload) -> Result<BackupS
     }
     let pool_text = serde_json::to_string_pretty(&proxies).map_err(|e| e.to_string())?;
 
-    // VPS: `secret` -> sealed `secretEnc`; key files always go into
-    // `<data_dir>/keys/<safe name>` (a backup file cannot pick the target).
+    // VPN: hanya profil WireGuard yang dipulihkan; `secret` (.conf) ->
+    // tersegel `secretEnc`. Cadangan lama tidak pernah auto-connect.
     let mut vps = payload.vps.clone();
-    // Fork security patch: restored VPS state never auto-connects, and
-    // profiles are revalidated (SSH username charset, xray modes disabled).
     if let Some(obj) = vps.as_object_mut() {
         obj.insert("autoConnect".into(), serde_json::Value::Bool(false));
     }
-    if let Some(profiles) = vps.get("profiles").and_then(|v| v.as_array()) {
-        for item in profiles {
-            let mode = item.get("mode").and_then(|v| v.as_str()).unwrap_or("");
-            if mode == "vless" || mode == "vmess" {
-                return Err("Backup ditolak: profil VLESS/VMess dinonaktifkan di fork ini".into());
-            }
-            let user = item.get("user").and_then(|v| v.as_str()).unwrap_or("");
-            if !user.is_empty()
-                && (user.starts_with('-')
-                    || !user.chars().all(|c| {
-                        c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
-                    }))
-            {
-                return Err("Backup ditolak: username SSH profil tidak aman".into());
-            }
-        }
-    }
-    let keys_dir = data_dir.join("keys");
-    let mut restored_keys: Vec<(String, String)> = Vec::new();
-    for (index, key) in payload.keys.iter().enumerate() {
-        let Some(bytes) = b64_decode(&key.content_b64) else { continue };
-        let safe_name = safe_key_file_name(&key.file_name)
-            .unwrap_or_else(|| format!("id_key_{}", index + 1));
-        let destination = keys_dir.join(&safe_name);
-        if atomic_write(&destination, &bytes).is_err() {
-            continue;
-        }
-        restored_keys.push((
-            key.original_path.clone(),
-            destination.to_string_lossy().to_string(),
-        ));
-    }
     if let Some(profiles) = vps.get_mut("profiles").and_then(|v| v.as_array_mut()) {
+        profiles.retain(|item| {
+            item.get("mode").and_then(|v| v.as_str()) == Some("wireguard")
+        });
         for item in profiles.iter_mut() {
             let Some(obj) = item.as_object_mut() else { continue };
             let plain = obj
@@ -385,13 +235,12 @@ pub fn write_payload(data_dir: &Path, payload: &BackupPayload) -> Result<BackupS
                 .and_then(|v| v.as_str().map(str::to_string))
                 .unwrap_or_default();
             obj.remove("secretEnc");
+            // Field warisan mode lama tidak ikut ditulis ulang.
+            for legacy in ["user", "auth", "keyPath"] {
+                obj.remove(legacy);
+            }
             if let Some(sealed) = seal(&plain) {
                 obj.insert("secretEnc".into(), serde_json::Value::String(sealed));
-            }
-            if let Some(key_path) = obj.get("keyPath").and_then(|v| v.as_str()).map(str::to_string) {
-                if let Some((_, dest)) = restored_keys.iter().find(|(orig, _)| *orig == key_path) {
-                    obj.insert("keyPath".into(), serde_json::Value::String(dest.clone()));
-                }
             }
         }
     }
@@ -405,13 +254,6 @@ pub fn write_payload(data_dir: &Path, payload: &BackupPayload) -> Result<BackupS
     atomic_write(&data_dir.join("vps.json"), vps_text.as_bytes())?;
     atomic_write(&data_dir.join("settings.json"), settings_text.as_bytes())?;
 
-    let known_hosts = data_dir.join("known_hosts");
-    match &payload.known_hosts {
-        Some(text) => atomic_write(&known_hosts, text.as_bytes())?,
-        None => {
-            let _ = fs::remove_file(&known_hosts);
-        }
-    }
 
     Ok(summary_of(payload))
 }
@@ -429,48 +271,20 @@ pub fn undo_available(data_dir: &Path) -> bool {
     undo_dir(data_dir).join(UNDO_MANIFEST).is_file()
 }
 
-/// Copies the current data files (+ referenced SSH key files) into
-/// `backup-undo/` before a restore overwrites them.
+/// Copies the current data files into `backup-undo/` before an import
+/// overwrites them.
 pub fn snapshot_undo(data_dir: &Path) -> Result<(), String> {
     let dir = undo_dir(data_dir);
     if dir.exists() {
         let _ = fs::remove_dir_all(&dir);
     }
-    fs::create_dir_all(dir.join("keys")).map_err(|e| format!("gagal membuat folder undo: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("gagal membuat folder undo: {e}"))?;
     let mut manifest = UndoManifest { created_at: now_iso(), ..Default::default() };
     for name in DATA_FILES {
         let src = data_dir.join(name);
         if src.is_file() {
             fs::copy(&src, dir.join(name)).map_err(|e| format!("gagal menyalin {name}: {e}"))?;
             manifest.files.push(name.to_string());
-        }
-    }
-    // Key files referenced by the current vps.json.
-    if let Ok(text) = fs::read_to_string(data_dir.join("vps.json")) {
-        if let Ok(state) = serde_json::from_str::<crate::vps::VpsState>(&text) {
-            let mut index = 0usize;
-            for profile in &state.profiles {
-                let key_path = profile.key_path.trim();
-                if key_path.is_empty() {
-                    continue;
-                }
-                let src = Path::new(key_path);
-                if !src.is_file() {
-                    continue;
-                }
-                index += 1;
-                let file_name = src
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "id_key".into());
-                let saved_name = format!("{index}-{file_name}");
-                if fs::copy(src, dir.join("keys").join(&saved_name)).is_ok() {
-                    manifest.keys.push(UndoKey {
-                        original_path: key_path.to_string(),
-                        saved_name,
-                    });
-                }
-            }
         }
     }
     let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
@@ -495,19 +309,6 @@ pub fn apply_undo(data_dir: &Path) -> Result<(), String> {
             let _ = fs::remove_file(data_dir.join(name));
         }
     }
-    for key in &manifest.keys {
-        // Both names come from the undo manifest: keep the source inside the
-        // undo folder and never write outside the app data dir.
-        let Some(saved_name) = safe_key_file_name(&key.saved_name) else {
-            continue;
-        };
-        let src = dir.join("keys").join(&saved_name);
-        let original = Path::new(&key.original_path);
-        if src.is_file() && is_clean_absolute_path(original) {
-            let bytes = fs::read(&src).map_err(|e| format!("gagal membaca undo key: {e}"))?;
-            let _ = atomic_write(original, &bytes);
-        }
-    }
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
@@ -516,111 +317,12 @@ pub fn apply_undo(data_dir: &Path) -> Result<(), String> {
 // Encryption (PBKDF2-SHA256 + AES-256-GCM via Windows CNG)
 // ---------------------------------------------------------------------------
 
-/// Encrypts the payload into the `.musecorebackup` file bytes.
-pub fn encrypt_backup(password: &str, payload: &BackupPayload) -> Result<Vec<u8>, String> {
-    if password.chars().count() < MIN_PASSWORD_LEN {
-        return Err(format!("Password minimal {MIN_PASSWORD_LEN} karakter."));
-    }
-    let plaintext = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
-    let mut salt = [0u8; SALT_LEN];
-    let mut nonce = [0u8; NONCE_LEN];
-    random_bytes(&mut salt)?;
-    random_bytes(&mut nonce)?;
-    let mut header = Header {
-        salt: b64_encode(&salt),
-        nonce: b64_encode(&nonce),
-        created_at: now_iso(),
-        ..Default::default()
-    };
-    header.iterations = DEFAULT_ITERATIONS;
-    let header_bytes = serde_json::to_vec(&header).map_err(|e| e.to_string())?;
-    let ciphertext = aead_encrypt(password, &salt, &nonce, &header_bytes, &plaintext)?;
-    let mut out = Vec::with_capacity(MAGIC.len() + 4 + header_bytes.len() + ciphertext.len());
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&(header_bytes.len() as u32).to_le_bytes());
-    out.extend_from_slice(&header_bytes);
-    out.extend_from_slice(&ciphertext);
-    Ok(out)
-}
-
-/// Info from the unencrypted header, read before asking for the password.
+/// Info envelope cadangan, dibaca sebelum UI meminta password.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupFileInfo {
     pub version: u32,
     pub created_at: String,
-}
-
-/// Validates the header of a backup file without decrypting the payload, so
-/// the UI can reject a wrong file before asking for a password.
-pub fn inspect_file(bytes: &[u8]) -> Result<BackupFileInfo, String> {
-    let bad = || "File backup rusak atau tidak lengkap.".to_string();
-    if bytes.len() < MAGIC.len() + 4 || !bytes.starts_with(MAGIC) {
-        return Err("File ini bukan backup Musecore.".into());
-    }
-    let mut pos = MAGIC.len();
-    let len = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
-    pos += 4;
-    if len == 0 || pos + len > bytes.len() {
-        return Err(bad());
-    }
-    let header_bytes = &bytes[pos..pos + len];
-    let header: Header = serde_json::from_slice(header_bytes).map_err(|_| bad())?;
-    if header.format != "musecore-backup" || header.version != 1 || header.kdf != "PBKDF2-SHA256" {
-        return Err("Versi backup tidak didukung.".into());
-    }
-    if header.iterations == 0 || header.iterations > 10_000_000 {
-        return Err(bad());
-    }
-    let salt = b64_decode(&header.salt).ok_or_else(bad)?;
-    let nonce = b64_decode(&header.nonce).ok_or_else(bad)?;
-    if salt.len() != SALT_LEN || nonce.len() != NONCE_LEN {
-        return Err(bad());
-    }
-    // Ciphertext must at least hold the 16-byte GCM tag.
-    if bytes.len() - (pos + len) < 16 {
-        return Err(bad());
-    }
-    Ok(BackupFileInfo { version: header.version, created_at: header.created_at })
-}
-
-/// Decrypts `.musecorebackup` bytes. A wrong password or a tampered file is
-/// reported as one clear error.
-pub fn decrypt_backup(password: &str, bytes: &[u8]) -> Result<BackupPayload, String> {
-    let bad = || "Password salah atau file backup rusak.".to_string();
-    if bytes.len() < MAGIC.len() + 4 || !bytes.starts_with(MAGIC) {
-        return Err("File ini bukan backup Musecore.".into());
-    }
-    let mut pos = MAGIC.len();
-    let len = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
-    pos += 4;
-    if len == 0 || pos + len > bytes.len() {
-        return Err(bad());
-    }
-    let header_bytes = &bytes[pos..pos + len];
-    let header: Header = serde_json::from_slice(header_bytes).map_err(|_| bad())?;
-    if header.format != "musecore-backup" || header.version != 1 || header.kdf != "PBKDF2-SHA256" {
-        return Err("Versi backup tidak didukung.".into());
-    }
-    if header.iterations == 0 || header.iterations > 10_000_000 {
-        return Err(bad());
-    }
-    let salt = b64_decode(&header.salt).ok_or_else(bad)?;
-    let nonce = b64_decode(&header.nonce).ok_or_else(bad)?;
-    if salt.len() != SALT_LEN || nonce.len() != NONCE_LEN {
-        return Err(bad());
-    }
-    let ciphertext = &bytes[pos + len..];
-    let plaintext = aead_decrypt(
-        password,
-        &salt,
-        &nonce,
-        header_bytes,
-        ciphertext,
-        header.iterations,
-    )
-    .map_err(|_| bad())?;
-    serde_json::from_slice(&plaintext).map_err(|_| bad())
 }
 
 fn random_bytes(out: &mut [u8]) -> Result<(), String> {
@@ -636,7 +338,7 @@ fn random_bytes(out: &mut [u8]) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = out;
-        Err("backup hanya didukung di Windows".into())
+        Err("cadangan hanya didukung di Windows".into())
     }
 }
 
@@ -807,18 +509,6 @@ fn derive_key(password: &str, salt: &[u8], iterations: u32) -> Result<[u8; KEY_L
 }
 
 #[cfg(windows)]
-fn aead_encrypt(
-    password: &str,
-    salt: &[u8],
-    nonce: &[u8],
-    aad: &[u8],
-    plain: &[u8],
-) -> Result<Vec<u8>, String> {
-    let key = derive_key(password, salt, DEFAULT_ITERATIONS)?;
-    cng::encrypt(&key, nonce, aad, plain)
-}
-
-#[cfg(windows)]
 fn aead_decrypt(
     password: &str,
     salt: &[u8],
@@ -829,11 +519,6 @@ fn aead_decrypt(
 ) -> Result<Vec<u8>, String> {
     let key = derive_key(password, salt, iterations)?;
     cng::decrypt(&key, nonce, aad, data)
-}
-
-#[cfg(not(windows))]
-fn aead_encrypt(_: &str, _: &[u8], _: &[u8], _: &[u8], _: &[u8]) -> Result<Vec<u8>, String> {
-    Err("backup hanya didukung di Windows".into())
 }
 
 #[cfg(windows)]
@@ -851,7 +536,7 @@ fn aead_encrypt_iter(
 
 #[cfg(not(windows))]
 fn aead_encrypt_iter(_: &str, _: &[u8], _: &[u8], _: &[u8], _: &[u8], _: u32) -> Result<Vec<u8>, String> {
-    Err("backup hanya didukung di Windows".into())
+    Err("cadangan hanya didukung di Windows".into())
 }
 
 #[cfg(not(windows))]
@@ -863,7 +548,7 @@ fn aead_decrypt(
     _: &[u8],
     _: u32,
 ) -> Result<Vec<u8>, String> {
-    Err("backup hanya didukung di Windows".into())
+    Err("cadangan hanya didukung di Windows".into())
 }
 
 // ---------------------------------------------------------------------------
@@ -875,7 +560,7 @@ fn aead_decrypt(
 // ciphertext base64. Isi: groups/proxies/vpns/accounts/settings skema
 // Android (dibaca HP apa adanya) + field tambahan "desktop" berisi payload
 // desktop utuh (diabaikan Android) supaya ekspor PC -> impor PC tidak
-// kehilangan VPS/SSH/settings. Sesi login tidak ikut di kedua arah.
+// kehilangan VPN/pengaturan desktop. Sesi login tidak ikut di kedua arah.
 
 pub const MRBAK_EXTENSION: &str = "mrbak";
 const MRBAK_MAGIC: &str = "MUSEROOM-BACKUP";
@@ -899,7 +584,7 @@ pub fn build_mrbak_payload(
     settings: &SettingsStore,
     app_version: &str,
 ) -> Result<serde_json::Value, String> {
-    let desktop = build_payload(data_dir, accounts, pool, vps, settings, app_version)?;
+    let desktop = build_payload(accounts, pool, vps, settings, app_version)?;
 
     // Grup Webshare dari quota-groups.json (API key dibuka dari DPAPI).
     let groups_raw: Vec<serde_json::Value> = fs::read_to_string(data_dir.join("quota-groups.json"))
@@ -972,13 +657,34 @@ pub fn build_mrbak_payload(
                 "id": a.id, "name": a.label, "slot": i + 1,
                 "proxyId": a.proxy_id.clone().unwrap_or_default(),
                 "noProxy": a.proxy_id.is_none() && a.vps_id.is_none(),
-                "vpnId": "", "keepAwake": !a.asleep,
+                "vpnId": a.vps_id.clone().unwrap_or_default(), "keepAwake": !a.asleep,
                 "localeMode": if a.locale.is_empty() { "auto" } else { "manual" },
                 "localePreset": a.locale,
                 "avatarManual": false, "avatarPngB64": "",
             })
         })
         .collect();
+
+    // Profil VPN WireGuard: .conf dibuka dari segel DPAPI, bentuknya
+    // persis vpns Android ({id,name,conf,endpoint}).
+    let mut vpns = Vec::new();
+    for profile in &vps.raw().profiles {
+        let conf = profile
+            .secret_enc
+            .as_deref()
+            .and_then(unseal)
+            .unwrap_or_default();
+        if conf.is_empty() {
+            continue;
+        }
+        let endpoint = crate::wireguard::parse_conf(&conf)
+            .map(|info| info.endpoint)
+            .unwrap_or_else(|| format!("{}:{}", profile.host, profile.port));
+        vpns.push(serde_json::json!({
+            "id": profile.id, "name": profile.name,
+            "conf": conf, "endpoint": endpoint,
+        }));
+    }
 
     let theme = serde_json::to_value(settings.get().theme)
         .ok()
@@ -990,7 +696,7 @@ pub fn build_mrbak_payload(
         "settings": { "theme": theme, "doneNotif": settings.get().notifications_enabled },
         "groups": groups,
         "proxies": proxies,
-        "vpns": [],
+        "vpns": vpns,
         "accounts": accounts_json,
         "desktop": serde_json::to_value(&desktop).map_err(|e| e.to_string())?,
     }))
@@ -1105,10 +811,9 @@ fn unique_id(wanted: &str, taken: &[serde_json::Value], prefix: &str) -> String 
 
 /// Terapkan .mrbak. `replace` = ganti semua (payload desktop utuh dipakai
 /// bila ada), selain itu gabung: nama akun sama dilewati, grup/proxy sama
-/// tidak diduplikat. Profil VPN WireGuard dari HP disimpan tersegel di
-/// `vpns-imported.json` (desktop belum punya runner WireGuard; tidak
-/// dibuang diam-diam, bisa diekspor balik). Pemanggil wajib snapshot undo
-/// + berhentiin view dulu, sama seperti restore biasa.
+/// tidak diduplikat. Profil VPN WireGuard dari HP menjadi profil VPN
+/// desktop yang benar-benar bisa jalan (vps.json, .conf tersegel DPAPI).
+/// Pemanggil wajib snapshot undo + berhentiin view dulu.
 pub fn apply_mrbak(
     data_dir: &Path,
     payload: &serde_json::Value,
@@ -1120,7 +825,7 @@ pub fn apply_mrbak(
                 .map_err(|e| format!("Data desktop di cadangan tidak valid: {e}"))?;
             let summary = write_payload(data_dir, &full)?;
             write_mrbak_groups(data_dir, payload, true)?;
-            write_imported_vpns(data_dir, payload)?;
+            write_imported_vpns(data_dir, payload, replace)?;
             return Ok(summary);
         }
     }
@@ -1169,6 +874,9 @@ pub fn apply_mrbak(
         proxies_added += 1;
     }
 
+    // Profil VPN dulu supaya akun bisa dipetakan ke profil hasil impor.
+    let vpn_map = write_imported_vpns(data_dir, payload, replace)?;
+
     // Akun: nama sama dilewati saat gabung.
     let mut accounts_added = 0usize;
     for a in payload.get("accounts").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
@@ -1187,6 +895,7 @@ pub fn apply_mrbak(
             id: new_id.clone(),
             label: name,
             proxy_id,
+            vps_id: vpn_map.get(&str_field(&a, "vpnId")).cloned(),
             asleep: !a.get("keepAwake").and_then(|x| x.as_bool()).unwrap_or(false),
             locale: if str_field(&a, "localeMode") == "manual" {
                 str_field(&a, "localePreset")
@@ -1208,7 +917,6 @@ pub fn apply_mrbak(
     let pool_text = serde_json::to_string_pretty(&pool).map_err(|e| e.to_string())?;
     atomic_write(&data_dir.join("accounts.json"), accounts_text.as_bytes())?;
     atomic_write(&data_dir.join("pool.json"), pool_text.as_bytes())?;
-    write_imported_vpns(data_dir, payload)?;
     let _ = proxies_added;
     Ok(BackupSummary {
         accounts: accounts_added,
@@ -1275,23 +983,115 @@ fn write_mrbak_groups(
     Ok(map)
 }
 
-fn write_imported_vpns(data_dir: &Path, payload: &serde_json::Value) -> Result<(), String> {
+/// Tulis profil VPN .mrbak ke vps.json sebagai profil WireGuard nyata
+/// (.conf tersegel DPAPI), kembalikan peta id lama -> id tersimpan.
+/// Gabung: profil dengan .conf sama tidak diduplikat. .conf rusak
+/// dilewati (tidak pernah jadi profil mati yang membingungkan).
+fn write_imported_vpns(
+    data_dir: &Path,
+    payload: &serde_json::Value,
+    replace: bool,
+) -> Result<std::collections::HashMap<String, String>, String> {
     let vpns = payload.get("vpns").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let path = data_dir.join("vps.json");
+    let mut state: serde_json::Value = if replace {
+        serde_json::json!({"profiles": [], "selected": null, "required": false, "autoConnect": false})
+    } else {
+        fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_else(|| serde_json::json!({"profiles": [], "selected": null, "required": false, "autoConnect": false}))
+    };
+    let mut map: std::collections::HashMap<String, String> = Default::default();
     if vpns.is_empty() {
-        return Ok(());
+        if replace {
+            let text = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
+            atomic_write(&path, text.as_bytes())?;
+        }
+        return Ok(map);
     }
-    let sealed: Vec<serde_json::Value> = vpns
+    let profiles = state
+        .get_mut("profiles")
+        .and_then(|v| v.as_array_mut())
+        .ok_or_else(|| "Data VPN di PC ini rusak, impor dibatalkan.".to_string())?;
+    // .conf yang sudah ada (dibuka dari segel) untuk dedupe gabung.
+    let existing_confs: Vec<(String, String)> = profiles
+        .iter()
+        .map(|p| {
+            (
+                str_field(p, "id"),
+                p.get("secretEnc").and_then(|v| v.as_str()).and_then(unseal).unwrap_or_default(),
+            )
+        })
+        .collect();
+    for v in &vpns {
+        let conf = str_field(v, "conf");
+        let Some(info) = crate::wireguard::parse_conf(&conf) else {
+            continue;
+        };
+        if let Some((existing_id, _)) = existing_confs.iter().find(|(_, c)| *c == conf) {
+            map.insert(str_field(v, "id"), existing_id.clone());
+            continue;
+        }
+        let taken: Vec<serde_json::Value> = profiles.clone();
+        let new_id = unique_id(&str_field(v, "id"), &taken, "vpn");
+        let (host, port) = crate::wireguard::endpoint_host_port(&info.endpoint);
+        let name = {
+            let n = str_field(v, "name");
+            if n.trim().is_empty() { "VPN".to_string() } else { n }
+        };
+        profiles.push(serde_json::json!({
+            "id": new_id, "name": name, "mode": "wireguard",
+            "host": host, "port": port, "localPort": 0,
+            "secretEnc": seal(&conf),
+            "lockAt": null, "lockWaktu": null,
+            "dipakaiOleh": [], "dipakai": null,
+            "negara": "", "negaraOtomatis": false,
+        }));
+        map.insert(str_field(v, "id"), new_id);
+    }
+    if state.get("selected").map(|v| v.is_null()).unwrap_or(true) {
+        if let Some(first) = state
+            .get("profiles")
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+        {
+            let first_id = str_field(first, "id");
+            if let Some(obj) = state.as_object_mut() {
+                obj.insert("selected".into(), serde_json::Value::String(first_id));
+            }
+        }
+    }
+    let text = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
+    atomic_write(&path, text.as_bytes())?;
+    Ok(map)
+}
+
+/// Serap simpanan lama `vpns-imported.json` (profil VPN hasil impor
+/// .mrbak sebelum desktop punya runner WireGuard) menjadi profil VPN
+/// nyata di vps.json, lalu hapus berkas simpanan matinya. Dipanggil
+/// sekali saat aplikasi mulai; tidak ada berkas = tidak ada kerja.
+pub fn absorb_imported_vpns(data_dir: &Path) {
+    let path = data_dir.join("vpns-imported.json");
+    let Ok(text) = fs::read_to_string(&path) else {
+        return;
+    };
+    let stored: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap_or_default();
+    let vpns: Vec<serde_json::Value> = stored
         .iter()
         .map(|v| {
             serde_json::json!({
-                "id": str_field(v, "id"), "name": str_field(v, "name"),
-                "sealedConf": seal(&str_field(v, "conf")).unwrap_or_default(),
+                "id": str_field(v, "id"),
+                "name": str_field(v, "name"),
+                "conf": v.get("sealedConf").and_then(|x| x.as_str()).and_then(unseal).unwrap_or_default(),
                 "endpoint": str_field(v, "endpoint"),
             })
         })
         .collect();
-    let text = serde_json::to_string_pretty(&sealed).map_err(|e| e.to_string())?;
-    atomic_write(&data_dir.join("vpns-imported.json"), text.as_bytes())
+    let payload = serde_json::json!({ "vpns": vpns });
+    if write_imported_vpns(data_dir, &payload, false).is_ok() {
+        let _ = fs::remove_file(&path);
+    }
 }
 
 #[cfg(test)]
@@ -1299,7 +1099,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("musecore-backup-{name}"));
+        let dir = std::env::temp_dir().join(format!("museroom-backup-{name}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -1307,112 +1107,50 @@ mod tests {
 
     fn sample_payload() -> BackupPayload {
         BackupPayload {
-            app_version: "0.3.1".into(),
-            created_at: "2026-12-25T00:00:00Z".into(),
+            app_version: "1.2.0".into(),
+            created_at: "2027-01-02T00:00:00Z".into(),
             accounts: vec![serde_json::json!({"id":"a1","label":"Bejo","email":"bejo@example.com","siap":true})],
             proxies: vec![serde_json::json!({"id":"p1","host":"1.2.3.4","port":8080,"skema":"socks5","user":"u","pass":"rahasia"})],
-            vps: serde_json::json!({"profiles":[{"id":"v1","name":"sg","mode":"ssh","host":"1.2.3.4","port":22,"user":"root","secret":"pw"}],"selected":"v1","required":false,"autoConnect":false}),
+            vps: serde_json::json!({"profiles":[
+                {"id":"v1","name":"Jepang","mode":"wireguard","host":"jp.example.com","port":51820,"secret":crate::wireguard::tests::DUMMY_CONF},
+                {"id":"lama","name":"Lama","mode":"ssh","host":"1.2.3.4","port":22,"user":"root","secret":"pw"}
+            ],"selected":"v1","required":false,"autoConnect":true}),
             settings: AppSettings::default(),
-            known_hosts: Some("host ssh-ed25519 AAAA\n".into()),
-            keys: vec![BackupKey {
-                original_path: "".into(),
-                file_name: "id_ed25519".into(),
-                content_b64: b64_encode(b"PRIVATE KEY"),
-            }],
         }
     }
 
     #[test]
-    fn encrypt_decrypt_roundtrip_and_wrong_password() {
-        let payload = sample_payload();
-        let bytes = encrypt_backup("password-kuat", &payload).unwrap();
-        assert!(bytes.starts_with(MAGIC));
-        assert!(!bytes.windows(7).any(|w| w == b"rahasia"));
-        let back = decrypt_backup("password-kuat", &bytes).unwrap();
-        assert_eq!(back.accounts.len(), 1);
-        assert_eq!(back.proxies[0]["pass"], "rahasia");
-        assert_eq!(back.vps["profiles"][0]["secret"], "pw");
-
-        let wrong = decrypt_backup("password-salah", &bytes);
-        assert!(wrong.is_err());
-
-        // Tampered ciphertext must fail authentication.
-        let mut tampered = bytes.clone();
-        let last = tampered.len() - 1;
-        tampered[last] ^= 0x01;
-        assert!(decrypt_backup("password-kuat", &tampered).is_err());
-
-        // Too-short passwords are refused.
-        assert!(encrypt_backup("pendek", &payload).is_err());
-
-        // Header inspection works without the password and rejects non-backups.
-        let info = inspect_file(&bytes).unwrap();
-        assert_eq!(info.version, 1);
-        assert!(inspect_file(b"bukan backup").is_err());
-        assert!(inspect_file(&bytes[..bytes.len() - 1]).is_ok());
-        assert!(inspect_file(&bytes[..MAGIC.len() + 4]).is_err());
-    }
-
-    #[test]
-    fn write_payload_then_reload_and_undo() {
+    fn write_payload_seals_secrets_drops_legacy_and_undo_works() {
         let data = temp_dir("write");
         let payload = sample_payload();
         let summary = write_payload(&data, &payload).unwrap();
         assert_eq!(summary.accounts, 1);
         assert_eq!(summary.proxies, 1);
-        assert_eq!(summary.profiles, 1);
-        assert_eq!(summary.keys, 1);
 
-        // Secrets are sealed on disk, never stored in clear text.
         let pool = fs::read_to_string(data.join("pool.json")).unwrap();
         assert!(pool.contains("passEnc"));
         assert!(!pool.contains("rahasia"));
         let vps = fs::read_to_string(data.join("vps.json")).unwrap();
         assert!(vps.contains("secretEnc"));
-        let accounts = AccountStore::load(&data);
-        assert_eq!(accounts.get("a1").unwrap().email, "bejo@example.com");
-        let _ = ProxyStore::load(&data);
-        let _ = VpsStore::load(&data);
-        let _ = SettingsStore::load(&data);
+        assert!(!vps.contains("PrivateKey"), ".conf tidak boleh tampil polos");
+        // Profil lama non-WireGuard dibuang, autoConnect dimatikan.
+        assert!(!vps.contains("\"lama\""));
+        assert!(vps.contains("\"autoConnect\": false"));
+        let store = VpsStore::load(&data);
+        assert_eq!(store.view().profiles.len(), 1);
+        assert_eq!(store.view().profiles[0].name, "Jepang");
+        assert_eq!(AccountStore::load(&data).get("a1").unwrap().email, "bejo@example.com");
 
-        // Undo snapshot of this state, then overwrite with an empty backup.
+        // Undo: snapshot keadaan ini, timpa kosong, batalkan.
         snapshot_undo(&data).unwrap();
         assert!(undo_available(&data));
-        let empty = BackupPayload::default();
-        write_payload(&data, &empty).unwrap();
+        write_payload(&data, &BackupPayload::default()).unwrap();
         assert!(AccountStore::load(&data).list().is_empty());
-
         apply_undo(&data).unwrap();
         assert!(!undo_available(&data));
-        let restored = AccountStore::load(&data);
-        assert_eq!(restored.get("a1").unwrap().label, "Bejo");
-    }
+        assert_eq!(AccountStore::load(&data).get("a1").unwrap().label, "Bejo");
 
-    #[test]
-    fn restore_writes_keys_only_inside_keys_dir() {
-        let data = temp_dir("traversal");
-        let outside = data.parent().unwrap().join("musecore-backup-escape.bat");
-        let _ = fs::remove_file(&outside);
-        let mut payload = sample_payload();
-        payload.keys = vec![
-            BackupKey {
-                original_path: outside.to_string_lossy().to_string(),
-                file_name: "..\\..\\escape.bat".into(),
-                content_b64: b64_encode(b"EVIL"),
-            },
-            BackupKey {
-                original_path: "".into(),
-                file_name: "id_ed25519".into(),
-                content_b64: b64_encode(b"PRIVATE KEY"),
-            },
-        ];
-        write_payload(&data, &payload).unwrap();
-        // The traversal target outside the data dir must never be created.
-        assert!(!outside.exists());
-        assert!(data.join("keys").join("id_ed25519").is_file());
-        // Unsafe names are dropped; the key falls back to a safe generated name.
-        assert!(data.join("keys").join("id_key_1").is_file());
-        // A payload with a broken store is refused before touching live files.
+        // Payload rusak ditolak sebelum menyentuh file hidup.
         let mut broken = sample_payload();
         broken.vps = serde_json::json!({ "profiles": "not-an-array" });
         assert!(write_payload(&data, &broken).is_err());
@@ -1421,7 +1159,6 @@ mod tests {
 
     #[test]
     fn mrbak_envelope_matches_android_and_rejects_wrong_password() {
-        // Envelope persis Android: JSON magic MUSEROOM-BACKUP, 210k iterasi.
         assert!(inspect_mrbak(b"bukan cadangan").is_err());
         assert!(inspect_mrbak(br#"{"magic":"LAIN","format":1,"iterations":210000}"#).is_err());
         assert!(inspect_mrbak(br#"{"magic":"MUSEROOM-BACKUP","format":1,"iterations":10}"#).is_err());
@@ -1432,18 +1169,20 @@ mod tests {
                 "settings": {"theme": "dark"},
                 "groups": [{"id":"g1","name":"proxy006","apiKey":"kunci-rahasia"}],
                 "proxies": [{"id":"p1","groupId":"g1","host":"1.2.3.4","port":8080,"username":"u","password":"pw","stale":false}],
-                "vpns": [],
-                "accounts": [{"id":"a1","name":"pejuangcuan","slot":1,"proxyId":"p1","noProxy":false,"vpnId":"","keepAwake":true,"localeMode":"auto","localePreset":"","avatarManual":false,"avatarPngB64":""}],
+                "vpns": [{"id":"vpn1","name":"Jepang","conf":crate::wireguard::tests::DUMMY_CONF,"endpoint":"jp-free-01.protonvpn.net:51820"}],
+                "accounts": [{"id":"a1","name":"pejuangcuan","slot":1,"proxyId":"p1","noProxy":false,"vpnId":"vpn1","keepAwake":true,"localeMode":"auto","localePreset":"","avatarManual":false,"avatarPngB64":""}],
             });
             let bytes = encrypt_mrbak("password-kuat", &payload).unwrap();
             let envelope: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(envelope["magic"], "MUSEROOM-BACKUP");
             assert_eq!(envelope["iterations"], 210_000);
             assert!(!String::from_utf8_lossy(&bytes).contains("kunci-rahasia"));
+            assert!(encrypt_mrbak("pendek", &payload).is_err());
             let back = decrypt_mrbak("password-kuat", &bytes).unwrap();
             assert_eq!(back["accounts"][0]["name"], "pejuangcuan");
             assert!(decrypt_mrbak("password-salah", &bytes).is_err());
-            // Gabung ke folder kosong: akun+proxy+grup masuk, rahasia tersegel.
+            // Gabung ke folder kosong: akun+proxy+grup+VPN masuk, rahasia tersegel,
+            // profil VPN jadi profil WireGuard nyata dan akun terpetakan ke sana.
             let data = temp_dir("mrbak");
             let summary = apply_mrbak(&data, &back, false).unwrap();
             assert_eq!(summary.accounts, 1);
@@ -1452,10 +1191,20 @@ mod tests {
             assert!(pool.contains("passEnc") && !pool.contains("\"pw\""));
             let groups = fs::read_to_string(data.join("quota-groups.json")).unwrap();
             assert!(!groups.contains("kunci-rahasia"));
-            // Gabung kedua: nama sama dilewati, tidak duplikat.
+            let vps = VpsStore::load(&data);
+            assert_eq!(vps.view().profiles.len(), 1);
+            assert_eq!(vps.view().profiles[0].name, "Jepang");
+            assert!(vps.view().profiles[0].has_secret);
+            let accounts = AccountStore::load(&data);
+            assert_eq!(
+                accounts.list()[0].vps_id.as_deref(),
+                Some(vps.view().profiles[0].id.as_str())
+            );
+            // Gabung kedua: nama sama dilewati, VPN sama tidak diduplikat.
             let again = apply_mrbak(&data, &back, false).unwrap();
             assert_eq!(again.accounts, 0);
             assert_eq!(again.proxies, 0);
+            assert_eq!(VpsStore::load(&data).view().profiles.len(), 1);
         }
     }
 }

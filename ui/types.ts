@@ -13,11 +13,8 @@ export type ProxyScheme = 'socks5' | 'http'
 /** Pool status as shown in the table. */
 export type ProxyStatus = 'bebas' | 'dipegang' | 'mati' | 'tag_salah'
 
-/** VPS connection mode (same ids as Gemuse). */
-export type VpsMode = 'ssh' | 'socks' | 'http' | 'vless' | 'vmess'
-
-/** VPS SSH authentication method. */
-export type VpsAuth = 'password' | 'key' | 'agent'
+/** Mode profil VPN: hanya WireGuard (.conf Proton), persis Android. */
+export type VpsMode = 'wireguard'
 
 /** Theme pick. `system` follows Windows. */
 export type ThemeMode = 'system' | 'dark' | 'light'
@@ -25,30 +22,19 @@ export type ThemeMode = 'system' | 'dark' | 'light'
 /** UI language. */
 export type Language = 'id' | 'en'
 
-/** Skill tersimpan lama di settings.json (data lama tetap terbaca). */
-export type CustomSkill = {
-  id: string
-  name: string
-  desc: string
-  /** Prompt copied to the clipboard as-is. */
-  content: string
-}
-
 /** Settings persisted in `settings.json`. */
 export type AppSettings = {
   notificationsEnabled: boolean
   theme: ThemeMode
-  sidebarHidden: boolean
+  chromeHidden: boolean
   language: Language
-  /** Absent in old/default literals; the backend always sends an array. */
-  customSkills?: CustomSkill[]
 }
 
 /** Partial settings change; omitted fields keep their value. */
 export type SettingsPatch = Partial<AppSettings>
 
 /**
- * Account row in the sidebar. Never carries proxy credentials.
+ * Account row on the dashboard. Never carries proxy credentials.
  *
  * Sleep (freezing an account's views) arrives in a later step: `asleep` is
  * stored but nothing writes to it yet.
@@ -74,8 +60,8 @@ export const AVATAR_COLORS: AvatarColor[] = [
   'baja'
 ]
 
-export const SLOT_STATUSES = ['aktif', 'daftar_tunggu', 'belum_login'] as const
-export type SlotStatus = (typeof SLOT_STATUSES)[number]
+export const ACCOUNT_STATUSES = ['aktif', 'daftar_tunggu', 'belum_login'] as const
+export type AccountStatus = (typeof ACCOUNT_STATUSES)[number]
 
 /** Usage / quota snapshot read from Muse's subscription action. */
 export type AccountUsage = {
@@ -112,8 +98,8 @@ export type Account = {
   avatarColor: string
   /** Custom JPEG photo data URL (≤ 256 KB); takes priority over `avatar`. */
   avatarPhoto: string | null
-  /** Manual slot status override (`aktif` / `daftar_tunggu` / `belum_login`). */
-  statusManual: SlotStatus | null
+  /** Manual account status override (`aktif` / `daftar_tunggu` / `belum_login`). */
+  statusManual: AccountStatus | null
   /** The one "Dipantau" (focal) account for the session monitor. */
   focal: boolean
   /** ISO timestamp of the last time the account was opened. */
@@ -135,11 +121,11 @@ export type Account = {
   asleep: boolean
   /** Proxy pool entry held by this account (`null` = direct connection). */
   proxyId: string | null
-  /** VPS profile this account routes through (`null` = pool/direct only). */
+  /** VPN profile this account routes through (`null` = pool/direct only). */
   vpsId: string | null
   /**
    * IANA timezone the account's Muse views report (empty = auto: follow the
-   * exit country of the account's route - VPS profile country, else proxy).
+   * exit country of the account's route - VPN profile country, else proxy).
    */
   timezone: string
   /** BCP-47 page locale (empty = auto, follow route country). */
@@ -187,9 +173,9 @@ export type ProxyProbe = {
   waktu: string
 }
 
-/** Online VPS route shown in the view headers while the tunnel wins over the pool. */
+/** Online VPN route shown in the view headers while the tunnel wins over the pool. */
 export type ViewVpsRoute = {
-  /** VPS host the tunnel connects to. */
+  /** VPN endpoint host the tunnel connects to. */
   host: string | null
   /** Active profile name. */
   name: string | null
@@ -253,36 +239,6 @@ export type ProxyPatch = {
   lock?: boolean
 }
 
-/** Baris impor yang ditolak backend (kompatibilitas data lama). */
-export type ProxyRejectedIssue = {
-  line: number
-  reason: string
-}
-
-/** Accepted line whose host:port already existed (reported, not stored). */
-export type ProxyDuplicateIssue = {
-  line: number
-  host: string
-  port: number
-}
-
-/** Result of `proxies_import` / JSON import, same shape as Electron `ImportResult`. */
-export type ProxyImportResult = {
-  added: ProxyEntryView[]
-  rejected: ProxyRejectedIssue[]
-  duplicates: ProxyDuplicateIssue[]
-}
-
-/** `proxies_export_json` result. */
-export type ProxyExportResult =
-  | { ok: true; path: string; count: number }
-  | { ok: false; reason: 'canceled' }
-
-/** `proxies_import_json` result. */
-export type ProxyJsonImportResult =
-  | { ok: true; path: string; result: ProxyImportResult }
-  | { ok: false; reason: 'canceled' | 'invalid-json' | 'too-large' }
-
 /** Ringkasan isi cadangan (dipakai di pesan sukses). */
 export type BackupSummary = {
   accounts: number
@@ -291,12 +247,12 @@ export type BackupSummary = {
   keys: number
 }
 
-/** Hasil `backup_create` / `backup_restore` / `backup_undo`. */
+/** Hasil cadangan .mrbak / undo. */
 export type BackupResult =
   | { ok: true; path?: string; summary?: BackupSummary }
   | { ok: false; reason: string }
 
-/** Hasil `backup_pick_restore_file`: file terpilih + info header (tanpa password). */
+/** Hasil pilih berkas .mrbak: file terpilih + info envelope (tanpa password). */
 export type BackupPickResult =
   | { ok: true; path: string; fileName: string; createdAt: string; version: number }
   | { ok: false; reason: string }
@@ -325,32 +281,23 @@ export type ProxyProbeStatus = {
   current: string | null
 }
 
-/** VPS profile as seen by the UI; the stored secret never leaves the core. */
+/** Profil VPN WireGuard seperti dilihat UI; .conf tersegel tidak pernah keluar. */
 export type VpsProfileView = {
   id: string
   name: string
   mode: VpsMode
+  /** Endpoint host dari .conf (tampilan saja). */
   host: string
   port: number
-  user: string
-  auth: VpsAuth
-  /** Path to the SSH private key file (only for `mode: 'ssh'`, `auth: 'key'`). */
-  keyPath: string
   /** Local SOCKS port; `0` = pick a free port automatically. */
   localPort: number
-  /** A password/secret is stored (the value itself is never sent here). */
+  /** .conf tersimpan tersegel (isinya tidak pernah dikirim ke sini). */
   hasSecret: boolean
-  /** Account that locked this VPS to itself (exclusive, like the proxy pool). */
   lockAt: string | null
-  /** ISO time the lock was turned on. */
   lockWaktu: string | null
-  /** ISO country of the VPS exit (empty = unknown): default timezone of its accounts. */
   negara: string
-  /** `negara` was auto-detected from the exit IP (not typed by the user). */
   negaraOtomatis: boolean
-  /** Accounts currently using this VPS (an unlocked one may be shared). */
   dipakaiOleh: string[]
-  /** Latest/primary account using it. */
   dipakai: string | null
 }
 
@@ -364,18 +311,12 @@ export type VpsState = {
   autoConnect: boolean
 }
 
-/** Profile form input for `vps_save`; `id` absent/empty = create new. */
+/** Form profil VPN untuk `vps_save`; isi .conf dikirim terpisah sebagai secret. */
 export type VpsInput = {
   id?: string | null
   name: string
   mode: VpsMode
-  host: string
-  port: number
-  user: string
-  auth: VpsAuth
-  keyPath: string
   localPort: number
-  /** ISO country of the VPS exit (2 letters, empty = unknown). */
   negara?: string
 }
 
@@ -405,7 +346,7 @@ export type TimezonesResult = {
   localeAuto: Record<string, string>
 }
 
-/** Live VPS tunnel status (`vps:status-changed`). */
+/** Live VPN tunnel status (`vps:status-changed`). */
 export type VpsTunnelStatus = {
   state: 'off' | 'connecting' | 'online' | 'error'
   profileId: string | null
@@ -419,14 +360,6 @@ export type VpsTunnelStatus = {
 export type AssignVpsResult =
   | { ok: true; account: Account; vps: VpsState }
   | { ok: false; reason: 'missing' | 'missing-vps' | 'held' }
-
-/** Pending SSH host-key confirmation (`vps:hostkey-prompt`). */
-export type VpsHostkeyPrompt = {
-  profileId: string
-  host: string
-  /** Raw ssh prompt with the fingerprint. */
-  prompt: string
-}
 
 /** Result of `vps_test_exit_ip`. */
 export type VpsExitIpResult = {
@@ -490,7 +423,7 @@ export type AppPanel = ViewHeader & {
 export type NavAction = 'back' | 'forward' | 'reload' | 'home' | 'toggle-site'
 
 /**
- * One tab of the strip: header data plus whether it is the content slot.
+ * One tab of the strip: header data plus whether it is the content panel.
  * Matches Electron's AppTab exactly: id, accountId, label, avatar, site, active, unread, proxy
  * (no canBack, canForward, loading)
  */
@@ -521,7 +454,7 @@ export type TabsSnapshot = {
   split: boolean
 }
 
-/** Update status shown in the sidebar (auto-update is OFF for this build). */
+/** Update status (auto-update is OFF for this build). */
 export type UpdateStatus =
   | { state: 'idle' }
   | { state: 'disabled'; reason: string }

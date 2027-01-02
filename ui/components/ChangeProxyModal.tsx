@@ -194,7 +194,7 @@ export function ChangeProxyModal({
         onAssigned()
       }
       if ((statuses[prof.id]?.state ?? 'off') !== 'online') {
-        // SSH tunnel connect can take several seconds: tell the user what is
+        // VPN tunnel connect can take several seconds: tell the user what is
         // happening instead of leaving the popup silently disabled.
         setStatus(t.changeIpConnectingVps(prof.name))
         try {

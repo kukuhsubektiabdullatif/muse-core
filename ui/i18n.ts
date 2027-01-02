@@ -2,7 +2,7 @@ import type { Language } from './types'
 
 /** All user-facing strings. Kept flat and typed so both languages stay in sync. */
 export type Dict = {
-  // Sidebar
+  // Akun & jalur
   addAccount: string
   neverProbed: string
   connection: string
@@ -133,35 +133,25 @@ export type Dict = {
   // Tabs
   closeTab: string
   updateAvailable: (v: string) => string
-  // "Wajib lewat VPS" banner
+  // Banner wajib lewat VPN
   vpsRequiredBanner: (name: string) => string
   vpsConnectNow: string
   vpsConnecting: string
   vpsFailed: string
   vpsNoProfile: string
-  // VPS screen
+  // VPN
   vpsOnline: string
   vpsOff: string
   vpsActiveBanner: string
-  vpsModeSsh: string
-  vpsModeSocks: string
-  vpsModeHttp: string
-  vpsModeVless: string
-  vpsModeVmess: string
   vpsAutoConnect: string
   vpsAutoConnectHint: string
   vpsError: string
-  sshAuthTitle: string
-  sshAuthHint: string
-  sshHost: string
-  sshFingerprint: string
-  sshTrust: string
-  slotEmail: string
-  slotEmailPlaceholder: string
-  slotEmailHint: string
-  slotEmailInvalid: string
-  slotEmailTaken: (name: string, slot: string) => string
-  slotEmailAlias: (name: string, slot: string) => string
+  accountEmail: string
+  accountEmailPlaceholder: string
+  accountEmailHint: string
+  accountEmailInvalid: string
+  accountEmailTaken: (name: string, position: string) => string
+  accountEmailAlias: (name: string, position: string) => string
   linkOpenedExternal: (host: string) => string
   linkOpenFailed: (host: string) => string
   gridAddAccount: string
@@ -234,12 +224,6 @@ export type Dict = {
   gridAddVpnBody: string
   gridProfileName: string
   gridProfileNameHint: string
-  gridProfileKind: string
-  gridHost: string
-  gridPort: string
-  gridUser: string
-  gridSecret: string
-  gridLinkSecret: string
   gridCountry: string
   gridSaveVpn: string
   gridSaving: string
@@ -247,6 +231,24 @@ export type Dict = {
   gridExistingProfiles: string
   gridDisconnect: string
   gridDeleteProfile: string
+  gridClickDetail: string
+  gridProxyDetailTitle: string
+  gridGroupLeft: string
+  gridGroupUsed: string
+  gridGroupQuota: string
+  gridGroupReset: string
+  gridGroupProxies: (n: number) => string
+  gridRefresh: string
+  gridEdit: string
+  gridDeleteGroup: string
+  gridRekey: string
+  gridNewApiKey: string
+  gridNoGroups: string
+  gridWgConf: string
+  gridWgConfHint: string
+  gridWgConfKeep: string
+  gridWgPickFile: string
+  gridCancelEdit: string
   gridRenameTitle: string
   gridSave: string
   gridTzTitle: string
@@ -275,10 +277,6 @@ export type Dict = {
   gridVersion: (v: string) => string
 }
 
-/** A prompt-catalog group (e.g. YouTube, Anti-slop). */
-
-
-
 const id: Dict = {
   addAccount: 'Tambah akun',
   neverProbed: 'Belum pernah diprobe',
@@ -300,13 +298,13 @@ const id: Dict = {
   changeIpFailed: 'Proxy baru tidak bisa dipakai. Akun tetap di proxy lama.',
   changeIpMissing: 'Proxy yang dipilih tidak ada lagi di pool.',
   chipDirect: 'Langsung',
-  changeVpsNone: 'Tanpa VPS (pool proxy / langsung)',
+  changeVpsNone: 'Tanpa VPN (pool proxy / langsung)',
   changeVpsWins: 'Akun ini keluar lewat VPN saat profilnya terhubung; kalau belum, akun memakai proxy / jaringan langsung.',
   vpsRouteLabel: 'Jalur VPN',
   nextWithoutProxyVps: 'Lanjut tanpa proxy/VPN',
   connect: 'Connect',
   connectBusy: 'Menghubungkan...',
-  changeIpConnectingVps: (name) => `Menyambungkan VPS ${name}...`,
+  changeIpConnectingVps: (name) => `Menyambungkan VPN ${name}...`,
   changeIpApplying: 'Mengganti IP dan mengecek koneksi...',
   popupProxyOffHint: 'Toggle proxy mati: akun ini tidak memakai pool proxy.',
   routeCheckTitle: 'Cek koneksi sebelum buka Muse',
@@ -316,7 +314,7 @@ const id: Dict = {
   routeCheckLocation: 'Lokasi',
   routeCheckTimezone: 'Zona waktu',
   routeCheckRoute: 'Rute',
-  routeCheckRouteVps: 'VPS',
+  routeCheckRouteVps: 'VPN',
   routeCheckRouteProxy: 'Pool proxy',
   routeCheckRouteDirect: 'Langsung (direct)',
   routeCheckPcClock: 'Jam PC ini (belum ada negara rute)',
@@ -326,14 +324,14 @@ const id: Dict = {
   routeCheckFailed: 'Gagal mengecek rute',
   routeCheckTimezoneHint: 'Zona waktu yang dipakai halaman Muse akun ini.',
   changeVpsEmpty: 'Belum ada profil VPN. Tambahkan lewat + VPN di beranda.',
-  changeVpsPick: 'Pilih profil VPS dulu untuk menyambungkan.',
-  changeVpsLock: 'Kunci VPS ke akun ini',
-  changeVpsLockHint: 'Kalau dikunci, akun lain tidak bisa memakai VPS ini.',
-  changeVpsHeld: 'VPS ini dikunci untuk akun lain.',
+  changeVpsPick: 'Pilih profil VPN dulu untuk menyambungkan.',
+  changeVpsLock: 'Kunci VPN ke akun ini',
+  changeVpsLockHint: 'Kalau dikunci, akun lain tidak bisa memakai VPN ini.',
+  changeVpsHeld: 'VPN ini dikunci untuk akun lain.',
   changeVpsStatusFree: 'Bebas dipakai akun mana pun',
   changeVpsStatusUsed: 'Dipakai akun lain (tetap bisa dipakai bersama)',
   changeVpsStatusLocked: 'Dikunci untuk akun ini',
-  changeVpsSharedLockBlocked: 'VPS ini sedang dipakai akun lain. Lepas dulu untuk mengunci.',
+  changeVpsSharedLockBlocked: 'VPN ini sedang dipakai akun lain. Lepas dulu untuk mengunci.',
   loggedIn: 'Terhubung',
   removeAccount: 'Hapus akun',
   removeTitle: (label) => `Hapus akun "${label}"?`,
@@ -395,45 +393,35 @@ const id: Dict = {
   loading: 'Memuat…',
   closeTab: 'Tutup tab',
   updateAvailable: (v) => `Pembaruan ${v} tersedia…`,
-  vpsRequiredBanner: (name) => `Mode wajib VPS aktif. Profil VPS: ${name}.`,
-  vpsConnectNow: 'Sambungkan VPS',
-  vpsConnecting: 'Menyambungkan VPS…',
-  vpsFailed: 'Tunnel VPS gagal tersambung.',
-  vpsNoProfile: 'Belum ada profil VPS terpilih.',
+  vpsRequiredBanner: (name) => `Mode wajib VPN aktif. Profil VPN: ${name}.`,
+  vpsConnectNow: 'Sambungkan VPN',
+  vpsConnecting: 'Menyambungkan VPN…',
+  vpsFailed: 'Tunnel VPN gagal tersambung.',
+  vpsNoProfile: 'Belum ada profil VPN terpilih.',
   vpsOnline: 'Tersambung',
   vpsOff: 'Tidak aktif',
   vpsActiveBanner: 'Tunnel sedang aktif —',
-  vpsModeSsh: 'Tunnel SSH',
-  vpsModeSocks: 'Proxy SOCKS5',
-  vpsModeHttp: 'Proxy HTTP',
-  vpsModeVless: 'VLESS',
-  vpsModeVmess: 'VMess',
   vpsAutoConnect: 'Sambungkan otomatis & tetap aktif di latar belakang',
   vpsAutoConnectHint: 'Pertahankan tunnel saat jendela ditutup ke tray.',
   vpsError: 'Gagal',
-  sshAuthTitle: 'Autentikasi SSH',
-  sshAuthHint: 'Cocokkan fingerprint dengan panel VPS Anda. Tekan Percaya untuk menyimpan host ini di known_hosts, atau Batal untuk menghentikan tunnel.',
-  sshHost: 'Host',
-  sshFingerprint: 'Fingerprint',
-  sshTrust: 'Percaya',
   tzLabel: 'Zona waktu (world time)',
-  tzAuto: 'Otomatis (ikut negara proxy/VPS)',
+  tzAuto: 'Otomatis (ikut negara proxy/VPN)',
   tzPcClock: 'Jam PC ini',
-  tzHint: 'Dipakai halaman Muse akun ini saat membaca jam & tanggal; otomatis ikut negara proxy/VPS kalau tidak dipilih manual.',
+  tzHint: 'Dipakai halaman Muse akun ini saat membaca jam & tanggal; otomatis ikut negara proxy/VPN kalau tidak dipilih manual.',
   tzAutoShort: 'otomatis',
   localeAuto: 'Otomatis (ikut negara jalur)',
   tzSourceVps: 'Otomatis dari VPN',
   tzSourceProxy: 'Otomatis dari proxy',
-  tzSourcePc: 'Otomatis: belum ada negara VPS/proxy - ikut jam PC',
+  tzSourcePc: 'Otomatis: belum ada negara VPN/proxy - ikut jam PC',
   tzSourceCurrent: 'Otomatis dari rute akun saat ini',
-  tzSourceNoCountry: 'negara VPS belum terdeteksi',
-  slotEmail: 'Email akun',
-  slotEmailPlaceholder: 'nama@contoh.com',
-  slotEmailHint: 'Dipakai untuk cek email kembar dan isi otomatis di halaman login Muse.',
-  slotEmailInvalid: 'Format email tidak valid.',
-  slotEmailTaken: (name, slot) => `Email ini sudah dipakai ${name} (slot ${slot}).`,
-  slotEmailAlias: (name, slot) =>
-    `Mirip email ${name} (slot ${slot}). Gmail menganggap titik dan +alias sebagai alamat yang sama.`,
+  tzSourceNoCountry: 'negara VPN belum terdeteksi',
+  accountEmail: 'Email akun',
+  accountEmailPlaceholder: 'nama@contoh.com',
+  accountEmailHint: 'Dipakai untuk cek email kembar dan isi otomatis di halaman login Muse.',
+  accountEmailInvalid: 'Format email tidak valid.',
+  accountEmailTaken: (name, position) => `Email ini sudah dipakai ${name} (akun ${position}).`,
+  accountEmailAlias: (name, position) =>
+    `Mirip email ${name} (akun ${position}). Gmail menganggap titik dan +alias sebagai alamat yang sama.`,
   linkOpenedExternal: (host) => `Link ${host} dibuka di browser default.`,
   linkOpenFailed: (host) => `Gagal membuka link ${host} di browser.`,
   gridAddAccount: '+ Akun',
@@ -503,15 +491,9 @@ const id: Dict = {
   gridConnecting: 'Menghubungkan…',
   gridProxyAdded: (n)=>`Proxy ${n} terhubung, sisa kuota terbaca di beranda`,
   gridAddVpnTitle: 'Tambah VPN',
-  gridAddVpnBody: 'Profil VPN/VPS yang didukung desktop: SSH, SOCKS, HTTP, VLESS, dan VMess. File WireGuard (.conf) dari Proton VPN belum bisa dijalankan di desktop, jadi belum ditawarkan di sini. Satu profil bisa dipakai bergantian oleh akun yang kamu pilih lewat menu Ganti jalur.',
+  gridAddVpnBody: 'Tempel atau pilih file .conf WireGuard dari Proton VPN, sama seperti di Android. Satu profil bisa dipakai bergantian oleh akun yang kamu pilih lewat menu Ganti jalur.',
   gridProfileName: 'Nama profil',
   gridProfileNameHint: 'mis. VPN Jepang',
-  gridProfileKind: 'Jenis jalur',
-  gridHost: 'Host / alamat server',
-  gridPort: 'Port',
-  gridUser: 'Pengguna',
-  gridSecret: 'Kata sandi',
-  gridLinkSecret: 'Tautan VLESS/VMess',
   gridCountry: 'Negara keluar (2 huruf, boleh kosong)',
   gridSaveVpn: 'Simpan VPN',
   gridSaving: 'Menyimpan…',
@@ -519,6 +501,24 @@ const id: Dict = {
   gridExistingProfiles: 'Profil tersimpan',
   gridDisconnect: 'Putuskan',
   gridDeleteProfile: 'Hapus profil',
+  gridClickDetail: 'Klik untuk detail ›',
+  gridProxyDetailTitle: 'Detail proxy Webshare',
+  gridGroupLeft: 'Sisa',
+  gridGroupUsed: 'Terpakai',
+  gridGroupQuota: 'Kuota',
+  gridGroupReset: 'Reset / akhir periode',
+  gridGroupProxies: (n)=>`${n} proxy`,
+  gridRefresh: 'Segarkan',
+  gridEdit: 'Edit',
+  gridDeleteGroup: 'Hapus kelompok',
+  gridRekey: 'Ganti API key',
+  gridNewApiKey: 'API key baru',
+  gridNoGroups: 'Belum ada kelompok proxy. Tambah lewat + Proxy.',
+  gridWgConf: 'Isi file .conf WireGuard (mis. dari Proton VPN)',
+  gridWgConfHint: 'tempel isi file .conf di sini, atau pilih filenya',
+  gridWgConfKeep: 'kosongkan untuk mempertahankan .conf tersimpan, atau tempel/pilih .conf baru',
+  gridWgPickFile: 'Pilih file .conf…',
+  gridCancelEdit: 'Batal edit',
   gridRenameTitle: 'Ganti nama akun',
   gridSave: 'Simpan',
   gridTzTitle: 'Zona waktu & bahasa',
@@ -568,13 +568,13 @@ const en: Dict = {
   changeIpFailed: 'The new proxy could not be used. The account stays on its old proxy.',
   changeIpMissing: 'That proxy is no longer in the pool.',
   chipDirect: 'Direct',
-  changeVpsNone: 'No VPS (proxy pool / direct)',
+  changeVpsNone: 'No VPN (proxy pool / direct)',
   changeVpsWins: 'This account exits through the VPN while its profile is connected; otherwise it uses its proxy / direct network.',
   vpsRouteLabel: 'VPN route',
   nextWithoutProxyVps: 'Next without proxy/VPN',
   connect: 'Connect',
   connectBusy: 'Connecting...',
-  changeIpConnectingVps: (name) => `Connecting VPS ${name}...`,
+  changeIpConnectingVps: (name) => `Connecting VPN ${name}...`,
   changeIpApplying: 'Applying new IP and checking the connection...',
   popupProxyOffHint: 'Proxy toggle is off: this account does not use a pool proxy.',
   routeCheckTitle: 'Connection check before opening Muse',
@@ -584,7 +584,7 @@ const en: Dict = {
   routeCheckLocation: 'Location',
   routeCheckTimezone: 'Timezone',
   routeCheckRoute: 'Route',
-  routeCheckRouteVps: 'VPS',
+  routeCheckRouteVps: 'VPN',
   routeCheckRouteProxy: 'Proxy pool',
   routeCheckRouteDirect: 'Direct',
   routeCheckPcClock: 'This PC clock (no route country yet)',
@@ -594,14 +594,14 @@ const en: Dict = {
   routeCheckFailed: 'Route check failed',
   routeCheckTimezoneHint: 'Timezone used by this account\'s Muse pages.',
   changeVpsEmpty: 'No VPN profile yet. Add one with + VPN on the home screen.',
-  changeVpsPick: 'Pick a VPS profile first to connect.',
-  changeVpsLock: 'Lock VPS to this account',
-  changeVpsLockHint: 'When locked, no other account can use this VPS.',
-  changeVpsHeld: 'This VPS is locked to another account.',
+  changeVpsPick: 'Pick a VPN profile first to connect.',
+  changeVpsLock: 'Lock VPN to this account',
+  changeVpsLockHint: 'When locked, no other account can use this VPN.',
+  changeVpsHeld: 'This VPN is locked to another account.',
   changeVpsStatusFree: 'Free for any account',
   changeVpsStatusUsed: 'Used by another account (still shareable)',
   changeVpsStatusLocked: 'Locked to this account',
-  changeVpsSharedLockBlocked: 'This VPS is used by other accounts. Release it first to lock.',
+  changeVpsSharedLockBlocked: 'This VPN is used by other accounts. Release it first to lock.',
   loggedIn: 'Connected',
   removeAccount: 'Delete account',
   removeTitle: (label) => `Delete account "${label}"?`,
@@ -663,45 +663,35 @@ const en: Dict = {
   loading: 'Loading…',
   closeTab: 'Close tab',
   updateAvailable: (v) => `Update ${v} available…`,
-  vpsRequiredBanner: (name) => `VPS required mode is on. VPS profile: ${name}.`,
-  vpsConnectNow: 'Connect VPS',
-  vpsConnecting: 'Connecting VPS…',
-  vpsFailed: 'The VPS tunnel could not connect.',
-  vpsNoProfile: 'No VPS profile is selected yet.',
+  vpsRequiredBanner: (name) => `VPN required mode is on. VPN profile: ${name}.`,
+  vpsConnectNow: 'Connect VPN',
+  vpsConnecting: 'Connecting VPN…',
+  vpsFailed: 'The VPN tunnel could not connect.',
+  vpsNoProfile: 'No VPN profile is selected yet.',
   vpsOnline: 'Connected',
   vpsOff: 'Inactive',
   vpsActiveBanner: 'Tunnel is active —',
-  vpsModeSsh: 'SSH tunnel',
-  vpsModeSocks: 'SOCKS5 proxy',
-  vpsModeHttp: 'HTTP proxy',
-  vpsModeVless: 'VLESS',
-  vpsModeVmess: 'VMess',
   vpsAutoConnect: 'Auto-connect & stay active in the background',
   vpsAutoConnectHint: 'Keep the tunnel alive when the window is closed to the tray.',
   vpsError: 'Failed',
-  sshAuthTitle: 'SSH authentication',
-  sshAuthHint: 'Match the fingerprint with your VPS panel. Press Trust to save this host in known_hosts, or Cancel to stop the tunnel.',
-  sshHost: 'Host',
-  sshFingerprint: 'Fingerprint',
-  sshTrust: 'Trust',
   tzLabel: 'Timezone (world time)',
-  tzAuto: 'Automatic (follow proxy/VPS country)',
+  tzAuto: 'Automatic (follow proxy/VPN country)',
   tzPcClock: 'This PC clock',
-  tzHint: 'Used by this account\'s Muse pages when they read the clock and date; follows the proxy/VPS country automatically unless picked manually.',
+  tzHint: 'Used by this account\'s Muse pages when they read the clock and date; follows the proxy/VPN country automatically unless picked manually.',
   tzAutoShort: 'auto',
   localeAuto: 'Automatic (follow route country)',
   tzSourceVps: 'Automatic from VPN',
   tzSourceProxy: 'Automatic from proxy',
-  tzSourcePc: 'Automatic: no VPS/proxy country yet - follows the PC clock',
+  tzSourcePc: 'Automatic: no VPN/proxy country yet - follows the PC clock',
   tzSourceCurrent: 'Automatic from the account\'s current route',
-  tzSourceNoCountry: 'VPS country not detected yet',
-  slotEmail: 'Account email',
-  slotEmailPlaceholder: 'name@example.com',
-  slotEmailHint: 'Used to detect duplicate emails and autofill the Muse login page.',
-  slotEmailInvalid: 'Invalid email format.',
-  slotEmailTaken: (name, slot) => `This email is already used by ${name} (slot ${slot}).`,
-  slotEmailAlias: (name, slot) =>
-    `Similar to ${name}'s email (slot ${slot}). Gmail treats dots and +aliases as the same address.`,
+  tzSourceNoCountry: 'VPN country not detected yet',
+  accountEmail: 'Account email',
+  accountEmailPlaceholder: 'name@example.com',
+  accountEmailHint: 'Used to detect duplicate emails and autofill the Muse login page.',
+  accountEmailInvalid: 'Invalid email format.',
+  accountEmailTaken: (name, position) => `This email is already used by ${name} (account ${position}).`,
+  accountEmailAlias: (name, position) =>
+    `Similar to ${name}'s email (account ${position}). Gmail treats dots and +aliases as the same address.`,
   linkOpenedExternal: (host) => `Link ${host} opened in your default browser.`,
   linkOpenFailed: (host) => `Failed to open link ${host} in the browser.`,
   gridAddAccount: '+ Account',
@@ -771,15 +761,9 @@ const en: Dict = {
   gridConnecting: 'Connecting…',
   gridProxyAdded: (n)=>`Proxy ${n} connected, quota left shows on the home screen`,
   gridAddVpnTitle: 'Add VPN',
-  gridAddVpnBody: 'VPN/VPS profiles supported on desktop: SSH, SOCKS, HTTP, VLESS, and VMess. WireGuard (.conf) files from Proton VPN cannot run on desktop yet, so they are not offered here. One profile can be shared by accounts you pick via Change route.',
+  gridAddVpnBody: 'Paste or choose a WireGuard .conf file from Proton VPN, just like Android. One profile can be shared by accounts you pick via Change route.',
   gridProfileName: 'Profile name',
   gridProfileNameHint: 'e.g. Japan VPN',
-  gridProfileKind: 'Route type',
-  gridHost: 'Host / server address',
-  gridPort: 'Port',
-  gridUser: 'Username',
-  gridSecret: 'Password',
-  gridLinkSecret: 'VLESS/VMess link',
   gridCountry: 'Exit country (2 letters, optional)',
   gridSaveVpn: 'Save VPN',
   gridSaving: 'Saving…',
@@ -787,6 +771,24 @@ const en: Dict = {
   gridExistingProfiles: 'Saved profiles',
   gridDisconnect: 'Disconnect',
   gridDeleteProfile: 'Delete profile',
+  gridClickDetail: 'Click for detail ›',
+  gridProxyDetailTitle: 'Webshare proxy detail',
+  gridGroupLeft: 'Left',
+  gridGroupUsed: 'Used',
+  gridGroupQuota: 'Quota',
+  gridGroupReset: 'Reset / period end',
+  gridGroupProxies: (n)=>`${n} proxies`,
+  gridRefresh: 'Refresh',
+  gridEdit: 'Edit',
+  gridDeleteGroup: 'Delete group',
+  gridRekey: 'Replace API key',
+  gridNewApiKey: 'New API key',
+  gridNoGroups: 'No proxy groups yet. Add one via + Proxy.',
+  gridWgConf: 'WireGuard .conf file contents (e.g. from Proton VPN)',
+  gridWgConfHint: 'paste the .conf contents here, or pick the file',
+  gridWgConfKeep: 'leave empty to keep the stored .conf, or paste/pick a new one',
+  gridWgPickFile: 'Pick a .conf file…',
+  gridCancelEdit: 'Cancel edit',
   gridRenameTitle: 'Rename account',
   gridSave: 'Save',
   gridTzTitle: 'Timezone & language',

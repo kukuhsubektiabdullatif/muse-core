@@ -1,16 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! Musecore — Tauri + Rust.
+//! MuseRoom desktop — Tauri + Rust.
 //!
-//! Rust counterpart of the Electron app (`muse-core-bak`): account persistence
-//! (`accounts.json`), one Muse window per account with its own WebView2 profile
-//! folder, the proxy pool (`pool.json`) with relay + probe, tabs / split view,
-//! Muse profile discovery (login/avatar/name), unread + toast + background
-//! monitor, the system tray and the React UI (`ui/`). Auto-update is off.
+//! Beranda Grid kartu dashboard (mockup konsep 3) seperti Android:
+//! banyak akun Muse, masing-masing sesi WebView2 sendiri, jalur proxy
+//! Webshare per akun atau VPN WireGuard (.conf Proton, wireproxy
+//! userspace terpin sama dengan Android), Monitoring kuota, notifikasi
+//! persetujuan/selesai, tray, dan cadangan .mrbak seragam HP<->PC.
 
 mod accounts;
 mod backup;
 mod meter;
+mod migrate;
 mod monitor;
 mod notifications;
 mod profile;
@@ -21,16 +22,15 @@ mod route;
 mod secrets;
 mod relay;
 mod settings;
-mod skill_send;
 mod tabs;
 mod timezone;
 mod tray;
 mod tunnel;
+mod wireguard;
 mod usage;
 mod vps;
 mod webshare;
 mod windows;
-mod xray;
 
 use accounts::{Account, AccountInput, AccountPatch, AccountStore};
 use proxies::{ProxyPatch, ProxyStore, ProxyView};
@@ -46,10 +46,10 @@ struct Accounts(Mutex<AccountStore>);
 /// Proxy pool, shared across IPC calls.
 struct Proxies(Mutex<ProxyStore>);
 
-/// VPS profiles + settings (`vps.json`), shared across IPC calls.
+/// Profil VPN WireGuard (`vps.json`), shared across IPC calls.
 struct Vps(Mutex<vps::VpsStore>);
 
-/// App settings (theme, language, sidebar), shared across IPC calls.
+/// App settings (theme, language, chrome), shared across IPC calls.
 pub struct Settings(Mutex<SettingsStore>);
 
 /// Progress of the pool prober, same shape as Electron's `ProbeStatus`.
@@ -103,7 +103,7 @@ fn refresh_monitor(app: &AppHandle) {
         });
     }
 }
-/// Pushes the visible account list to the sidebar and refreshes tab/panel
+/// Pushes the visible account list to the dashboard and refreshes tab/panel
 /// headers (mirrors Electron's `notifyListChanged`).
 fn notify_list_changed(app: &AppHandle) {
     let list: Vec<Account> = app
@@ -507,7 +507,7 @@ async fn accounts_remove(app: AppHandle, id: String) -> Result<(), String> {
                 Ok(()) => return,
                 Err(e) => {
                     if attempt == 79 {
-                        eprintln!("[musecore] profil akun tidak bisa dihapus: {wipe_partition}: {e}");
+                        eprintln!("[museroom] profil akun tidak bisa dihapus: {wipe_partition}: {e}");
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 }
@@ -566,7 +566,7 @@ async fn accounts_show(app: AppHandle, id: String) -> Result<String, String> {
         monitor.inner().stop_account_and_wait(&app, &id).await;
     }
     let tab = tabs::open(&app, &id).await?;
-    // "Terakhir dibuka" for the account slot detail.
+    // "Terakhir dibuka" for the account detail.
     let opened = {
         let accounts = app.state::<Accounts>();
         let mut store = accounts.0.lock().expect("account store poisoned");
@@ -579,7 +579,7 @@ async fn accounts_show(app: AppHandle, id: String) -> Result<String, String> {
     Ok(tab)
 }
 
-/// Header "Open in a new window" / sidebar: the standalone Muse window.
+/// Header "Open in a new window": the standalone Muse window.
 #[tauri::command]
 async fn accounts_open(app: AppHandle, id: String) -> Result<String, String> {
     let account = {
@@ -662,7 +662,7 @@ async fn accounts_close(app: AppHandle, id: String) -> Result<usize, String> {
 }
 
 /// Account ids that currently have at least one standalone Muse window open
-/// (the account slot detail blocks deleting those slots).
+/// (the account detail blocks deleting those accounts).
 #[tauri::command]
 fn accounts_open_ids(app: AppHandle) -> Vec<String> {
     let ids: Vec<String> = {
@@ -1139,11 +1139,11 @@ fn schedule_accounts_open(app: &AppHandle, id: &str) {
     if let Err(err) = app.run_on_main_thread(move || {
         tauri::async_runtime::spawn(async move {
             if let Err(e) = accounts_open(handle, id).await {
-                eprintln!("[musecore] membuka akun gagal: {e}");
+                eprintln!("[museroom] membuka akun gagal: {e}");
             }
         });
     }) {
-        eprintln!("[musecore] tidak bisa menjadwalkan jendela: {err}");
+        eprintln!("[museroom] tidak bisa menjadwalkan jendela: {err}");
     }
 }
 
@@ -1205,7 +1205,7 @@ async fn accounts_open_window(app: AppHandle, id: String) -> Result<(), String> 
     if let Err(err) = app.run_on_main_thread(move || {
         tauri::async_runtime::spawn(async move {
             if let Err(e) = accounts_open(handle, id).await {
-                eprintln!("[musecore] membuka akun gagal: {e}");
+                eprintln!("[museroom] membuka akun gagal: {e}");
             }
         });
     }) {
@@ -1228,28 +1228,6 @@ fn proxies_list(proxies: State<'_, Proxies>) -> Vec<ProxyView> {
 /// Wrapped like the other proxy commands: Tauri renames the arguments of a
 /// command whose result is a struct, but leaves `serde_json::Value` results as
 /// serialised (the UI reads `berKredensial`, `probeTerakhir`, ...).
-#[tauri::command]
-fn proxies_add(proxies: State<'_, Proxies>, input: proxies::ProxyInput) -> Result<serde_json::Value, String> {
-    if input.port == 0 {
-        return Err("port harus 1-65535".into());
-    }
-    let mut store = proxies.0.lock().expect("proxy store poisoned");
-    let added = store.add(input).map_err(|e| e.to_string())?;
-    let view = added.as_ref().and_then(|entry| store.view(&entry.id));
-    Ok(view.map(|v| serde_json::json!(v)).unwrap_or(serde_json::Value::Null))
-}
-
-#[tauri::command]
-fn proxies_import(proxies: State<'_, Proxies>, text: String) -> Result<serde_json::Value, String> {
-    let report = proxies
-        .0
-        .lock()
-        .expect("proxy store poisoned")
-        .import_text(&text)
-        .map_err(|e| e.to_string())?;
-    serde_json::to_value(report).map_err(|e| e.to_string())
-}
-
 #[tauri::command]
 fn proxies_update(
     app: AppHandle,
@@ -1568,203 +1546,6 @@ async fn pick_file_async(
 /// JSON export: writes the pool (passwords in plain text) to a file the user
 /// picks. Account references are not part of the file.
 #[tauri::command]
-async fn proxies_export_json(app: AppHandle) -> serde_json::Value {
-    let today = proxies::now_iso().chars().take(10).collect::<String>();
-    let default_name = format!("musecore-pool-{today}.json");
-    let filter = "JSON\0*.json\0\0";
-    let Some(path) = pick_file_async(&app, "Export proxy pool (JSON)", filter, &default_name, true).await else {
-        return serde_json::json!({ "ok": false, "reason": "canceled" });
-    };
-    let data = {
-        let proxies = app.state::<Proxies>();
-        let pool = proxies.0.lock().expect("proxy store poisoned");
-        pool.export_json()
-    };
-    let count = data.proxies.len();
-    match std::fs::write(&path, serde_json::to_string_pretty(&data).unwrap_or_default()) {
-        Ok(()) => serde_json::json!({ "ok": true, "path": path, "count": count }),
-        Err(err) => {
-            eprintln!("[musecore] export JSON gagal: {err}");
-            serde_json::json!({ "ok": false, "reason": "canceled" })
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Skill Library: import / export skill buatan pengguna (`customSkills`)
-// ---------------------------------------------------------------------------
-
-/// File format for skill export: `{ version, skills: [{ id, name, desc, content }] }`.
-/// Accepts a bare array too on import, and fills missing ids.
-fn normalize_imported_skills(value: &serde_json::Value) -> Result<Vec<settings::CustomSkill>, String> {
-    let raw = match value {
-        serde_json::Value::Array(items) => items.as_slice(),
-        serde_json::Value::Object(obj) => obj
-            .get("skills")
-            .and_then(|v| v.as_array())
-            .map(|v| v.as_slice())
-            .ok_or_else(|| "format skill tidak dikenali".to_string())?,
-        _ => return Err("format skill tidak dikenali".into()),
-    };
-    let mut out = Vec::new();
-    let base_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    for (idx, item) in raw.iter().enumerate() {
-        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
-        let content = item.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
-        if name.is_empty() || content.is_empty() {
-            continue;
-        }
-        let desc = item.get("desc").and_then(|v| v.as_str()).unwrap_or("").trim();
-        let id = item
-            .get("id")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("s-{base_ms}-{idx}"));
-        out.push(settings::CustomSkill {
-            id,
-            name: name.to_string(),
-            desc: desc.to_string(),
-            content: content.to_string(),
-        });
-    }
-    if out.is_empty() {
-        return Err("tidak ada skill yang valid di file".into());
-    }
-    Ok(out)
-}
-
-/// Exports the user's own skills to a JSON file the user picks.
-#[tauri::command]
-async fn skills_export_json(app: AppHandle) -> serde_json::Value {
-    let today = proxies::now_iso().chars().take(10).collect::<String>();
-    let default_name = format!("musecore-skills-{today}.json");
-    let filter = "JSON\0*.json\0\0";
-    let Some(path) = pick_file_async(&app, "Ekspor Skill Library (JSON)", filter, &default_name, true).await else {
-        return serde_json::json!({ "ok": false, "reason": "canceled" });
-    };
-    let skills = app
-        .state::<Settings>()
-        .0
-        .lock()
-        .expect("settings poisoned")
-        .get()
-        .custom_skills;
-    let count = skills.len();
-    let payload = serde_json::json!({ "version": 1, "skills": skills });
-    match std::fs::write(&path, serde_json::to_string_pretty(&payload).unwrap_or_default()) {
-        Ok(()) => serde_json::json!({ "ok": true, "path": path, "count": count }),
-        Err(err) => {
-            eprintln!("[musecore] export skill gagal: {err}");
-            serde_json::json!({ "ok": false, "reason": "write-failed" })
-        }
-    }
-}
-
-/// Largest JSON file accepted by the import dialogs: a user-picked file is
-/// untrusted, and the whole file is read into memory + parsed as one value.
-const MAX_IMPORT_JSON_BYTES: u64 = 5 * 1024 * 1024;
-
-/// Reads an imported JSON file only when it is a small regular file.
-fn read_import_json(path: &str) -> Result<String, &'static str> {
-    let meta = std::fs::metadata(path).map_err(|_| "invalid-json")?;
-    if !meta.is_file() || meta.len() > MAX_IMPORT_JSON_BYTES {
-        return Err("too-large");
-    }
-    std::fs::read_to_string(path).map_err(|_| "invalid-json")
-}
-
-/// Imports skills from a JSON file and merges them into `customSkills`
-/// (same id replaces, same name is skipped so importing twice doesn't
-/// duplicate). Emits `settings:changed` like `settings_set`.
-#[tauri::command]
-async fn skills_import_json(app: AppHandle) -> serde_json::Value {
-    let filter = "JSON\0*.json\0\0";
-    let Some(path) = pick_file_async(&app, "Impor Skill Library (JSON)", filter, "", false).await else {
-        return serde_json::json!({ "ok": false, "reason": "canceled" });
-    };
-    let text = match read_import_json(&path) {
-        Ok(text) => text,
-        Err(reason) => return serde_json::json!({ "ok": false, "reason": reason }),
-    };
-    let parsed: serde_json::Value = match serde_json::from_str(&text) {
-        Ok(value) => value,
-        Err(_) => return serde_json::json!({ "ok": false, "reason": "invalid-json" }),
-    };
-    let incoming = match normalize_imported_skills(&parsed) {
-        Ok(skills) => skills,
-        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
-    };
-    let mut merged = app
-        .state::<Settings>()
-        .0
-        .lock()
-        .expect("settings poisoned")
-        .get()
-        .custom_skills;
-    let mut added = 0usize;
-    for skill in incoming {
-        // Replacing an entry that already had this id (or a duplicate id
-        // inside the same file) is an update, not a new skill: counting it
-        // made "N skill diimpor" overstate what was actually added.
-        if let Some(slot) = merged.iter_mut().find(|s| s.id == skill.id) {
-            *slot = skill;
-            continue;
-        }
-        if merged.iter().any(|s| s.name.eq_ignore_ascii_case(&skill.name)) {
-            continue;
-        }
-        merged.push(skill);
-        added += 1;
-    }
-    let next = match app
-        .state::<Settings>()
-        .0
-        .lock()
-        .expect("settings poisoned")
-        .update(SettingsPatch { custom_skills: Some(merged), ..Default::default() })
-    {
-        Ok(next) => next,
-        Err(err) => return serde_json::json!({ "ok": false, "reason": err.to_string() }),
-    };
-    let _ = app.emit("settings:changed", next);
-    serde_json::json!({ "ok": true, "path": path, "added": added })
-}
-
-/// JSON import: merged into the pool, entries arrive free and unprobed.
-#[tauri::command]
-async fn proxies_import_json(app: AppHandle) -> serde_json::Value {
-    let filter = "JSON\0*.json\0\0";
-    let Some(path) = pick_file_async(&app, "Import proxy pool (JSON)", filter, "", false).await else {
-        return serde_json::json!({ "ok": false, "reason": "canceled" });
-    };
-    let text = match read_import_json(&path) {
-        Ok(text) => text,
-        Err(reason) => return serde_json::json!({ "ok": false, "reason": reason }),
-    };
-    let parsed: serde_json::Value = match serde_json::from_str(&text) {
-        Ok(value) => value,
-        Err(_) => return serde_json::json!({ "ok": false, "reason": "invalid-json" }),
-    };
-    let result = {
-        let proxies = app.state::<Proxies>();
-        let mut pool = proxies.0.lock().expect("proxy store poisoned");
-        match pool.import_json(&parsed) {
-            Ok(report) => report,
-            Err(err) => return serde_json::json!({ "ok": false, "reason": err.to_string() }),
-        }
-    };
-    serde_json::json!({ "ok": true, "path": path, "result": result })
-}
-// ---------------------------------------------------------------------------
-// Backup & restore (encrypted .musecorebackup)
-// ---------------------------------------------------------------------------
-
-/// Data dir resolved from the app handle (`%APPDATA%\id.noobicore.musecore`).
-#[tauri::command]
 fn quota_meter() -> Vec<meter::MeterEntry> {
     meter::snapshot()
 }
@@ -2002,8 +1783,7 @@ fn app_data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())
 }
 
-/// The shared file dialog defaults to `.json`; make sure a backup path always
-/// ends in `.musecorebackup`.
+/// Pastikan jalur cadangan selalu berakhiran ekstensi yang diminta.
 fn ensure_extension(path: &str, ext: &str) -> String {
     let suffix = format!(".{ext}");
     if path.to_ascii_lowercase().ends_with(&suffix) {
@@ -2011,153 +1791,6 @@ fn ensure_extension(path: &str, ext: &str) -> String {
     } else {
         format!("{path}{suffix}")
     }
-}
-
-/// Writes the encrypted backup to a file the user picks. `ok: false` with
-/// `reason: "canceled"` when the save dialog was closed.
-#[tauri::command]
-async fn backup_create(app: AppHandle, password: String) -> serde_json::Value {
-    if password.chars().count() < backup::MIN_PASSWORD_LEN {
-        return serde_json::json!({ "ok": false, "reason": format!("Password minimal {} karakter.", backup::MIN_PASSWORD_LEN) });
-    }
-    let data_dir = match app_data_dir(&app) {
-        Ok(dir) => dir,
-        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
-    };
-    let default_name = backup::default_file_name();
-    let filter = "Backup Musecore\0*.musecorebackup\0Semua file\0*\0\0";
-    let Some(path) = pick_file_async(&app, "Buat backup Musecore", filter, &default_name, true).await else {
-        return serde_json::json!({ "ok": false, "reason": "canceled" });
-    };
-    let path = ensure_extension(&path, backup::EXTENSION);
-    let payload = {
-        let accounts = app.state::<Accounts>();
-        let proxies = app.state::<Proxies>();
-        let vps = app.state::<Vps>();
-        let settings = app.state::<Settings>();
-        let accounts = accounts.0.lock().expect("account store poisoned");
-        let pool = proxies.0.lock().expect("proxy store poisoned");
-        let vps = vps.0.lock().expect("vps store poisoned");
-        let settings = settings.0.lock().expect("settings poisoned");
-        backup::build_payload(
-            &data_dir,
-            &accounts,
-            &pool,
-            &vps,
-            &settings,
-            env!("CARGO_PKG_VERSION"),
-        )
-    };
-    let payload = match payload {
-        Ok(p) => p,
-        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
-    };
-    let summary = backup::summary_of(&payload);
-    // PBKDF2 (600k iterations) + AES + writing the file are CPU/disk heavy:
-    // keep them off the async runtime so the app stays responsive meanwhile.
-    let write_path = path.clone();
-    let written = tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let bytes = backup::encrypt_backup(&password, &payload)?;
-        std::fs::write(&write_path, bytes).map_err(|err| {
-            eprintln!("[musecore] backup gagal ditulis: {err}");
-            format!("gagal menulis file: {err}")
-        })
-    })
-    .await;
-    match written {
-        Ok(Ok(())) => {}
-        Ok(Err(err)) => return serde_json::json!({ "ok": false, "reason": err }),
-        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("backup gagal: {err}") }),
-    }
-    serde_json::json!({ "ok": true, "path": path, "summary": summary })
-}
-
-/// Opens the native picker for a backup file and validates its header before
-/// the UI asks for the password. `ok: true` carries the chosen path + info;
-/// `ok: false, reason: "canceled"` when the dialog was closed.
-#[tauri::command]
-async fn backup_pick_restore_file(app: AppHandle) -> serde_json::Value {
-    let filter = "Backup Musecore\0*.musecorebackup\0Semua file\0*\0\0";
-    let Some(path) = pick_file_async(&app, "Pulihkan dari backup Musecore", filter, "", false).await else {
-        return serde_json::json!({ "ok": false, "reason": "canceled" });
-    };
-    let read_path = path.clone();
-    let inspected = tokio::task::spawn_blocking(move || -> Result<backup::BackupFileInfo, String> {
-        let meta = std::fs::metadata(&read_path)
-            .map_err(|err| format!("gagal membaca file: {err}"))?;
-        if meta.len() > backup::MAX_BACKUP_FILE_BYTES {
-            return Err("File backup terlalu besar.".into());
-        }
-        let bytes = std::fs::read(&read_path)
-            .map_err(|err| format!("gagal membaca file: {err}"))?;
-        backup::inspect_file(&bytes)
-    })
-    .await;
-    let info = match inspected {
-        Ok(Ok(info)) => info,
-        Ok(Err(err)) => return serde_json::json!({ "ok": false, "reason": err }),
-        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("gagal membaca file: {err}") }),
-    };
-    let file_name = std::path::Path::new(&path)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
-    serde_json::json!({
-        "ok": true,
-        "path": path,
-        "fileName": file_name,
-        "createdAt": info.created_at,
-        "version": info.version,
-    })
-}
-
-/// Reads + decrypts the backup file picked earlier, then writes it into the
-/// data dir (saving an undo snapshot first) and reloads every store in place.
-#[tauri::command]
-async fn backup_restore(app: AppHandle, path: String, password: String) -> serde_json::Value {
-    if !path.to_ascii_lowercase().ends_with(&format!(".{}", backup::EXTENSION)) {
-        return serde_json::json!({ "ok": false, "reason": "File ini bukan backup MuseRoom." });
-    }
-    let data_dir = match app_data_dir(&app) {
-        Ok(dir) => dir,
-        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
-    };
-    let read_path = path.clone();
-    let decrypted = tokio::task::spawn_blocking(move || -> Result<backup::BackupPayload, String> {
-        let meta = std::fs::metadata(&read_path)
-            .map_err(|err| format!("gagal membaca file: {err}"))?;
-        if meta.len() > backup::MAX_BACKUP_FILE_BYTES {
-            return Err("File backup terlalu besar.".into());
-        }
-        let bytes = std::fs::read(&read_path)
-            .map_err(|err| format!("gagal membaca file: {err}"))?;
-        backup::decrypt_backup(&password, &bytes)
-    })
-    .await;
-    let payload = match decrypted {
-        Ok(Ok(payload)) => payload,
-        Ok(Err(err)) => return serde_json::json!({ "ok": false, "reason": err }),
-        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("gagal membaca file: {err}") }),
-    };
-    // Stop running tunnels/views before touching the data files: an active
-    // monitor or tunnel would otherwise write its old state back over the
-    // restored files.
-    stop_for_restore(&app).await;
-    let write_dir = data_dir.clone();
-    let written = tokio::task::spawn_blocking(move || -> Result<backup::BackupSummary, String> {
-        backup::snapshot_undo(&write_dir)?;
-        backup::write_payload(&write_dir, &payload)
-    })
-    .await;
-    let summary = match written {
-        Ok(Ok(summary)) => summary,
-        Ok(Err(err)) => return serde_json::json!({ "ok": false, "reason": err }),
-        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("restore gagal: {err}") }),
-    };
-    if let Err(err) = reload_after_restore(&app).await {
-        return serde_json::json!({ "ok": false, "reason": err });
-    }
-    serde_json::json!({ "ok": true, "summary": summary })
 }
 
 /// Reverts the last restore from `backup-undo/` and reloads every store.
@@ -2406,9 +2039,6 @@ async fn reload_after_restore(app: &AppHandle) -> Result<(), String> {
         *settings.0.lock().expect("settings poisoned") = SettingsStore::load(&data_dir);
     }
     let settings = app.state::<Settings>().0.lock().expect("settings poisoned").get();
-    if let Some(tabs) = app.try_state::<tabs::Tabs>() {
-        tabs.set_sidebar_width(app, !settings.sidebar_hidden);
-    }
     tray::refresh(app);
     let _ = app.emit("settings:changed", settings);
     let vps_view = app.state::<Vps>().0.lock().expect("vps store poisoned").view();
@@ -2590,7 +2220,7 @@ async fn accounts_assign_vps(
     Ok(serde_json::json!({ "ok": true, "account": live, "vps": view }))
 }
 
-/// Locks / unlocks a VPS profile in the VPS table (same rule as the pool:
+/// Locks / unlocks a VPN profile (same rule as the pool:
 /// locking needs a single holder; shared profiles must be released first).
 #[tauri::command]
 async fn vps_set_lock(app: AppHandle, id: String, lock: bool) -> Result<vps::VpsStateView, String> {
@@ -2610,72 +2240,7 @@ fn vps_clear_secret(vps: State<'_, Vps>, id: String) -> Result<vps::VpsStateView
     vps.0.lock().expect("vps store poisoned").clear_secret(&id)
 }
 
-/// Picks the SSH private key file for a profile (native open dialog).
-#[tauri::command]
-async fn vps_pick_key_file(app: AppHandle) -> Option<String> {
-    pick_file_async(
-        &app,
-        "Pilih private key SSH",
-        "Private key\0id_*;*.pem;*.key;*\0Semua file\0*\0\0",
-        "",
-        false,
-    )
-    .await
-}
-
-/// Picks a `.txt` / `.conf` VLESS or VMess link file and saves (or updates)
-/// the profile directly in Rust so the secret never crosses IPC to the UI.
-#[tauri::command]
-async fn vps_import_link_file(
-    app: AppHandle,
-    vps: State<'_, Vps>,
-    mode: vps::VpsMode,
-    id: Option<String>,
-    name: Option<String>,
-    negara: Option<String>,
-    local_port: Option<u16>,
-) -> Result<Option<vps::VpsStateView>, String> {
-    if !mode.is_xray() {
-        return Err("mode ini bukan VLESS/VMess".into());
-    }
-    let title = format!("Pilih file tautan {}", mode.label());
-    let Some(path) = pick_file_async(
-        &app,
-        &title,
-        "File teks (*.txt;*.conf)\0*.txt;*.conf\0Semua file\0*\0\0",
-        "",
-        false,
-    )
-    .await
-    else {
-        return Ok(None);
-    };
-    let meta = std::fs::metadata(&path).map_err(|e| format!("gagal membaca file: {e}"))?;
-    if meta.len() > xray::MAX_LINK_LEN as u64 {
-        return Err("file konfigurasi terlalu besar".into());
-    }
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("gagal membaca file: {e}"))?;
-    let id_before = id.clone().filter(|s| !s.trim().is_empty());
-    let input = vps::VpsInput {
-        id: id_before.clone(),
-        name: name.unwrap_or_default(),
-        mode,
-        local_port: local_port.unwrap_or(0),
-        negara: negara.unwrap_or_default(),
-        ..vps::VpsInput::default()
-    };
-    let view = vps
-        .0
-        .lock()
-        .expect("vps store poisoned")
-        .save_profile(&input, Some(&text))?;
-    if let Some(id) = id_before {
-        timezone::apply_accounts_for_vps(&app, &id);
-    }
-    Ok(Some(view))
-}
-
-/// Connects the selected profile (or the given `id`). Returns the new status.
+/// Sambungkan profil VPN WireGuard (dipilih atau terpilih).
 #[tauri::command]
 async fn vps_connect(app: AppHandle, id: Option<String>) -> Result<tunnel::TunnelStatus, String> {
     let (profile, secret) = {
@@ -2694,22 +2259,22 @@ async fn vps_connect(app: AppHandle, id: Option<String>) -> Result<tunnel::Tunne
             None => store.selected_profile().cloned(),
         };
         let Some(profile) = profile else {
-            return Err("pilih profil VPS terlebih dahulu".into());
+            return Err("pilih profil VPN terlebih dahulu".into());
         };
         let secret = store.secret(&profile.id);
         (profile, secret)
     };
     let status = tunnel::connect_manual(&app, &profile, secret).await;
     if status.state == tunnel::State::Error {
-        return Err(status.error.clone().unwrap_or_else(|| "koneksi VPS gagal".into()));
+        return Err(status.error.clone().unwrap_or_else(|| "koneksi VPN gagal".into()));
     }
     Ok(status)
 }
 
-/// "Tes koneksi" from the VPS form: tries the SSH tunnel with the typed
-/// host/user/password (password from the form, else the stored secret of the
-/// edited profile) on a throwaway profile, so the stored profile is never
-/// modified by a failed test.
+/// "Tes koneksi" dari form VPN: coba .conf yang diketik (atau .conf
+/// tersimpan profil yang diedit) pada profil buangan, lalu buktikan
+/// koneksi keluar sungguhan lewat tunnel (port wireproxy terbuka sebelum
+/// handshake WireGuard selesai, jadi port saja tidak cukup).
 #[tauri::command]
 async fn vps_test_connect_draft(
     app: AppHandle,
@@ -2717,21 +2282,15 @@ async fn vps_test_connect_draft(
     profile: vps::VpsInput,
     secret: Option<String>,
 ) -> Result<tunnel::TunnelStatus, String> {
-    if profile.mode != vps::VpsMode::Ssh && !profile.mode.is_xray() {
-        return Err("mode ini tidak memakai tunnel SSH/Xray".into());
-    }
     let stored = profile.id.as_deref().and_then(|id| {
         let store = vps.0.lock().ok()?;
         store.secret(id)
     });
-    let pass = secret.filter(|s| !s.is_empty()).or(stored);
-    let temp = vps::test_profile(&profile, pass.as_deref())?;
-    let status = tunnel::connect_manual(&app, &temp, pass).await;
-    // Xray binds its local SOCKS port before dialing the remote VLESS/VMess
-    // server, so verify an actual outbound TCP connection through the tunnel
-    // before tearing the temporary runner down.
-    let mut xray_err: Option<String> = None;
-    if profile.mode.is_xray() && status.state == tunnel::State::Online {
+    let conf = secret.filter(|s| !s.trim().is_empty()).or(stored);
+    let temp = vps::test_profile(&profile, conf.as_deref())?;
+    let status = tunnel::connect_manual(&app, &temp, conf).await;
+    let mut verify_err: Option<String> = None;
+    if status.state == tunnel::State::Online {
         if let Some(port) = status.port {
             let upstream = proxy::Upstream {
                 kind: proxy::Kind::Socks5,
@@ -2748,27 +2307,24 @@ async fn vps_test_connect_draft(
             {
                 Ok(Ok(_)) => {}
                 Ok(Err(e)) => {
-                    xray_err = Some(format!("koneksi lewat {} gagal: {e}", profile.mode.label()));
+                    verify_err = Some(format!("koneksi lewat VPN gagal: {e}"));
                 }
                 Err(_) => {
-                    xray_err = Some(format!("server {} tidak menjawab (timeout)", profile.mode.label()));
+                    verify_err =
+                        Some("server VPN tidak menjawab (timeout). Periksa .conf dan jaringan.".into());
                 }
             }
         }
     }
     tunnel::disconnect_profile(&app, &temp.id).await;
     app.state::<tunnel::Tunnel>().0.remove(&temp.id);
-    tunnel::cleanup_askpass(&app, &temp.id);
-    if let Some(err) = xray_err {
+    if let Some(err) = verify_err {
         return Err(err);
     }
     if status.state == tunnel::State::Online {
         Ok(status)
     } else {
-        Err(status
-            .error
-            .clone()
-            .unwrap_or_else(|| "koneksi VPS gagal".into()))
+        Err(status.error.clone().unwrap_or_else(|| "koneksi VPN gagal".into()))
     }
 }
 
@@ -2795,42 +2351,13 @@ fn vps_status(app: AppHandle, id: Option<String>, vps: State<'_, Vps>) -> tunnel
     }
 }
 
-/// Live statuses of every VPS profile (for the VPS table / per-account chips).
+/// Live statuses of every VPN profile.
 #[tauri::command]
 fn vps_statuses(app: AppHandle) -> Vec<tunnel::TunnelStatus> {
     app.state::<tunnel::Tunnel>().0.statuses()
 }
 
 /// Reads the exit IP + country through the active tunnel port.
-/// Impor Webshare (fitur #2): API key dipakai sekali untuk mengambil daftar
-/// proxy + kredensial dari Webshare, lalu disimpan sebagai profil VPS mode
-/// SOCKS5 (password disegel DPAPI). API key tidak pernah disimpan/di-emit.
-#[tauri::command]
-async fn vps_import_webshare(
-    app: AppHandle,
-    api_key: String,
-    country: Option<String>,
-) -> Result<vps::VpsStateView, String> {
-    let existing_names: Vec<String> = {
-        let state = app.state::<Vps>();
-        let store = state.0.lock().expect("vps store poisoned");
-        store.view().profiles.into_iter().map(|p| p.name).collect()
-    };
-    let country = country.unwrap_or_default();
-    let imported = tokio::task::spawn_blocking(move || {
-        webshare::fetch_profile(&api_key, &country, &existing_names)
-    })
-    .await
-    .map_err(|e| format!("impor Webshare gagal: {e}"))??;
-    let state = app.state::<Vps>();
-    let view = state
-        .0
-        .lock()
-        .expect("vps store poisoned")
-        .save_profile(&imported.input, Some(&imported.secret))?;
-    Ok(view)
-}
-
 #[tauri::command]
 async fn vps_test_exit_ip(app: AppHandle, id: Option<String>, vps: State<'_, Vps>) -> Result<tunnel::ExitIpResult, String> {
     let tunnel = app.state::<tunnel::Tunnel>();
@@ -2843,7 +2370,7 @@ async fn vps_test_exit_ip(app: AppHandle, id: Option<String>, vps: State<'_, Vps
                 .unwrap_or_default()
         }
     };
-    let port = status.socks_port().ok_or_else(|| "tunnel VPS belum tersambung".to_string())?;
+    let port = status.socks_port().ok_or_else(|| "tunnel VPN belum tersambung".to_string())?;
     let result = tunnel::test_exit_ip(port).await;
     // "Tes IP keluar" also fills the profile country that drives the default
     // "world time" timezone of the accounts routed through it.
@@ -2862,10 +2389,9 @@ async fn vps_test_exit_ip(app: AppHandle, id: Option<String>, vps: State<'_, Vps
     Ok(result)
 }
 
-/// "Tes IP keluar" from the VPS form before/without a running tunnel: probes a
-/// SOCKS5/HTTP profile directly using the values typed in the form (password
-/// from the form, else the stored secret of the edited profile). SSH profiles
-/// still need their tunnel online (the UI saves + connects first).
+/// "Tes IP keluar" dari form VPN: jalankan tunnel buangan dari .conf
+/// yang diketik/tersimpan, baca IP keluar lewat port lokalnya, lalu
+/// matikan lagi. Negara terdeteksi dicatat ke profil tersimpan.
 #[tauri::command]
 async fn vps_test_exit_ip_draft(
     app: AppHandle,
@@ -2873,162 +2399,25 @@ async fn vps_test_exit_ip_draft(
     profile: vps::VpsInput,
     secret: Option<String>,
 ) -> Result<tunnel::ExitIpResult, String> {
-    if profile.mode == vps::VpsMode::Ssh {
-        return Err("mode SSH: sambungkan tunnel dulu untuk membaca IP keluar".into());
-    }
-    if profile.mode.is_xray() {
-        let stored = profile.id.as_deref().and_then(|id| {
-            let store = vps.0.lock().ok()?;
-            store.secret(id)
-        });
-        let pass = secret.filter(|s| !s.is_empty()).or(stored);
-        let temp = vps::test_profile(&profile, pass.as_deref())?;
-        let status = tunnel::connect_manual(&app, &temp, pass).await;
-        let result = if let Some(port) = status.socks_port() {
-            let local_socks = proxy::Upstream {
-                kind: proxy::Kind::Socks5,
-                host: "127.0.0.1".into(),
-                port,
-                username: None,
-                password: None,
-            };
-            match tokio::time::timeout(
-                std::time::Duration::from_secs(8),
-                local_socks.connect("ipinfo.io", 80),
-            )
-            .await
-            {
-                Ok(Ok(_)) => {
-                    // Inbound SOCKS Xray menjawab sukses sebelum server remote
-                    // menerima; gagal di sini hampir selalu berarti kredensial
-                    // tautan ditolak server.
-                    let mut res = tunnel::test_exit_ip(port).await;
-                    if !res.ok {
-                        let fields = if profile.mode == vps::VpsMode::Vless {
-                            "UUID, publicKey (pbk), shortId (sid), atau SNI"
-                        } else {
-                            "UUID, alterId, atau security/cipher"
-                        };
-                        res.error = Some(format!(
-                            "server {} menolak koneksi: kemungkinan {fields} di tautan tidak cocok dengan config server",
-                            profile.mode.label()
-                        ));
-                    }
-                    res
-                }
-                Ok(Err(e)) => tunnel::ExitIpResult {
-                    ok: false,
-                    ip: None,
-                    country: None,
-                    error: Some(format!("koneksi lewat {} gagal: {e}", profile.mode.label())),
-                },
-                Err(_) => tunnel::ExitIpResult {
-                    ok: false,
-                    ip: None,
-                    country: None,
-                    error: Some(format!("server {} tidak menjawab (timeout)", profile.mode.label())),
-                },
-            }
-        } else {
-            tunnel::ExitIpResult {
-                ok: false,
-                ip: None,
-                country: None,
-                error: Some(
-                    status
-                        .error
-                        .unwrap_or_else(|| format!("koneksi {} gagal", profile.mode.label())),
-                ),
-            }
-        };
-        tunnel::disconnect_profile(&app, &temp.id).await;
-        app.state::<tunnel::Tunnel>().0.remove(&temp.id);
-        if result.ok {
-            if let (Some(id), Some(country)) = (
-                profile.id.as_deref().filter(|id| !id.is_empty()),
-                result.country.as_deref(),
-            ) {
-                let updated = {
-                    let mut store = vps.0.lock().expect("vps store poisoned");
-                    store.set_detected_country(id, country)
-                };
-                if let Ok(Some(view)) = updated {
-                    let _ = app.emit("vps:state-changed", &view);
-                    timezone::apply_accounts_for_vps(&app, id);
-                }
-            }
-        }
-        return Ok(result);
-    }
-    let host = profile.host.trim().to_string();
-    if host.is_empty() || profile.port == 0 {
-        return Err("host dan port wajib diisi".into());
-    }
     let stored = profile.id.as_deref().and_then(|id| {
         let store = vps.0.lock().ok()?;
         store.secret(id)
     });
-    let pass = secret.filter(|s| !s.is_empty()).or(stored);
-    let kind = match profile.mode {
-        vps::VpsMode::Socks => proxy::Kind::Socks5,
-        _ => proxy::Kind::Http,
-    };
-    let upstream = proxy::Upstream {
-        kind,
-        host,
-        port: profile.port,
-        username: (!profile.user.trim().is_empty()).then(|| profile.user.trim().to_string()),
-        password: pass,
-    };
-    // Quick reachability + auth check first: a wrong password or an
-    // unreachable host fails fast with a clear message instead of waiting for
-    // every lookup service to time out.
-    let quick = std::time::Duration::from_secs(8);
-    match tokio::time::timeout(quick, upstream.connect("ipinfo.io", 80)).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(e)) => {
-            return Ok(tunnel::ExitIpResult {
-                ok: false,
-                ip: None,
-                country: None,
-                error: Some(format!("koneksi ke proxy gagal: {e}")),
-            });
-        }
-        Err(_) => {
-            return Ok(tunnel::ExitIpResult {
-                ok: false,
-                ip: None,
-                country: None,
-                error: Some("proxy tidak menjawab (timeout)".into()),
-            });
-        }
-    }
-    // Bounded lookup so a proxy that accepts connections but never answers
-    // still reports a failure in reasonable time.
-    let info = match tokio::time::timeout(
-        std::time::Duration::from_secs(25),
-        proxies::exit_info_through(&upstream, true),
-    )
-    .await
-    {
-        Ok(info) => info,
-        Err(_) => None,
-    };
-    let result = match info {
-        Some(info) => tunnel::ExitIpResult {
-            ok: true,
-            ip: Some(info.ip),
-            country: info.country,
-            error: None,
-        },
-        None => tunnel::ExitIpResult {
+    let conf = secret.filter(|s| !s.trim().is_empty()).or(stored);
+    let temp = vps::test_profile(&profile, conf.as_deref())?;
+    let status = tunnel::connect_manual(&app, &temp, conf).await;
+    let result = if let Some(port) = status.socks_port() {
+        tunnel::test_exit_ip(port).await
+    } else {
+        tunnel::ExitIpResult {
             ok: false,
             ip: None,
             country: None,
-            error: Some("tidak bisa membaca IP keluar lewat proxy ini".into()),
-        },
+            error: Some(status.error.unwrap_or_else(|| "koneksi VPN gagal".into())),
+        }
     };
-    // A saved profile also records the detected country (default timezone).
+    tunnel::disconnect_profile(&app, &temp.id).await;
+    app.state::<tunnel::Tunnel>().0.remove(&temp.id);
     if result.ok {
         if let (Some(id), Some(country)) = (
             profile.id.as_deref().filter(|id| !id.is_empty()),
@@ -3047,27 +2436,6 @@ async fn vps_test_exit_ip_draft(
     Ok(result)
 }
 
-/// Answers a pending SSH host-key prompt (`accept` = Masuk / Percaya).
-/// A rejection stops that profile's tunnel (the profile is not trusted).
-#[tauri::command]
-fn vps_answer_hostkey(app: AppHandle, accept: bool, profile_id: Option<String>) -> Result<(), String> {
-    tunnel::answer_hostkey(&app, profile_id.as_deref(), accept)
-}
-
-#[tauri::command]
-fn vps_pending_hostkey(app: AppHandle) -> Option<tunnel::HostkeyPrompt> {
-    tunnel::pending_prompts(&app).into_iter().next()
-}
-
-#[tauri::command]
-fn vps_pending_hostkeys(app: AppHandle) -> Vec<tunnel::HostkeyPrompt> {
-    tunnel::pending_prompts(&app)
-}
-
-// ---------------------------------------------------------------------------
-// Settings, app
-// ---------------------------------------------------------------------------
-
 #[tauri::command]
 fn settings_get(settings: State<'_, Settings>) -> AppSettings {
     settings.0.lock().expect("settings poisoned").get()
@@ -3082,11 +2450,6 @@ fn settings_set(app: AppHandle, patch: SettingsPatch) -> Result<AppSettings, Str
         .expect("settings poisoned")
         .update(patch)
         .map_err(|e| e.to_string())?;
-    // Mirror Electron: sidebarHidden change triggers setSidebarVisible before
-    // the renderer hears about the settings.
-    if let Some(tabs) = app.try_state::<tabs::Tabs>() {
-        tabs.set_sidebar_width(&app, !next.sidebar_hidden);
-    }
     tray::refresh(&app);
     let _ = app.emit("settings:changed", next.clone());
     Ok(next)
@@ -3094,7 +2457,10 @@ fn settings_set(app: AppHandle, patch: SettingsPatch) -> Result<AppSettings, Str
 
 #[cfg(windows)]
 const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-const AUTOSTART_NAME: &str = "Musecore";
+const AUTOSTART_NAME: &str = "MuseRoom";
+/// Nama Run lama sebelum 1.2.0; dibersihkan saat autostart diatur.
+#[cfg(windows)]
+const AUTOSTART_NAME_LAMA: &str = "Musecore";
 
 /// Quotes the exe path for the `Run` registry value.
 fn autostart_command(exe: &std::path::Path) -> String {
@@ -3171,9 +2537,12 @@ fn autostart_set(enabled: bool) -> Result<bool, String> {
             if !ok {
                 return Err("gagal mengaktifkan autostart".into());
             }
+            // Entri Run lama tidak boleh ikut menyalakan binary lama.
+            let _ = reg_run(&["delete", AUTOSTART_KEY, "/v", AUTOSTART_NAME_LAMA, "/f"]);
         } else {
             // Missing value already means off.
             let _ = reg_run(&["delete", AUTOSTART_KEY, "/v", AUTOSTART_NAME, "/f"]);
+            let _ = reg_run(&["delete", AUTOSTART_KEY, "/v", AUTOSTART_NAME_LAMA, "/f"]);
         }
         Ok(autostart_get())
     }
@@ -3216,11 +2585,6 @@ fn sweep_orphan_profiles(data_dir: &std::path::Path, keep: &[String]) {
 }
 
 fn main() {
-    // `ssh.exe` runs us as its askpass helper (OpenSSH passes the prompt as
-    // the first argument, no flag); answer on stdout and exit without the GUI.
-    if tunnel::is_askpass_invocation() {
-        std::process::exit(tunnel::run_ssh_askpass());
-    }
     tauri::Builder::default()
         // Must be registered first: launching the app again (e.g. desktop
         // shortcut while it is hidden in the tray) focuses the running
@@ -3243,7 +2607,6 @@ fn main() {
             accounts_open_windows,
             accounts_open_ids,
             accounts_monitored,
-            skill_send::skill_prefill,
             usage_refresh,
             quota_meter,
             quota_meter_set,
@@ -3263,8 +2626,6 @@ fn main() {
             accounts_assign_vps,
             accounts_open_window,
             proxies_list,
-            proxies_add,
-            proxies_import,
             proxies_update,
             proxies_remove,
             proxies_reorder,
@@ -3272,13 +2633,6 @@ fn main() {
             proxies_probe_all,
             proxies_probe_cancel,
             proxies_probe_status,
-            proxies_export_json,
-            proxies_import_json,
-            skills_export_json,
-            skills_import_json,
-            backup_create,
-            backup_pick_restore_file,
-            backup_restore,
             backup_undo,
             backup_undo_status,
             backup_create_mrbak,
@@ -3292,20 +2646,14 @@ fn main() {
             vps_set_required,
             vps_set_auto_connect,
             vps_clear_secret,
-            vps_pick_key_file,
-            vps_import_link_file,
             vps_connect,
-    vps_test_connect_draft,
+            vps_test_connect_draft,
             vps_disconnect,
             vps_status,
             vps_statuses,
             vps_set_lock,
-            vps_import_webshare,
             vps_test_exit_ip,
             vps_test_exit_ip_draft,
-            vps_answer_hostkey,
-            vps_pending_hostkey,
-            vps_pending_hostkeys,
             settings_get,
             settings_set,
             autostart_get,
@@ -3334,7 +2682,12 @@ fn main() {
         ])
         .setup(move |app| {
             let data_dir = app.path().app_data_dir()?;
-            println!("[musecore] data dir: {}", data_dir.display());
+            println!("[museroom] data dir: {}", data_dir.display());
+            // Identifier baru id.museroom.app: salin data lama sekali
+            // jalan (folder lama utuh), lalu serap simpanan VPN impor
+            // lama menjadi profil WireGuard nyata.
+            migrate::migrate_legacy_data(&data_dir);
+            backup::absorb_imported_vpns(&data_dir);
             meter::init(&data_dir);
             quota_groups::init(&data_dir);
             // The main window exists from the config and can load (and fire
@@ -3348,9 +2701,8 @@ fn main() {
             let _ = proxies_store.retain_accounts(&live_ids);
             let settings_store = SettingsStore::load(&data_dir);
             let mut vps_store = vps::VpsStore::load(&data_dir);
-            // Prune VPS bindings/locks pointing at accounts that no longer exist.
+            // Prune VPN bindings/locks pointing at accounts that no longer exist.
             let _ = vps_store.retain_accounts(&live_ids);
-            let sidebar_visible = !settings_store.get().sidebar_hidden;
             
             app.manage(Accounts(Mutex::new(accounts_store)));
             app.manage(Proxies(Mutex::new(proxies_store)));
@@ -3363,7 +2715,6 @@ fn main() {
             // `tabs.rs` looks the state up as `Tabs` (`try_state::<Tabs>`), the
             // same type must be registered here, not the wrapper struct.
             let tabs_state = tabs::Tabs::new();
-            tabs_state.set_sidebar_width(app.handle(), sidebar_visible);
             app.manage(tabs_state);
 
             let sessions = data_dir.join("sessions");
@@ -3376,7 +2727,7 @@ fn main() {
             // initial load was queued, which served a stale cached index.html
             // in the app's default WebView2 profile.
             if let Some(main) = app.get_webview_window("main") {
-                println!("[musecore] main window: {}", main.url()?);
+                println!("[museroom] main window: {}", main.url()?);
             }
             // Background monitor: hidden tabs for logged-in accounts not open.
             if let Some(monitor) = app.try_state::<monitor::Monitor>() {
@@ -3387,7 +2738,7 @@ fn main() {
                 });
             }
             tray::init(app.handle());
-            // Auto-connect VPS on startup (when "Sambungkan otomatis" is on),
+            // Auto-connect VPN on startup (when "Sambungkan otomatis" is on),
             // stopping hidden monitor views first so profile folders are free.
             {
                 let handle = app.handle().clone();
@@ -3454,5 +2805,5 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("failed to start Musecore");
+        .expect("failed to start MuseRoom");
 }

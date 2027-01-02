@@ -1,10 +1,7 @@
 /**
- * `window.muse` for the Tauri build.
- *
- * The React UI was written against the Electron preload API; this module keeps
- * that surface and implements it with Tauri commands/events, so the components
- * did not need rewriting. Pieces the Rust core does not have yet (auto-update)
- * are stubbed and say so honestly instead of pretending to work.
+ * `window.muse` untuk MuseRoom desktop (Tauri): permukaan API UI yang
+ * diimplementasikan dengan command/event Rust. Auto-update mati;
+ * cek update hanya membaca rilis GitHub.
  */
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
@@ -18,9 +15,6 @@ import type {
   ChangeProxyResult,
   ConnectResult,
   ProxyEntryView,
-  ProxyExportResult,
-  ProxyImportResult,
-  ProxyJsonImportResult,
   ProxyPatch,
   ProxyProbeStatus,
   BackupPickResult,
@@ -33,7 +27,6 @@ import type {
   TimezonesResult,
   UpdateStatus,
   VpsExitIpResult,
-  VpsHostkeyPrompt,
   VpsInput,
   VpsState,
   VpsTunnelStatus
@@ -119,7 +112,7 @@ const api = {
   showAccount: (id: string): Promise<void> => invoke('accounts_show', { id }),
   onLinkOpenedExternal: (cb: (host: string) => void): (() => void) => on('link:opened-external', cb),
   onLinkOpenFailed: (cb: (host: string) => void): (() => void) => on('link:open-failed', cb),
-  /** Standalone Muse window (header "open window", sidebar ⧉). */
+  /** Standalone Muse window. */
   openInWindow: (id: string): Promise<void> => invoke('accounts_open_window', { id }),
   /** Account ids with at least one standalone Muse window open. */
   openAccountIds: (): Promise<string[]> => invoke<string[]>('accounts_open_ids'),
@@ -179,6 +172,12 @@ const api = {
     invoke<QuotaGroup[]>('quota_group_add', { name, apiKey }),
   quotaGroupRefresh: (id: string, force: boolean): Promise<QuotaGroup[]> =>
     invoke<QuotaGroup[]>('quota_group_refresh', { id, force }),
+  quotaGroupRename: (id: string, name: string): Promise<QuotaGroup[]> =>
+    invoke<QuotaGroup[]>('quota_group_rename', { id, name }),
+  quotaGroupRemove: (id: string): Promise<QuotaGroup[]> =>
+    invoke<QuotaGroup[]>('quota_group_remove', { id }),
+  quotaGroupRekey: (id: string, apiKey: string): Promise<QuotaGroup[]> =>
+    invoke<QuotaGroup[]>('quota_group_rekey', { id, apiKey }),
 
   // ---- Backup & restore ---------------------------------------------------
   /** Batalkan restore terakhir (kembalikan salinan undo). */
@@ -196,12 +195,12 @@ const api = {
   checkUpdate: (): Promise<{ ok: boolean; current: string; latest?: string | null; url?: string; updateAvailable?: boolean; reason?: string }> =>
     invoke('check_update'),
 
-  // ---- VPS / SSH tunnel ---------------------------------------------------
-  /** Whole VPS state (profiles without secrets + settings). */
+  // ---- VPN WireGuard ------------------------------------------------------
+  /** Whole VPN state (profiles without .conf + settings). */
   getVps: (): Promise<VpsState> => invoke<VpsState>('vps_list'),
   /**
-   * Creates (no `id`) or updates a profile. A non-empty `secret` replaces the
-   * stored password; omitting it keeps the stored one.
+   * Creates (no `id`) or updates a profile. `secret` adalah isi .conf
+   * WireGuard utuh; kosong saat edit = .conf lama dipertahankan.
    */
   saveVps: (profile: VpsInput, secret?: string): Promise<VpsState> =>
     invoke<VpsState>('vps_save', { profile, secret: secret || null }),
@@ -212,33 +211,11 @@ const api = {
   setVpsAutoConnect: (enabled: boolean): Promise<VpsState> =>
     invoke<VpsState>('vps_set_auto_connect', { enabled }),
   clearVpsSecret: (id: string): Promise<VpsState> => invoke<VpsState>('vps_clear_secret', { id }),
-  /** Native file dialog: path of the picked SSH private key, or null when canceled. */
-  pickVpsKeyFile: (): Promise<string | null> => invoke<string | null>('vps_pick_key_file'),
-  /** Native file dialog: imports a `.txt`/`.conf` VLESS/VMess link directly in Rust (`null` when canceled). */
-  importVpsLinkFile: (
-    mode: 'vless' | 'vmess',
-    opts?: { id?: string | null; name?: string; negara?: string; localPort?: number }
-  ): Promise<VpsState | null> =>
-    invoke<VpsState | null>('vps_import_link_file', {
-      mode,
-      id: opts?.id ?? null,
-      name: opts?.name ?? null,
-      negara: opts?.negara ?? null,
-      localPort: opts?.localPort ?? null
-    }),
   /** Connects the (selected or given) profile; error message when it fails. */
   connectVps: (id?: string): Promise<VpsTunnelStatus> =>
     invoke<VpsTunnelStatus>('vps_connect', { id: id ?? null }),
-  /**
-   * Impor Webshare (fitur #2): API key dipakai sekali untuk mengambil proxy
-   * pertama (+ kode negara opsional) lalu disimpan sebagai profil SOCKS5.
-   * Mengembalikan state VPS terbaru; API key tidak pernah disimpan.
-   */
-  importVpsWebshare: (apiKey: string, country?: string): Promise<VpsState> =>
-    invoke<VpsState>('vps_import_webshare', { apiKey, country: country || null }),
   disconnectVps: (id?: string): Promise<void> =>
     invoke('vps_disconnect', { id: id ?? null }),
-  /** Disconnects one profile's tunnel (all when omitted). */
   disconnectVpsProfile: (id: string): Promise<void> => invoke('vps_disconnect', { id }),
   getVpsStatus: (id?: string): Promise<VpsTunnelStatus> =>
     invoke<VpsTunnelStatus>('vps_status', { id: id ?? null }),
@@ -246,10 +223,10 @@ const api = {
   getVpsStatuses: (): Promise<VpsTunnelStatus[]> => invoke<VpsTunnelStatus[]>('vps_statuses'),
   testVpsExitIp: (id?: string): Promise<VpsExitIpResult> =>
     invoke<VpsExitIpResult>('vps_test_exit_ip', { id: id ?? null }),
-  /** Tries an SSH tunnel with the form values on a throwaway profile (no save). */
+  /** Coba .conf form pada tunnel buangan (tanpa simpan). */
   testVpsConnectDraft: (profile: VpsInput, secret?: string): Promise<VpsTunnelStatus> =>
     invoke<VpsTunnelStatus>('vps_test_connect_draft', { profile, secret: secret || null }),
-  /** Probe a SOCKS/HTTP profile straight from the form values (no tunnel yet). */
+  /** Baca IP keluar lewat tunnel buangan dari .conf form. */
   testVpsExitIpDraft: (profile: VpsInput, secret?: string): Promise<VpsExitIpResult> =>
     invoke<VpsExitIpResult>('vps_test_exit_ip_draft', { profile, secret: secret || null }),
   /** Locks/unlocks a VPS profile like a pool entry; returns the new VPS state. */
@@ -258,20 +235,11 @@ const api = {
   /** Assigns a VPS profile to an account (or clears it with null). */
   assignAccountVps: (id: string, vpsId: string | null, lock: boolean): Promise<AssignVpsResult> =>
     invoke<AssignVpsResult>('accounts_assign_vps', { id, vpsId, lock }),
-  answerVpsHostkey: (accept: boolean, profileId?: string): Promise<void> =>
-    invoke('vps_answer_hostkey', { accept, profileId: profileId ?? null }),
-  getPendingVpsHostkey: (): Promise<VpsHostkeyPrompt | null> =>
-    invoke<VpsHostkeyPrompt | null>('vps_pending_hostkey'),
-  getPendingVpsHostkeys: (): Promise<VpsHostkeyPrompt[]> =>
-    invoke<VpsHostkeyPrompt[]>('vps_pending_hostkeys'),
   onVpsStatus: (cb: (status: VpsTunnelStatus) => void): (() => void) =>
     on<VpsTunnelStatus>('vps:status-changed', cb),
   /** VPS profiles changed outside a command (exit country auto-detected). */
   onVpsState: (cb: (state: VpsState) => void): (() => void) =>
     on<VpsState>('vps:state-changed', cb),
-  onVpsHostkeyPrompt: (cb: (prompt: VpsHostkeyPrompt | null) => void): (() => void) =>
-    on<VpsHostkeyPrompt | null>('vps:hostkey-prompt', cb),
-
   // ---- Tabs / split view --------------------------------------------------
   listTabs: (): Promise<TabsSnapshot> => invoke<TabsSnapshot>('tabs_list'),
   /** Opens (or focuses) the account's tab. */
@@ -315,7 +283,7 @@ const api = {
    * Back, forward, reload, home and the muse.ai ⇄ meta.ai switch run inside the
    * tab's own WebView2 (its session history, its login). The tab follows its
    * view: the strip/header says which tab, the strip order says which is the
-   * content slot while split is off.
+   * content panel while split is off.
    */
   navigateTab: (id: string, action: NavAction): Promise<void> => navigateTab(id, action),
   /**
@@ -336,7 +304,7 @@ const api = {
     on<Account>('accounts:changed', cb),
   onListChanged: (cb: (accounts: Account[]) => void): (() => void) =>
     on<Account[]>('accounts:list-changed', cb),
-  /** Sidebar reloads the list itself; kept so the App wiring stays as it was. */
+  /** Muat ulang daftar akun. */
   refreshAccounts: (): Promise<Account[]> => invoke<Account[]>('accounts_list'),
 
   // ---- Updates (OFF) ------------------------------------------------------

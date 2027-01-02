@@ -34,13 +34,6 @@ pub async fn start_labeled(
     start_on_labeled(upstream, shutdown, 0, label).await
 }
 
-/// Starts the relay on `127.0.0.1:<port>` (`0` = pick a free port) and returns
-/// the bound port. Used by the VPS proxy modes (SOCKS5/HTTP) with a fixed
-/// local port when the profile asks for one.
-pub async fn start_on(upstream: Upstream, shutdown: watch::Receiver<bool>, port: u16) -> io::Result<u16> {
-    start_on_labeled(upstream, shutdown, port, "relay").await
-}
-
 pub async fn start_on_labeled(
     upstream: Upstream,
     shutdown: watch::Receiver<bool>,

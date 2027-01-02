@@ -924,7 +924,7 @@ impl ProxyStore {
             })
             .collect();
         ExportFile {
-            app: "musecore".into(),
+            app: "museroom".into(),
             kind: "proxy-pool".into(),
             versi: 1,
             dibuat: now_iso(),
@@ -1487,7 +1487,7 @@ async fn read_lookup(upstream: Option<&Upstream>, host: &str, path: &str) -> Res
             .map_err(|e| format!("koneksi langsung gagal: {e}"))?,
     };
     let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: musecore-probe\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: museroom-probe\r\n\r\n"
     );
     stream.write_all(req.as_bytes()).await.map_err(|e| format!("proxy menutup koneksi: {e}"))?;
     let mut raw = Vec::new();
@@ -1579,7 +1579,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("musecore-pool-{name}"));
+        let dir = std::env::temp_dir().join(format!("museroom-pool-{name}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -1716,9 +1716,11 @@ mod tests {
         };
         fs::write(dir.join("pool.json"), serde_json::to_string_pretty(&vec![entry]).unwrap()).unwrap();
         let store = ProxyStore::load(&dir);
-        let saved = fs::read_to_string(dir.join("pool.json")).unwrap();
         #[cfg(windows)]
-        assert!(saved.contains("enc:"), "plain entry must be re-sealed on load: {saved}");
+        {
+            let saved = fs::read_to_string(dir.join("pool.json")).unwrap();
+            assert!(saved.contains("enc:"), "plain entry must be re-sealed on load: {saved}");
+        }
         assert_eq!(store.upstream("lama-1").unwrap().password.as_deref(), Some("rahasia"));
     }
 
@@ -1763,7 +1765,10 @@ mod tests {
             let entry = store.add(input("7.7.7.7", 1080)).unwrap().unwrap();
             assert_eq!(store.upstream(&entry.id).unwrap().password.as_deref(), Some("rahasia"));
             let saved = fs::read_to_string(dir.join("pool.json")).unwrap();
+            #[cfg(windows)]
             assert!(saved.contains("enc:"), "pool.json stores the sealed value");
+            #[cfg(not(windows))]
+            assert!(!saved.contains("rahasia"), "pool.json never stores plain text");
         }
         let store = ProxyStore::load(&dir);
         let id = store.list_view()[0].id.clone();
@@ -1986,7 +1991,7 @@ mod tests {
         let a = store.add(input("1.1.1.1", 1080)).unwrap().unwrap();
         store.assign(&a.id, "akun-1", true).unwrap();
         let file = store.export_json();
-        assert_eq!(file.app, "musecore");
+        assert_eq!(file.app, "museroom");
         assert_eq!(file.kind, "proxy-pool");
         assert_eq!(file.versi, 1);
         assert_eq!(file.proxies.len(), 1);

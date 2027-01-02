@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn base64_roundtrip() {
-        for sample in [&b""[..], b"a", b"rahasia", b"musecore-vps-secret"] {
+        for sample in [&b""[..], b"a", b"rahasia", b"museroom-vpn-secret"] {
             assert_eq!(b64_decode(&b64_encode(sample)).as_deref(), Some(sample));
         }
         assert_eq!(b64_decode("bukan base64!"), None);

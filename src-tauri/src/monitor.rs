@@ -310,7 +310,7 @@ impl Monitor {
             let args = match windows.view_args(&app_for_args, &account_id, upstream).await {
                 Ok(args) => args,
                 Err(err) => {
-                    eprintln!("[musecore] monitor relay: {err}");
+                    eprintln!("[museroom] monitor relay: {err}");
                     monitor.remove_entry(&account_id);
                     return;
                 }

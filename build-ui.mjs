@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const ui = resolve(import.meta.dirname, 'ui')
-const entryDir = mkdtempSync(join(tmpdir(), 'musecore-ui-'))
+const entryDir = mkdtempSync(join(tmpdir(), 'museroom-ui-'))
 
 writeFileSync(
   join(entryDir, 'index.html'),

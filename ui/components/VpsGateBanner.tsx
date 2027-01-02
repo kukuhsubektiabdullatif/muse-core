@@ -14,9 +14,9 @@ type Props = {
 }
 
 /**
- * "Wajib lewat VPS": shown over the content area while the tunnel is not
+ * "Wajib lewat VPN": shown over the content area while the tunnel is not
  * online. No Muse view loads in this state; the button connects the selected
- * profile (Tahap 4 adds the VPS screen it also links to).
+ * profile (the VPN dialog links to it too).
  */
 export function VpsGateBanner({ profileName, connecting, error, noProfile, onConnect, onClose }: Props): JSX.Element {
   const { t } = useI18n()

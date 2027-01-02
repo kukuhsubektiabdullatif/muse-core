@@ -1,11 +1,12 @@
-//! VPS profiles — the global optional route above the per-account proxy pool.
+//! Profil VPN WireGuard — jalur global opsional di atas proxy per akun.
 //!
 //! Persisted in `vps.json` (atomic write like `accounts.json`/`pool.json`):
-//! profiles plus the selected profile, "required" (block Muse until the tunnel
-//! is online) and "autoConnect" (keep the tunnel alive in the background).
-//! Secrets (SSH/proxy passwords) are sealed through `secrets.rs` (DPAPI,
-//! `enc:<base64>`) and never leave the core: the UI only sees `hasSecret`.
-//! SSH private keys are stored as a file path, not copied.
+//! profiles plus the selected profile, "required" (block Muse until the
+//! tunnel is online) and "autoConnect" (keep the tunnel alive in the
+//! background). Satu-satunya mode adalah WireGuard: isi .conf Proton
+//! utuh disegel DPAPI (`enc:<base64>`, lihat `secrets.rs`) dan tidak
+//! pernah keluar ke UI (UI hanya melihat `hasSecret` + endpoint).
+//! Profil lama non-WireGuard dari versi sebelum 1.2.0 dibuang saat muat.
 
 use crate::secrets::{seal, unseal};
 use serde::{Deserialize, Serialize};
@@ -13,75 +14,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const MAX_NAME: usize = 60;
-const MAX_HOST: usize = 255;
-const MAX_USER: usize = 64;
-const MAX_KEY_PATH: usize = 1024;
-const MAX_SECRET: usize = 512;
+const MAX_SECRET: usize = crate::wireguard::MAX_CONF_LEN;
 
-/// Connection mode, same ids as Gemuse.
+/// Mode profil VPN. Hanya WireGuard; nilai lama lain terbaca sebagai
+/// `Legacy` lalu dibuang saat muat (tidak pernah ditawarkan lagi).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VpsMode {
-    /// SSH tunnel via `ssh.exe -D 127.0.0.1:<local>` (default, port 22).
-    Ssh,
-    /// Direct SOCKS5 proxy (port 1080).
-    Socks,
-    /// Direct HTTP proxy (port 8080).
-    Http,
-    /// VLESS tunnel via `xray.exe` (port 443).
-    Vless,
-    /// VMess tunnel via `xray.exe` (port 443).
-    Vmess,
+    Wireguard,
+    #[serde(other)]
+    Legacy,
 }
 
 impl Default for VpsMode {
     fn default() -> Self {
-        VpsMode::Ssh
-    }
-}
-
-impl VpsMode {
-    /// Default server port when the mode is chosen (Gemuse: 22/1080/8080/443).
-    #[allow(dead_code)]
-    pub fn default_port(self) -> u16 {
-        match self {
-            VpsMode::Ssh => 22,
-            VpsMode::Socks => 1080,
-            VpsMode::Http => 8080,
-            VpsMode::Vless | VpsMode::Vmess => 443,
-        }
-    }
-
-    pub fn is_xray(self) -> bool {
-        matches!(self, VpsMode::Vless | VpsMode::Vmess)
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            VpsMode::Ssh => "SSH",
-            VpsMode::Socks => "SOCKS5",
-            VpsMode::Http => "HTTP",
-            VpsMode::Vless => "VLESS",
-            VpsMode::Vmess => "VMess",
-        }
-    }
-}
-
-/// SSH authentication (only meaningful for `VpsMode::Ssh`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum VpsAuth {
-    /// Password via `SSH_ASKPASS`.
-    Password,
-    /// Private key file (`-i <keyPath>`).
-    Key,
-    /// `ssh-agent` (no key or password).
-    Agent,
-}
-
-impl Default for VpsAuth {
-    fn default() -> Self {
-        VpsAuth::Password
+        VpsMode::Wireguard
     }
 }
 
@@ -92,12 +39,10 @@ pub struct VpsProfile {
     pub id: String,
     pub name: String,
     pub mode: VpsMode,
+    /// Endpoint host dari .conf (tampilan saja; .conf tersegel yang dipakai).
     pub host: String,
+    /// Endpoint port dari .conf.
     pub port: u16,
-    pub user: String,
-    pub auth: VpsAuth,
-    /// Path to the SSH private key file (not copied).
-    pub key_path: String,
     /// Local SOCKS port; `0` = pick a free port automatically.
     pub local_port: u16,
     /// `enc:<base64>` (DPAPI) or legacy `plain:<base64>`.
@@ -123,12 +68,9 @@ impl Default for VpsProfile {
         Self {
             id: String::new(),
             name: String::new(),
-            mode: VpsMode::Ssh,
+            mode: VpsMode::Wireguard,
             host: String::new(),
-            port: 22,
-            user: String::new(),
-            auth: VpsAuth::Password,
-            key_path: String::new(),
+            port: 51820,
             local_port: 0,
             secret_enc: None,
             lock_at: None,
@@ -150,9 +92,6 @@ pub struct VpsProfileView {
     pub mode: VpsMode,
     pub host: String,
     pub port: u16,
-    pub user: String,
-    pub auth: VpsAuth,
-    pub key_path: String,
     pub local_port: u16,
     /// A secret is stored (the value itself never leaves the core).
     pub has_secret: bool,
@@ -196,13 +135,8 @@ pub struct VpsInput {
     pub id: Option<String>,
     pub name: String,
     pub mode: VpsMode,
-    pub host: String,
-    pub port: u16,
-    pub user: String,
-    pub auth: VpsAuth,
-    pub key_path: String,
     pub local_port: u16,
-    /// ISO country of the VPS exit (2 letters, empty = unknown). Only used as
+    /// ISO country of the VPN exit (2 letters, empty = unknown). Only used as
     /// the default timezone for accounts routed through this profile.
     #[serde(default)]
     pub negara: String,
@@ -211,168 +145,61 @@ pub struct VpsInput {
 /// Validates and normalizes a profile form. Returns the cleaned values.
 struct CleanInput {
     name: String,
-    mode: VpsMode,
     host: String,
     port: u16,
-    user: String,
-    auth: VpsAuth,
-    key_path: String,
     local_port: u16,
     negara: String,
-}
-
-fn validate(input: &VpsInput) -> Result<CleanInput, String> {
-    let name = input.name.trim().to_string();
-    let name_len = name.chars().count();
-    if name_len == 0 || name_len > MAX_NAME {
-        return Err(format!("nama profil harus 1-{MAX_NAME} karakter"));
-    }
-
-    let host = input.host.trim().to_lowercase();
-    if host.is_empty() {
-        return Err("host wajib diisi".into());
-    }
-    if host.chars().count() > MAX_HOST || !valid_host(&host) {
-        return Err("host tidak valid".into());
-    }
-
-    if input.port == 0 {
-        return Err("port harus 1-65535".into());
-    }
-
-    let user = input.user.trim().to_string();
-    if input.mode == VpsMode::Ssh && user.is_empty() {
-        return Err("username SSH wajib diisi".into());
-    }
-    if user.chars().count() > MAX_USER {
-        return Err(format!("username maksimal {MAX_USER} karakter"));
-    }
-    // Fork security patch: a username starting with '-' or containing '='
-    // can be smuggled into ssh as an option (e.g. -oProxyCommand=...).
-    if !user.is_empty()
-        && (user.starts_with('-')
-            || !user
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
-    {
-        return Err("username hanya boleh huruf, angka, titik, garis bawah, dan strip, tidak diawali strip".into());
-    }
-
-    let key_path = input.key_path.trim().to_string();
-    if input.mode == VpsMode::Ssh && input.auth == VpsAuth::Key {
-        if key_path.is_empty() {
-            return Err("file private key wajib dipilih".into());
-        }
-        if key_path.chars().count() > MAX_KEY_PATH {
-            return Err("path private key terlalu panjang".into());
-        }
-        if !Path::new(&key_path).is_file() {
-            return Err("file private key tidak ditemukan".into());
-        }
-    }
-
-    let negara = input.negara.trim().to_uppercase();
-    if !negara.is_empty() && (negara.len() != 2 || !negara.chars().all(|c| c.is_ascii_alphabetic())) {
-        return Err("kode negara harus 2 huruf (mis. SG) atau kosong".into());
-    }
-
-    Ok(CleanInput {
-        name,
-        mode: input.mode,
-        host,
-        port: input.port,
-        user,
-        auth: input.auth,
-        key_path,
-        local_port: input.local_port,
-        negara,
-    })
 }
 
 fn validate_country(raw: &str) -> Result<String, String> {
     let negara = raw.trim().to_uppercase();
     if !negara.is_empty() && (negara.len() != 2 || !negara.chars().all(|c| c.is_ascii_alphabetic())) {
-        return Err("kode negara harus 2 huruf (mis. SG) atau kosong".into());
+        return Err("kode negara harus 2 huruf (mis. JP) atau kosong".into());
     }
     Ok(negara)
 }
 
-fn validate_xray(input: &VpsInput, parsed: &crate::xray::ParsedLink) -> Result<CleanInput, String> {
-    // Fork security patch: bundled xray.exe has no verified origin/hash, so
-    // VLESS/VMess modes are disabled in this fork until that is proven.
-    let _ = (input, parsed);
-    return Err("mode VLESS/VMess dinonaktifkan di fork ini: xray.exe belum terverifikasi asal dan hash-nya".into());
-    #[allow(unreachable_code)]
-    let typed = input.name.trim();
-    let name = if !typed.is_empty() {
-        typed.to_string()
-    } else if !parsed.name.is_empty() {
-        parsed.name.clone()
-    } else {
-        input.mode.label().to_string()
-    };
+/// Nama + negara dari form, endpoint dari .conf yang divalidasi.
+fn validate(input: &VpsInput, conf: &str) -> Result<CleanInput, String> {
+    let name = input.name.trim().to_string();
     let name_len = name.chars().count();
     if name_len == 0 || name_len > MAX_NAME {
         return Err(format!("nama profil harus 1-{MAX_NAME} karakter"));
     }
-    let negara = validate_country(&input.negara)?;
+    let info = crate::wireguard::parse_conf(conf).ok_or_else(|| {
+        "Berkas ini tidak terbaca sebagai konfigurasi WireGuard (.conf Proton).".to_string()
+    })?;
+    let (host, port) = crate::wireguard::endpoint_host_port(&info.endpoint);
     Ok(CleanInput {
         name,
-        mode: input.mode,
-        host: parsed.display_host.clone(),
-        port: parsed.port,
-        user: String::new(),
-        auth: VpsAuth::Password,
-        key_path: String::new(),
+        host,
+        port,
         local_port: input.local_port,
-        negara,
+        negara: validate_country(&input.negara)?,
     })
 }
 
-/// Builds an ephemeral profile for "Tes koneksi" without saving anything.
-/// Validated with the same rules as `save_profile`; the id is throwaway so the
-/// test tunnel never touches a real profile or its bindings.
+/// Builds an ephemeral profile for a connection test without saving
+/// anything. The id is throwaway so the test tunnel never touches a
+/// real profile or its bindings.
 pub fn test_profile(input: &VpsInput, secret: Option<&str>) -> Result<VpsProfile, String> {
-    if input.mode.is_xray() {
-        let parsed = crate::xray::parse_link(input.mode, secret.unwrap_or(""))?;
-        let clean = validate_xray(input, &parsed)?;
-        return Ok(VpsProfile {
-            id: format!("__test__{}", crate::accounts::new_id()),
-            name: clean.name,
-            mode: clean.mode,
-            host: clean.host,
-            port: clean.port,
-            local_port: 0,
-            ..VpsProfile::default()
-        });
-    }
+    let conf = secret.map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| {
+        "Tempel atau pilih file .conf WireGuard dulu.".to_string()
+    })?;
     let mut input = input.clone();
     if input.name.trim().is_empty() {
         input.name = "Tes koneksi".into();
     }
-    let clean = validate(&input)?;
+    let clean = validate(&input, conf)?;
     Ok(VpsProfile {
         id: format!("__test__{}", crate::accounts::new_id()),
         name: clean.name,
-        mode: clean.mode,
+        mode: VpsMode::Wireguard,
         host: clean.host,
         port: clean.port,
-        user: clean.user,
-        auth: clean.auth,
-        key_path: clean.key_path,
         local_port: 0,
         ..VpsProfile::default()
     })
-}
-
-fn valid_host(host: &str) -> bool {
-    let plain = !host.is_empty()
-        && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
-    let bracketed = host.starts_with('[')
-        && host.ends_with(']')
-        && host.len() > 2
-        && host[1..host.len() - 1].chars().all(|c| c.is_ascii_hexdigit() || c == ':');
-    plain || bracketed
 }
 
 fn view(profile: &VpsProfile) -> VpsProfileView {
@@ -382,9 +209,6 @@ fn view(profile: &VpsProfile) -> VpsProfileView {
         mode: profile.mode,
         host: profile.host.clone(),
         port: profile.port,
-        user: profile.user.clone(),
-        auth: profile.auth,
-        key_path: profile.key_path.clone(),
         local_port: profile.local_port,
         has_secret: profile.secret_enc.is_some(),
         lock_at: profile.lock_at.clone(),
@@ -416,7 +240,8 @@ impl VpsStore {
         // edited or partially written file), and duplicate ids.
         let mut seen: Vec<String> = Vec::new();
         state.profiles.retain(|p| {
-            if p.id.is_empty() || seen.contains(&p.id) {
+            // Profil lama non-WireGuard (sebelum 1.2.0) tidak dipertahankan.
+            if p.mode != VpsMode::Wireguard || p.id.is_empty() || seen.contains(&p.id) {
                 return false;
             }
             seen.push(p.id.clone());
@@ -531,15 +356,15 @@ impl VpsStore {
     /// specific profile id so the active tunnel matches the selection.
     pub fn select_id(&mut self, id: &str) -> Result<(), String> {
         if self.get(id).is_none() {
-            return Err("profil VPS tidak ditemukan".into());
+            return Err("profil VPN tidak ditemukan".into());
         }
         self.state.selected = Some(id.to_string());
         self.save().map_err(|e| e.to_string())
     }
 
-    /// Creates (no/unknown id) or updates a profile. `secret`: `None` or an
-    /// empty string keeps the stored secret; a non-empty value seals the new
-    /// password/link (use `clear_secret` to drop it).
+    /// Creates (no/unknown id) or updates a profile. `secret` adalah isi
+    /// .conf WireGuard utuh: kosong saat edit = .conf lama dipertahankan,
+    /// terisi = divalidasi lalu disegel DPAPI menggantikan yang lama.
     pub fn save_profile(&mut self, input: &VpsInput, secret: Option<&str>) -> Result<VpsStateView, String> {
         let existing = input
             .id
@@ -550,48 +375,38 @@ impl VpsStore {
                 let index = self.state.profiles.iter().position(|p| p.id == id);
                 (id.to_string(), index)
             });
-
-        let (clean, sealed) = if input.mode.is_xray() {
-            let typed = secret.map(str::trim).filter(|s| !s.is_empty());
-            match typed {
-                Some(raw) => {
-                    let parsed = crate::xray::parse_link(input.mode, raw)?;
-                    let clean = validate_xray(input, &parsed)?;
-                    (clean, seal(&parsed.raw))
-                }
-                None => {
-                    let stored = existing
-                        .as_ref()
-                        .and_then(|(_, idx)| *idx)
-                        .and_then(|i| self.state.profiles[i].secret_enc.as_deref())
-                        .and_then(unseal)
-                        .ok_or_else(|| format!("tautan {} wajib diisi", input.mode.label()))?;
-                    let parsed = crate::xray::parse_link(input.mode, &stored)?;
-                    let clean = validate_xray(input, &parsed)?;
-                    (clean, None)
-                }
+        if let Some((_, None)) = &existing {
+            return Err("profil VPN tidak ditemukan".into());
+        }
+        let typed = secret.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(conf) = typed {
+            if conf.len() > MAX_SECRET {
+                return Err("isi .conf terlalu panjang".into());
             }
+        }
+        let conf = match typed {
+            Some(conf) => conf.to_string(),
+            None => existing
+                .as_ref()
+                .and_then(|(_, idx)| *idx)
+                .and_then(|i| self.state.profiles[i].secret_enc.as_deref())
+                .and_then(unseal)
+                .ok_or_else(|| "Tempel atau pilih file .conf WireGuard dulu.".to_string())?,
+        };
+        let clean = validate(input, &conf)?;
+        let sealed = if typed.is_some() {
+            Some(seal(&conf).ok_or_else(|| "gagal menyegel .conf di PC ini".to_string())?)
         } else {
-            let clean = validate(input)?;
-            if let Some(secret) = secret {
-                if secret.chars().count() > MAX_SECRET {
-                    return Err("password terlalu panjang".into());
-                }
-            }
-            let sealed = secret.filter(|s| !s.is_empty()).and_then(seal);
-            (clean, sealed)
+            None
         };
 
         match existing {
             Some((id, Some(index))) => {
                 let profile = &mut self.state.profiles[index];
                 profile.name = clean.name;
-                profile.mode = clean.mode;
+                profile.mode = VpsMode::Wireguard;
                 profile.host = clean.host;
                 profile.port = clean.port;
-                profile.user = clean.user;
-                profile.auth = clean.auth;
-                profile.key_path = clean.key_path;
                 profile.local_port = clean.local_port;
                 // A country the user actually changed becomes manual; leaving
                 // the (auto-filled) value as it is keeps it auto.
@@ -604,26 +419,20 @@ impl VpsStore {
                 }
                 self.state.selected = Some(id);
             }
-            Some((_, None)) => return Err("profil VPS tidak ditemukan".into()),
+            Some((_, None)) => unreachable!("sudah ditolak di atas"),
             None => {
                 let id = crate::accounts::new_id();
                 self.state.profiles.push(VpsProfile {
                     id: id.clone(),
                     name: clean.name,
-                    mode: clean.mode,
+                    mode: VpsMode::Wireguard,
                     host: clean.host,
                     port: clean.port,
-                    user: clean.user,
-                    auth: clean.auth,
-                    key_path: clean.key_path,
                     local_port: clean.local_port,
                     negara: clean.negara,
                     secret_enc: sealed,
                     ..VpsProfile::default()
                 });
-                // The profile just saved becomes the selected one (the VPS
-                // screen has no separate "select" step: connect/auto-connect
-                // and the required-gate banner follow the last saved profile).
                 self.state.selected = Some(id);
             }
         }
@@ -636,11 +445,11 @@ impl VpsStore {
     /// (same rule as the proxy pool: release it from the account first).
     pub fn delete(&mut self, id: &str) -> Result<VpsStateView, String> {
         let Some(index) = self.state.profiles.iter().position(|p| p.id == id) else {
-            return Err("profil VPS tidak ditemukan".into());
+            return Err("profil VPN tidak ditemukan".into());
         };
         let profile = &self.state.profiles[index];
         if profile.lock_at.is_some() || profile.dipakai.is_some() || !profile.dipakai_oleh.is_empty() {
-            return Err("Profil VPS masih dipakai atau dikunci akun. Lepas dulu dari akunnya.".into());
+            return Err("Profil VPN masih dipakai atau dikunci akun. Lepas dulu dari akunnya.".into());
         }
         self.state.profiles.remove(index);
         if self.state.selected.as_deref() == Some(id) {
@@ -668,7 +477,7 @@ impl VpsStore {
             .profiles
             .iter()
             .position(|p| p.id == profile_id)
-            .ok_or_else(|| "profil VPS tidak ditemukan".to_string())?;
+            .ok_or_else(|| "profil VPN tidak ditemukan".to_string())?;
         let profile = &mut self.state.profiles[index];
         if let Some(locked) = profile.lock_at.as_deref() {
             if locked != account_id {
@@ -703,12 +512,12 @@ impl VpsStore {
             .profiles
             .iter_mut()
             .find(|p| p.id == id)
-            .ok_or_else(|| "profil VPS tidak ditemukan".to_string())?;
+            .ok_or_else(|| "profil VPN tidak ditemukan".to_string())?;
         if lock {
             if profile.lock_at.is_none() {
                 if profile.dipakai_oleh.len() > 1 {
                     return Err(
-                        "VPS ini dipakai lebih dari satu akun. Lepas dari akun lain dulu untuk mengunci."
+                        "VPN ini dipakai lebih dari satu akun. Lepas dari akun lain dulu untuk mengunci."
                             .into(),
                     );
                 }
@@ -716,7 +525,7 @@ impl VpsStore {
                     .dipakai
                     .clone()
                     .or_else(|| profile.dipakai_oleh.first().cloned())
-                    .ok_or_else(|| "VPS belum dipakai akun, tidak bisa dikunci.".to_string())?;
+                    .ok_or_else(|| "VPN belum dipakai akun, tidak bisa dikunci.".to_string())?;
                 profile.lock_at = Some(holder);
                 profile.lock_waktu = Some(crate::proxies::now_iso());
             }
@@ -803,7 +612,7 @@ impl VpsStore {
         match id.map(str::trim).filter(|id| !id.is_empty()) {
             Some(id) => {
                 if self.get(id).is_none() {
-                    return Err("profil VPS tidak ditemukan".into());
+                    return Err("profil VPN tidak ditemukan".into());
                 }
                 self.state.selected = Some(id.to_string());
             }
@@ -832,7 +641,7 @@ impl VpsStore {
             .profiles
             .iter_mut()
             .find(|p| p.id == id)
-            .ok_or_else(|| "profil VPS tidak ditemukan".to_string())?;
+            .ok_or_else(|| "profil VPN tidak ditemukan".to_string())?;
         profile.secret_enc = None;
         self.save().map_err(|e| e.to_string())?;
         Ok(self.view())
@@ -854,23 +663,20 @@ impl VpsStore {
 mod tests {
     use super::*;
 
+    const CONF: &str = crate::wireguard::tests::DUMMY_CONF;
+
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("musecore-vps-{name}"));
+        let dir = std::env::temp_dir().join(format!("museroom-vpn-{name}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
     }
 
-    fn ssh_input(name: &str) -> VpsInput {
+    fn wg_input(name: &str) -> VpsInput {
         VpsInput {
             id: None,
             name: name.into(),
-            mode: VpsMode::Ssh,
-            host: "203.0.113.10".into(),
-            port: 22,
-            user: "root".into(),
-            auth: VpsAuth::Password,
-            key_path: String::new(),
+            mode: VpsMode::Wireguard,
             local_port: 0,
             negara: String::new(),
         }
@@ -880,12 +686,15 @@ mod tests {
     fn save_load_roundtrip_and_settings_persist() {
         let dir = temp_dir("roundtrip");
         let mut store = VpsStore::load(&dir);
-        let state = store.save_profile(&ssh_input("VPS Tokyo"), Some("s3cret")).unwrap();
+        let state = store.save_profile(&wg_input("VPN Jepang"), Some(CONF)).unwrap();
         assert_eq!(state.profiles.len(), 1);
         let id = state.profiles[0].id.clone();
         assert_eq!(state.selected.as_deref(), Some(id.as_str()));
         assert!(state.profiles[0].has_secret);
-        assert_eq!(store.secret(&id).as_deref(), Some("s3cret"));
+        // Endpoint tampilan diambil dari .conf.
+        assert_eq!(state.profiles[0].host, "jp-free-01.protonvpn.net");
+        assert_eq!(state.profiles[0].port, 51820);
+        assert_eq!(store.secret(&id).as_deref(), Some(CONF.trim()));
 
         store.set_required(true).unwrap();
         store.set_auto_connect(true).unwrap();
@@ -894,50 +703,46 @@ mod tests {
         let reloaded = VpsStore::load(&dir);
         let view = reloaded.view();
         assert_eq!(view.profiles.len(), 1);
-        assert_eq!(view.profiles[0].name, "VPS Tokyo");
+        assert_eq!(view.profiles[0].name, "VPN Jepang");
         assert_eq!(view.selected.as_deref(), Some(id.as_str()));
         assert!(view.required);
         assert!(view.auto_connect);
-        assert_eq!(reloaded.secret(&id).as_deref(), Some("s3cret"));
+        assert_eq!(reloaded.secret(&id).as_deref(), Some(CONF.trim()));
     }
 
     #[test]
-    fn secret_is_sealed_and_never_listed() {
+    fn conf_is_sealed_and_never_listed() {
         let dir = temp_dir("sealed");
         let mut store = VpsStore::load(&dir);
-        let state = store.save_profile(&ssh_input("VPS"), Some("rahasia")).unwrap();
+        let state = store.save_profile(&wg_input("VPN"), Some(CONF)).unwrap();
         let raw = fs::read_to_string(dir.join("vps.json")).unwrap();
-        assert!(!raw.contains("rahasia"), "secret must not be stored in clear: {raw}");
+        assert!(!raw.contains("PrivateKey"), "conf must not be stored in clear");
         #[cfg(windows)]
-        assert!(raw.contains("enc:"), "DPAPI seals on Windows: {raw}");
+        assert!(raw.contains("enc:"), "DPAPI seals on Windows");
         let json = serde_json::to_string(&state).unwrap();
-        assert!(!json.contains("rahasia"), "secret must not reach the renderer: {json}");
-        assert!(!json.contains("secret"), "no secret field in view: {json}");
+        assert!(!json.contains("PrivateKey"), "conf must not reach the renderer");
+        assert!(!json.contains("secretEnc"), "no sealed field in view: {json}");
     }
 
     #[test]
-    fn update_keeps_secret_until_replaced_or_cleared() {
+    fn update_keeps_conf_until_replaced_or_cleared() {
         let dir = temp_dir("update-secret");
         let mut store = VpsStore::load(&dir);
-        let state = store.save_profile(&ssh_input("VPS"), Some("lama")).unwrap();
+        let state = store.save_profile(&wg_input("VPN"), Some(CONF)).unwrap();
         let id = state.profiles[0].id.clone();
 
-        // Editing without a new secret keeps the stored one.
-        let mut edit = ssh_input("VPS Baru");
+        // Edit nama tanpa .conf baru: .conf lama dipertahankan.
+        let mut edit = wg_input("VPN Baru");
         edit.id = Some(id.clone());
-        edit.port = 2222;
         store.save_profile(&edit, None).unwrap();
-        assert_eq!(store.secret(&id).as_deref(), Some("lama"));
-
-        // Empty string also keeps it.
+        assert_eq!(store.secret(&id).as_deref(), Some(CONF.trim()));
         store.save_profile(&edit, Some("")).unwrap();
-        assert_eq!(store.secret(&id).as_deref(), Some("lama"));
+        assert_eq!(store.secret(&id).as_deref(), Some(CONF.trim()));
 
-        // A new secret replaces it.
-        store.save_profile(&edit, Some("baru")).unwrap();
-        assert_eq!(store.secret(&id).as_deref(), Some("baru"));
+        // .conf rusak ditolak, yang lama tidak berubah.
+        assert!(store.save_profile(&edit, Some("bukan conf")).is_err());
+        assert_eq!(store.secret(&id).as_deref(), Some(CONF.trim()));
 
-        // Clearing drops it; hasSecret becomes false.
         let cleared = store.clear_secret(&id).unwrap();
         assert!(!cleared.profiles[0].has_secret);
         assert_eq!(store.secret(&id), None);
@@ -948,13 +753,12 @@ mod tests {
     fn delete_selected_falls_back_to_remaining_profile() {
         let dir = temp_dir("delete");
         let mut store = VpsStore::load(&dir);
-        let a = store.save_profile(&ssh_input("A"), None).unwrap().profiles[0].id.clone();
-        let b = store.save_profile(&ssh_input("B"), None).unwrap().profiles[1].id.clone();
+        let a = store.save_profile(&wg_input("A"), Some(CONF)).unwrap().profiles[0].id.clone();
+        let b = store.save_profile(&wg_input("B"), Some(CONF)).unwrap().profiles[1].id.clone();
         store.select(Some(&b)).unwrap();
         let after = store.delete(&b).unwrap();
         assert_eq!(after.profiles.len(), 1);
         assert_eq!(after.selected.as_deref(), Some(a.as_str()));
-
         let empty = store.delete(&a).unwrap();
         assert!(empty.profiles.is_empty());
         assert_eq!(empty.selected, None);
@@ -965,14 +769,12 @@ mod tests {
     fn binding_is_shared_unless_locked() {
         let dir = temp_dir("bindings");
         let mut store = VpsStore::load(&dir);
-        let id = store.save_profile(&ssh_input("Tokyo"), None).unwrap().profiles[0].id.clone();
-        // Unlocked: two accounts can share one VPS.
+        let id = store.save_profile(&wg_input("Jepang"), Some(CONF)).unwrap().profiles[0].id.clone();
         store.assign(&id, "akun-1", false).unwrap();
         store.assign(&id, "akun-2", false).unwrap();
         let view = store.view();
         assert_eq!(view.profiles[0].dipakai_oleh, vec!["akun-1", "akun-2"]);
         assert!(store.available_for(&id, "akun-3"));
-        // Lock is refused while shared; release one account first.
         assert!(store.set_lock(&id, true).is_err());
         store.release_account("akun-2");
         store.set_lock(&id, true).unwrap();
@@ -980,9 +782,7 @@ mod tests {
         assert!(!store.available_for(&id, "akun-2"));
         assert!(store.available_for(&id, "akun-1"));
         assert!(store.assign(&id, "akun-2", false).is_err());
-        // Used/locked profile cannot be deleted.
         assert!(store.delete(&id).is_err());
-        // Releasing the lock owner unlocks and frees the profile.
         store.release_account("akun-1");
         let profile = &store.view().profiles[0];
         assert_eq!(profile.lock_at, None);
@@ -995,28 +795,22 @@ mod tests {
     fn exit_country_is_detected_without_overwriting_manual() {
         let dir = temp_dir("detect-country");
         let mut store = VpsStore::load(&dir);
-        let id = store.save_profile(&ssh_input("Tokyo"), None).unwrap().profiles[0].id.clone();
-        // Empty -> filled as auto.
+        let id = store.save_profile(&wg_input("Jepang"), Some(CONF)).unwrap().profiles[0].id.clone();
         let view = store.set_detected_country(&id, "jp").unwrap().unwrap();
         let p = &view.profiles[0];
         assert_eq!((p.negara.as_str(), p.negara_otomatis), ("JP", true));
-        // Same detected value -> nothing to save.
         assert!(store.set_detected_country(&id, "JP").unwrap().is_none());
-        // A new detected value updates an auto-filled country.
         let view = store.set_detected_country(&id, "SG").unwrap().unwrap();
         assert_eq!((view.profiles[0].negara.as_str(), view.profiles[0].negara_otomatis), ("SG", true));
-        // A country typed by the user wins over detection.
-        let mut input = ssh_input("Tokyo");
+        let mut input = wg_input("Jepang");
         input.id = Some(id.clone());
         input.negara = "US".into();
         let view = store.save_profile(&input, None).unwrap();
         assert_eq!((view.profiles[0].negara.as_str(), view.profiles[0].negara_otomatis), ("US", false));
         assert!(store.set_detected_country(&id, "SG").unwrap().is_none());
         assert_eq!(store.view().profiles[0].negara, "US");
-        // Re-saving the same manual country keeps it manual.
         let view = store.save_profile(&input, None).unwrap();
         assert!(!view.profiles[0].negara_otomatis);
-        // Invalid codes are refused.
         assert!(store.set_detected_country(&id, "SGP").is_err());
         assert!(store.set_detected_country("tidak-ada", "SG").unwrap().is_none());
     }
@@ -1025,93 +819,56 @@ mod tests {
     fn validation_rules() {
         let dir = temp_dir("validation");
         let mut store = VpsStore::load(&dir);
-
-        let mut bad = ssh_input("   ");
-        assert!(store.save_profile(&bad, None).is_err(), "empty name");
-        bad = ssh_input(&"x".repeat(61));
-        assert!(store.save_profile(&bad, None).is_err(), "name too long");
-        assert!(store.save_profile(&ssh_input(&"x".repeat(60)), None).is_ok());
-
-        let mut bad = ssh_input("host");
-        bad.host = "bad host!".into();
-        assert!(store.save_profile(&bad, None).is_err(), "invalid host");
-        bad.host = "".into();
-        assert!(store.save_profile(&bad, None).is_err(), "empty host");
-        bad.host = "vps.example.com".into();
-        bad.port = 0;
-        assert!(store.save_profile(&bad, None).is_err(), "port 0");
-        bad.port = 22;
-        bad.user = "".into();
-        assert!(store.save_profile(&bad, None).is_err(), "ssh user required");
-
-        // Key auth requires an existing file, only for ssh.
-        let mut key = ssh_input("key");
-        key.auth = VpsAuth::Key;
-        key.key_path = "".into();
-        assert!(store.save_profile(&key, None).is_err(), "key path required");
-        key.key_path = dir.join("tidak-ada.key").to_string_lossy().to_string();
-        assert!(store.save_profile(&key, None).is_err(), "key file must exist");
-        let key_file = dir.join("id_ed25519");
-        fs::write(&key_file, "dummy").unwrap();
-        key.key_path = key_file.to_string_lossy().to_string();
-        assert!(store.save_profile(&key, None).is_ok());
-
-        // A proxies profile needs no SSH user nor key.
-        let mut socks = ssh_input("Socks");
-        socks.mode = VpsMode::Socks;
-        socks.host = "proxy.example.com".into();
-        socks.port = 1080;
-        socks.user = "".into();
-        socks.auth = VpsAuth::Key;
-        socks.key_path = "".into();
-        assert!(store.save_profile(&socks, None).is_ok());
-
-        let mut agent = ssh_input("Agent");
-        agent.auth = VpsAuth::Agent;
-        assert!(store.save_profile(&agent, None).is_ok());
-
-        // Country code: trimmed + upper-cased when valid, refused otherwise.
-        let mut sg = ssh_input("SG");
-        sg.negara = " sg ".into();
-        let saved = store.save_profile(&sg, None).unwrap();
-        let view = saved.profiles.iter().find(|p| p.name == "SG").unwrap();
-        assert_eq!(view.negara, "SG");
-        let mut bad_country = ssh_input("Bad");
-        bad_country.negara = "SGP".into();
-        assert!(store.save_profile(&bad_country, None).is_err());
-        bad_country.negara = "S1".into();
-        assert!(store.save_profile(&bad_country, None).is_err());
-
+        assert!(store.save_profile(&wg_input("   "), Some(CONF)).is_err(), "empty name");
+        assert!(store.save_profile(&wg_input(&"x".repeat(61)), Some(CONF)).is_err(), "name too long");
+        assert!(store.save_profile(&wg_input(&"x".repeat(60)), Some(CONF)).is_ok());
+        // Profil baru wajib .conf valid.
+        assert!(store.save_profile(&wg_input("Tanpa conf"), None).is_err());
+        assert!(store.save_profile(&wg_input("Conf rusak"), Some("halo")).is_err());
+        // Kode negara.
+        let mut jp = wg_input("JP");
+        jp.negara = " jp ".into();
+        let saved = store.save_profile(&jp, Some(CONF)).unwrap();
+        let view = saved.profiles.iter().find(|p| p.name == "JP").unwrap();
+        assert_eq!(view.negara, "JP");
+        let mut bad_country = wg_input("Bad");
+        bad_country.negara = "JPN".into();
+        assert!(store.save_profile(&bad_country, Some(CONF)).is_err());
+        bad_country.negara = "J1".into();
+        assert!(store.save_profile(&bad_country, Some(CONF)).is_err());
         // Unknown id on update is refused.
-        let mut missing = ssh_input("Missing");
+        let mut missing = wg_input("Missing");
         missing.id = Some("tidak-ada".into());
-        assert!(store.save_profile(&missing, None).is_err());
+        assert!(store.save_profile(&missing, Some(CONF)).is_err());
     }
 
     #[test]
-    fn corrupt_or_foreign_file_is_tolerated() {
+    fn corrupt_file_tolerated_and_legacy_profiles_dropped() {
         let dir = temp_dir("corrupt");
         fs::write(dir.join("vps.json"), "{ ini bukan json").unwrap();
         let mut store = VpsStore::load(&dir);
         assert!(store.view().profiles.is_empty());
         assert!(!store.view().required);
-        // Still usable, and saving replaces the broken file.
-        assert!(store.save_profile(&ssh_input("Baru"), None).is_ok());
+        assert!(store.save_profile(&wg_input("Baru"), Some(CONF)).is_ok());
         let reloaded = VpsStore::load(&dir);
         assert_eq!(reloaded.view().profiles.len(), 1);
 
-        // Missing fields and stale selection are healed.
+        // Profil lama non-WireGuard dibuang, yang WireGuard dipertahankan,
+        // pilihan basi dibersihkan.
         fs::write(
             dir.join("vps.json"),
-            r#"{"selected":"hilang","profiles":[{"id":"a","name":"Lama","host":"1.2.3.4"}]}"#,
+            r#"{"selected":"hilang","profiles":[
+                {"id":"lama","name":"Lama","mode":"ssh","host":"1.2.3.4","port":22,"user":"root"},
+                {"id":"wg","name":"Jepang","mode":"wireguard","host":"jp.example.com","port":51820}
+            ]}"#,
         )
         .unwrap();
         let healed = VpsStore::load(&dir);
         let view = healed.view();
         assert_eq!(view.profiles.len(), 1);
-        assert_eq!(view.profiles[0].mode, VpsMode::Ssh);
-        assert_eq!(view.profiles[0].port, 22);
-        assert_eq!(view.selected.as_deref(), Some("a"));
+        assert_eq!(view.profiles[0].id, "wg");
+        assert_eq!(view.profiles[0].mode, VpsMode::Wireguard);
+        assert_eq!(view.selected.as_deref(), Some("wg"));
     }
 
     #[test]
@@ -1122,7 +879,7 @@ mod tests {
             profiles: vec![VpsProfile {
                 id: "lama".into(),
                 name: "Lama".into(),
-                host: "1.2.3.4".into(),
+                host: "jp.example.com".into(),
                 secret_enc: Some(legacy),
                 ..VpsProfile::default()
             }],
@@ -1138,20 +895,4 @@ mod tests {
             assert!(raw.contains("enc:"), "plain secret must be re-sealed on load: {raw}");
         }
     }
-
-    #[test]
-    fn vless_and_vmess_profiles_are_disabled_in_this_fork() {
-        // Fork: bundled xray.exe is unverified, so saving an xray profile
-        // must fail with the explicit disabled message.
-        let dir = temp_dir("xray-profiles");
-        let mut store = VpsStore::load(&dir);
-        let vless_link = "vless://11111111-2222-3333-4444-555555555555@sg-node.example.com:8443?type=ws&security=tls&path=%2Fws#SG%20Fast";
-        let input = VpsInput {
-            mode: VpsMode::Vless,
-            ..VpsInput::default()
-        };
-        let err = store.save_profile(&input, Some(vless_link)).unwrap_err();
-        assert!(err.contains("dinonaktifkan"), "unexpected error: {err}");
-    }
-
 }

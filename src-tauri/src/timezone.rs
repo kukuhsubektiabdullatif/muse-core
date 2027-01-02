@@ -8,7 +8,7 @@
 //! after every page load) through the DevTools protocol
 //! `Emulation.setTimezoneOverride`.
 //!
-//! The country -> timezone table mirrors Gemuse's `geo.ts` (most populated
+//! The country -> timezone table tabel negara -> zona waktu (most populated
 //! area of the country), extended with a few extra territories.
 
 use serde::Serialize;
@@ -27,7 +27,7 @@ pub struct TimezoneOption {
     pub default_for_country: bool,
 }
 
-/// Country -> (IANA id, city label). Mirrors Gemuse `geo.ts`.
+/// Country -> (IANA id, city label). 
 fn table() -> &'static [(&'static str, &'static str, &'static str)] {
     &[
         // Southeast Asia
@@ -376,7 +376,7 @@ pub fn apply_to_view(view: &tauri::Webview, tz: Option<&str>, locale: Option<&st
                 let params = ::windows::core::HSTRING::from(params);
                 let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, _json| {
                     if hr.is_err() {
-                        eprintln!("[musecore] timezone override gagal: {hr:?}");
+                        eprintln!("[museroom] timezone override gagal: {hr:?}");
                     }
                     Ok(())
                 }));
@@ -397,7 +397,7 @@ pub fn apply_to_view(view: &tauri::Webview, tz: Option<&str>, locale: Option<&st
                     CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
                         move |hr, _json| {
                             if hr.is_err() {
-                                eprintln!("[musecore] locale override gagal: {hr:?}");
+                                eprintln!("[museroom] locale override gagal: {hr:?}");
                             }
                             Ok(())
                         },
@@ -410,11 +410,11 @@ pub fn apply_to_view(view: &tauri::Webview, tz: Option<&str>, locale: Option<&st
                 Ok(())
             })();
             if let Err(err) = result {
-                eprintln!("[musecore] timezone view: {err}");
+                eprintln!("[museroom] timezone view: {err}");
             }
         });
         if let Err(err) = sent {
-            eprintln!("[musecore] timezone view: {err}");
+            eprintln!("[museroom] timezone view: {err}");
         }
     }
     #[cfg(not(windows))]

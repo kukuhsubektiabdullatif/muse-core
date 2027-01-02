@@ -9,7 +9,6 @@ import type {
   TimezoneOption,
   TimezonesResult,
   ViewVpsRoute,
-  VpsHostkeyPrompt,
   VpsState,
   VpsTunnelStatus
 } from './types'
@@ -22,6 +21,7 @@ import {
   ChatHead,
   DetailDialog,
   HomeDashboard,
+  ProxyDetailDialog,
   RenameDialog,
   SpeedDialog,
   TzDialog,
@@ -38,7 +38,6 @@ import { SettingsModal } from './components/SettingsModal'
 import { BackupModal } from './components/BackupModal'
 import { GuideModal } from './components/GuideModal'
 import { VpsGateBanner } from './components/VpsGateBanner'
-import { HostkeyModal } from './components/HostkeyModal'
 import { RouteCheckModal } from './components/RouteCheckModal'
 import { fileToJpegDataUrl } from './avatar'
 import { setQuotaGroups, useQuotaGroups } from './quotaGroups'
@@ -48,21 +47,21 @@ import { getDict } from './i18n'
 
 type DeleteState = { id: string; label: string } | null
 type DialogState =
-  | { kind: 'addAccount' | 'addProxy' | 'addVpn' | 'guide' | 'settings' | 'backup' | 'about' }
+  | { kind: 'addAccount' | 'addProxy' | 'addVpn' | 'proxyDetail' | 'guide' | 'settings' | 'backup' | 'about' }
   | { kind: 'rename' | 'tz' | 'avatar' | 'detail' | 'speed'; accountId: string }
   | null
 
 const DEFAULT_SETTINGS: AppSettings = {
   notificationsEnabled: true,
   theme: 'dark',
-  sidebarHidden: true,
+  chromeHidden: true,
   language: 'id'
 }
 
 const EMPTY_SNAPSHOT: TabsSnapshot = { tabs: [], panels: [], split: false }
 
 /**
- * MuseRoom 1.1.0 konsep Grid kartu dashboard: beranda kartu akun tanpa panel
+ * MuseRoom konsep Grid kartu dashboard: beranda kartu akun tanpa panel
  * samping, chat berkepala sempit. View native diparkir (hideViews) setiap
  * beranda/dialog/menu chat terbuka, supaya tidak ada klik yang terasa diam.
  */
@@ -85,7 +84,6 @@ export function App(): JSX.Element {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [version, setVersion] = useState('')
   const [vps, setVps] = useState<VpsState>({ profiles: [], selected: null, required: false, autoConnect: false })
-  const [vpsHostkey, setVpsHostkey] = useState<VpsHostkeyPrompt | null>(null)
   const [vpsBusy, setVpsBusy] = useState(false)
   const [vpsError, setVpsError] = useState<string | null>(null)
   const [vpsStatuses, setVpsStatuses] = useState<Record<string, VpsTunnelStatus>>({})
@@ -185,7 +183,6 @@ export function App(): JSX.Element {
     const syncVps = (): void => {
       window.muse.getVps().then(setVps).catch(() => undefined)
       refreshVpsStatuses()
-      window.muse.getPendingVpsHostkey().then(setVpsHostkey).catch(() => undefined)
     }
     syncVps()
     const offStatus = window.muse.onVpsStatus((status) => {
@@ -203,14 +200,12 @@ export function App(): JSX.Element {
       }
       refreshTimezones()
     })
-    const offPrompt = window.muse.onVpsHostkeyPrompt((prompt) => setVpsHostkey(prompt))
     const offState = window.muse.onVpsState((state) => {
       setVps(state)
       refreshTimezones()
     })
     return () => {
       offStatus()
-      offPrompt()
       offState()
     }
   }, [refreshVpsStatuses, refreshTimezones])
@@ -280,9 +275,9 @@ export function App(): JSX.Element {
   // Tanpa ini child webview native menutupi HTML dan klik terasa diam.
   useEffect(() => {
     const modalOpen =
-      !!dialog || !!proxy || !!changeIp || !!del || !!vpsHostkey || !!routeCheck || !!activeBlockedAccount
+      !!dialog || !!proxy || !!changeIp || !!del || !!routeCheck || !!activeBlockedAccount
     window.muse.hideViews(screen === 'home' || modalOpen || menuOpen).catch(() => undefined)
-  }, [screen, dialog, proxy, changeIp, del, vpsHostkey, routeCheck, activeBlockedAccount, menuOpen])
+  }, [screen, dialog, proxy, changeIp, del, routeCheck, activeBlockedAccount, menuOpen])
 
   const flashAppNote = useCallback((text: string) => {
     setAppNote(text)
@@ -651,18 +646,6 @@ export function App(): JSX.Element {
     }
   }, [vpsBusy, activeBlockedAccount, refreshVpsStatuses])
 
-  const answerHostkey = useCallback(
-    async (accept: boolean) => {
-      try {
-        await window.muse.answerVpsHostkey(accept, vpsHostkey?.profileId)
-      } catch {
-        // Prompt mungkin sudah kedaluwarsa di ssh; event status yang bicara.
-      }
-      setVpsHostkey(null)
-    },
-    [vpsHostkey]
-  )
-
   const infoItems: MenuItem[] = [
     { kind: 'header', label: 'MuseRoom' },
     { kind: 'item', label: t.guideTitle, onClick: () => setDialog({ kind: 'guide' }) },
@@ -759,6 +742,8 @@ export function App(): JSX.Element {
             onAddAccount={() => setDialog({ kind: 'addAccount' })}
             onAddProxy={() => setDialog({ kind: 'addProxy' })}
             onAddVpn={() => setDialog({ kind: 'addVpn' })}
+            onProxyDetail={() => setDialog({ kind: 'proxyDetail' })}
+            onVpnDetail={() => setDialog({ kind: 'addVpn' })}
             onAccountAction={handleAccountAction}
           />
         ) : (
@@ -817,6 +802,17 @@ export function App(): JSX.Element {
             existingNames={groups.map((g) => g.name)}
             onClose={() => setDialog(null)}
             onSubmit={submitAddProxy}
+          />
+        ) : null}
+        {dialog?.kind === 'proxyDetail' ? (
+          <ProxyDetailDialog
+            groups={groups}
+            onClose={() => setDialog(null)}
+            onAdd={() => setDialog({ kind: 'addProxy' })}
+            onRefresh={async (id) => { setQuotaGroups(await window.muse.quotaGroupRefresh(id, true)); loadMonitoring() }}
+            onRename={async (id, name) => { setQuotaGroups(await window.muse.quotaGroupRename(id, name)) }}
+            onRemove={async (id) => { setQuotaGroups(await window.muse.quotaGroupRemove(id)); loadMonitoring() }}
+            onRekey={async (id, apiKey) => { setQuotaGroups(await window.muse.quotaGroupRekey(id, apiKey)); loadMonitoring() }}
           />
         ) : null}
         {dialog?.kind === 'addVpn' ? (
@@ -1006,10 +1002,6 @@ export function App(): JSX.Element {
               setAccounts((prev) => prev.map((a) => (a.id === acc.id ? acc : a)))
             }
           />
-        ) : null}
-
-        {vpsHostkey ? (
-          <HostkeyModal prompt={vpsHostkey} onAnswer={(accept) => void answerHostkey(accept)} />
         ) : null}
       </div>
     </I18nContext.Provider>

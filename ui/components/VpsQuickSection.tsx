@@ -2,14 +2,14 @@ import type { VpsState, VpsTunnelStatus } from '../types'
 import { useI18n } from '../I18nContext'
 
 type Props = {
-  /** Account whose VPS binding is being edited. */
+  /** Account whose VPN binding is being edited. */
   accountId: string
-  /** VPS profile currently bound to the account (`null` = none). */
+  /** VPN profile currently bound to the account (`null` = none). */
   currentVpsId: string | null
   vps: VpsState
   /** Live statuses of profiles that have a runner (`profileId -> status`). */
   statuses: Record<string, VpsTunnelStatus>
-  /** VPS route switch (top-right of the block). */
+  /** VPN route switch (top-right of the block). */
   enabled: boolean
   onEnabled: (next: boolean) => void
   /** Draft profile picked for this account (`''` = none). */
@@ -32,7 +32,7 @@ const OFF: VpsTunnelStatus = {
 }
 
 /**
- * Per-account VPS route block inside the connection / Change IP popups.
+ * Per-account VPN route block inside the connection / Change IP popups.
  *
  * Presentational: the popup owns the draft (enabled / profile / lock) and
  * applies it + connects the tunnel when the popup's Connect button is pressed.
@@ -106,19 +106,9 @@ export function VpsQuickSection({
       >
         <option value="">{t.changeVpsNone}</option>
         {options.map((p) => {
-          const mLabel =
-            p.mode === 'ssh'
-              ? t.vpsModeSsh
-              : p.mode === 'socks'
-                ? t.vpsModeSocks
-                : p.mode === 'http'
-                  ? t.vpsModeHttp
-                  : p.mode === 'vless'
-                    ? t.vpsModeVless
-                    : t.vpsModeVmess
           return (
             <option key={p.id} value={p.id}>
-              {`${p.name} - ${mLabel} - ${p.host}${p.lockAt === accountId ? ` [${t.colLock}]` : ''}`}
+              {`${p.name} - WireGuard - ${p.host}${p.lockAt === accountId ? ` [${t.colLock}]` : ''}`}
             </option>
           )
         })}

@@ -1,8 +1,8 @@
 :root {
   /* Dark theme (default) */
   --bg: #0f1115;
-  --sidebar-bg: #15181e;
-  --sidebar-border: #232832;
+  --chrome-bg: #15181e;
+  --chrome-border: #232832;
   --text: #e6e9ef;
   --text-dim: #8992a3;
   --accent: #3b82f6;
@@ -20,7 +20,7 @@
   --status-on: #36c98f;
   --status-off: #6b7280;
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
-  --sidebar-width: 76px; /* lebar dock Satu Fokus; native tabs.rs sama */
+  --chrome-width: 76px; /* lebar dock Satu Fokus; native tabs.rs sama */
   /** Must match POOL_PANEL_WIDTH in src/shared/layout.ts. */
   --pool-width: 320px;
   --toolbar-height: 40px;
@@ -31,8 +31,8 @@
 /* Light theme: same variables, light palette. Accent follows Muse blue. */
 [data-theme='light'] {
   --bg: #f4f5f8;
-  --sidebar-bg: #ffffff;
-  --sidebar-border: #e2e5ec;
+  --chrome-bg: #ffffff;
+  --chrome-border: #e2e5ec;
   --text: #1b1e25;
   --text-dim: #6b7382;
   --accent: #2563eb;
@@ -76,74 +76,6 @@ body {
   height: 100%;
 }
 
-/* Sidebar collapse: keep a narrow icon rail so the nav buttons stay
-   visible and clickable (--sidebar-width drives every offset below). */
-.app.sidebar-collapsed {
-  --sidebar-width: 0px;
-}
-.app.sidebar-collapsed .focus-rail {
-  display: none;
-}
-
-/* ---------- Sidebar ---------- */
-.sidebar {
-  width: var(--sidebar-width);
-  flex: 0 0 var(--sidebar-width);
-  transition: width 0.22s ease, flex-basis 0.22s ease;
-  background: var(--sidebar-bg);
-  border-right: 1px solid var(--sidebar-border);
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  transition: width 0.22s ease, flex-basis 0.22s ease;
-}
-
-.sidebar-header {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 10px 8px;
-  -webkit-app-region: drag;
-}
-
-/* Collapsed sidebar = icon rail: labels and counts are hidden; icons stay
-   visible and the buttons stay clickable. */
-.app.sidebar-collapsed .sidebar-header {
-  padding: 12px 0 8px;
-  justify-content: center;
-}
-.app.sidebar-collapsed .sidebar-nav {
-  overflow: visible;
-}
-.app.sidebar-collapsed .sidebar-nav .proxy-pool-btn {
-  margin: 0 8px 4px;
-  padding: 9px 0;
-  gap: 0;
-  font-size: 0;
-  justify-content: center;
-  position: relative;
-  overflow: visible;
-}
-.app.sidebar-collapsed .sidebar-nav .proxy-pool-btn svg {
-  width: 17px;
-  height: 17px;
-}
-.app.sidebar-collapsed .sidebar-version,
-.app.sidebar-collapsed .update-badge {
-  display: none;
-}
-.app.sidebar-collapsed .sidebar-nav .vps-nav-btn .vps-nav-dot {
-  position: absolute;
-  top: 6px;
-  right: 14px;
-}
-.app.sidebar-collapsed .menu-dropdown {
-  left: 100%;
-  top: 0;
-}
-
-
 /* Hamburger menu (top-left) */
 .menu {
   position: relative;
@@ -178,10 +110,10 @@ body {
   min-width: 176px;
   padding: 5px;
   background: var(--modal-bg);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 10px;
   box-shadow: var(--shadow);
-  /* Above the toolbar/panels: when the sidebar is collapsed the dropdown
+  /* Above the toolbar/panels: the dropdown
      opens over the content area and must not be covered by them. */
   z-index: 800;
 }
@@ -204,124 +136,13 @@ body {
   background: var(--hover-strong);
 }
 
-
-.sidebar-empty {
-  color: var(--text-dim);
-  font-size: 12.5px;
-  padding: 14px 6px;
-  line-height: 1.5;
-}
-
 .plus {
   font-size: 16px;
   line-height: 1;
 }
 
-/* ---------- Proxy pool button + docked panel ---------- */
-.proxy-pool-btn {
-  margin: 0 10px 10px;
-  padding: 9px 12px;
-  background: transparent;
-  color: var(--text);
-  border: 1px solid var(--sidebar-border);
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  transition: background 0.12s ease, border-color 0.12s ease;
-}
-
-.proxy-pool-btn:hover {
-  background: var(--hover);
-  border-color: var(--hover-strong);
-}
-
-/* Open panel in the sidebar nav (Akun / Skill Library / VPS / Pool proxy). */
-.proxy-pool-btn.active,
-.proxy-pool-btn.active:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-/* The docked panel shifts the native view: renderer chrome starts after it. */
-/* Panel is an overlay: it may cover the Muse view instead of shrinking it. */
-.proxy-pool-panel {
-  position: fixed;
-  /* Fills the whole content area next to the sidebar (like another tab). */
-  left: var(--sidebar-width);
-  right: 0;
-  top: var(--toolbar-height);
-  bottom: 0;
-  background: var(--bg);
-  border-left: 1px solid var(--sidebar-border);
-  /* Above the tab bar / toolbar, below headers of dialogs. */
-  z-index: 650;
-  display: flex;
-  flex-direction: column;
-  -webkit-app-region: no-drag;
-  pointer-events: auto;
-}
-
-.proxy-pool-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 12px 10px 14px;
-  border-bottom: 1px solid var(--sidebar-border);
-  -webkit-app-region: drag;
-}
-
-.proxy-pool-title {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.proxy-pool-close {
-  -webkit-app-region: no-drag;
-  border: none;
-  background: transparent;
-  color: var(--text-dim);
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  cursor: pointer;
-  font-size: 13px;
-}
-
-.proxy-pool-close:hover {
-  background: var(--hover-strong);
-  color: var(--text);
-}
-
-.proxy-pool-body {
-  padding: 14px;
-  overflow-y: auto;
-}
-
-.proxy-pool-body .modal-input {
-  margin-bottom: 12px;
-}
-
-.proxy-pool-actions {
-  justify-content: flex-end;
-  margin-bottom: 10px;
-}
-
-.proxy-pool-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  -webkit-app-region: no-drag;
-}
-
 .pool-import-toggle {
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   background: transparent;
   color: var(--text);
   border-radius: 7px;
@@ -336,14 +157,14 @@ body {
 
 .pool-import {
   padding: 12px 14px;
-  border-bottom: 1px solid var(--sidebar-border);
+  border-bottom: 1px solid var(--chrome-border);
 }
 
 .pool-import-text {
   width: 100%;
   box-sizing: border-box;
   background: var(--input-bg);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 9px;
   padding: 8px 10px;
   color: var(--text);
@@ -422,14 +243,14 @@ body {
   display: flex;
   gap: 6px;
   padding: 10px 14px;
-  border-bottom: 1px solid var(--sidebar-border);
+  border-bottom: 1px solid var(--chrome-border);
   -webkit-app-region: no-drag;
 }
 
 .pool-filters select,
 .pool-search {
   background: var(--input-bg);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 8px;
   color: var(--text);
   font-size: 12px;
@@ -490,7 +311,7 @@ body {
 .pool-table th {
   position: sticky;
   top: 0;
-  background: var(--sidebar-bg);
+  background: var(--chrome-bg);
   text-align: left;
   font-weight: 600;
   color: var(--text-dim);
@@ -498,13 +319,13 @@ body {
   text-transform: uppercase;
   letter-spacing: 0.02em;
   padding: 8px;
-  border-bottom: 1px solid var(--sidebar-border);
+  border-bottom: 1px solid var(--chrome-border);
   white-space: nowrap;
 }
 
 .pool-table td {
   padding: 7px 8px;
-  border-bottom: 1px solid var(--sidebar-border);
+  border-bottom: 1px solid var(--chrome-border);
   white-space: nowrap;
   vertical-align: top;
 }
@@ -594,7 +415,7 @@ body {
   padding: 8px 14px;
   font-size: 11.5px;
   color: var(--text-dim);
-  border-bottom: 1px solid var(--sidebar-border);
+  border-bottom: 1px solid var(--chrome-border);
 }
 
 .pool-progress-track {
@@ -624,7 +445,7 @@ body {
 }
 
 .pool-tag:hover {
-  border-color: var(--sidebar-border);
+  border-color: var(--chrome-border);
   background: var(--hover-strong);
 }
 
@@ -662,7 +483,7 @@ body {
 }
 
 .pool-lock {
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   background: transparent;
   width: 26px;
   height: 24px;
@@ -696,7 +517,7 @@ body {
 }
 
 .pool-probe-btn {
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   background: transparent;
   color: var(--text);
   width: 24px;
@@ -721,7 +542,7 @@ body {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  border: 2px solid var(--sidebar-border);
+  border: 2px solid var(--chrome-border);
   border-top-color: var(--accent);
   animation: panel-spin 0.7s linear infinite;
 }
@@ -734,7 +555,7 @@ body {
   text-align: center;
   color: var(--text-dim);
   background: var(--hover);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
 }
 
 .update-badge.ready {
@@ -746,50 +567,6 @@ body {
 
 .update-badge.ready:hover {
   filter: brightness(1.1);
-}
-
-/* ---------- Toolbar (top area above webview) ---------- */
-.toolbar {
-  position: fixed;
-  left: var(--sidebar-width);
-  top: 0;
-  right: 0;
-  /* Must paint above the proxy pool panel, which overlays the Muse view. */
-  z-index: 600;
-  height: var(--toolbar-height);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 12px;
-  background: var(--sidebar-bg);
-  border-bottom: 1px solid var(--sidebar-border);
-  -webkit-app-region: drag;
-  transition: left 0.22s ease;
-}
-
-.toolbar-sep {
-  width: 1px;
-  height: 18px;
-  background: var(--sidebar-border);
-  margin: 0 3px;
-}
-
-/* ---------- Tab bar (below the toolbar) ---------- */
-.tab-bar {
-  position: fixed;
-  left: var(--sidebar-width);
-  right: 0;
-  top: var(--toolbar-height);
-  z-index: 600;
-  height: var(--tab-height);
-  display: flex;
-  align-items: stretch;
-  gap: 6px;
-  padding: 4px 10px 0;
-  background: var(--bg);
-  border-bottom: 1px solid var(--sidebar-border);
-  -webkit-app-region: drag;
-  transition: left 0.22s ease;
 }
 
 .tab-strip {
@@ -813,7 +590,7 @@ body {
   align-self: center;
   width: 22px;
   height: 28px;
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 8px;
   background: var(--bg);
   color: inherit;
@@ -853,8 +630,8 @@ body {
 }
 
 .tab.active {
-  background: var(--sidebar-bg);
-  border-color: var(--sidebar-border);
+  background: var(--chrome-bg);
+  border-color: var(--chrome-border);
   color: var(--text);
   box-shadow: 0 -1px 0 var(--accent) inset;
 }
@@ -908,7 +685,7 @@ body {
   height: 7px;
   border-radius: 50%;
   background: var(--accent);
-  border: 1.5px solid var(--sidebar-bg);
+  border: 1.5px solid var(--chrome-bg);
   box-shadow:
     0 0 4px rgba(var(--accent-rgb), 0.9),
     0 0 8px rgba(var(--accent-rgb), 0.7);
@@ -1024,7 +801,7 @@ body {
   min-width: 180px;
   padding: 5px;
   background: var(--modal-bg);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 10px;
   box-shadow: var(--shadow);
   -webkit-app-region: no-drag;
@@ -1050,78 +827,19 @@ body {
 .context-sep {
   height: 1px;
   margin: 4px 6px;
-  background: var(--sidebar-border);
-}
-
-.toolbar button {
-  -webkit-app-region: no-drag;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  color: var(--text-dim);
-  font-size: 17px;
-  width: 30px;
-  height: 28px;
-  border-radius: 7px;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.toolbar button:hover {
-  background: var(--hover-strong);
-  color: var(--text);
-}
-
-.toolbar button:active {
-  background: var(--accent-soft);
-}
-
-.toolbar-spacer {
-  flex: 1;
-}
-
-.toolbar button.site-toggle {
-  flex: 0 0 auto;
-  width: auto;
-  white-space: nowrap;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  padding: 0 12px;
-  height: 26px;
-  border: 1px solid var(--sidebar-border);
-  border-radius: 8px;
-  color: var(--text);
-}
-
-.toolbar button.site-toggle:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: transparent;
-}
-
-.toolbar button.split-toggle.on {
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.toolbar button.split-toggle:disabled {
-  opacity: 0.4;
-  cursor: default;
+  background: var(--chrome-border);
 }
 
 /* ---------- Modal ----------
-   Rendered inside the sidebar column ONLY, because the muse.ai WebContentsView
-   is a native layer that covers the content area (x >= sidebar width) and would
+   Rendered in the chrome only, because the muse.ai WebContentsView
+   is a native layer that covers the content area and would
    hide any dialog centered over the whole window. */
 .modal-overlay {
   position: fixed;
   top: 0;
   left: 0;
   bottom: 0;
-  width: var(--sidebar-width);
+  width: var(--chrome-width);
   background: var(--overlay);
   display: flex;
   align-items: center;
@@ -1133,9 +851,9 @@ body {
 
 .modal {
   width: 100%;
-  max-width: var(--sidebar-width);
+  max-width: var(--chrome-width);
   background: var(--modal-bg);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 14px;
   padding: 18px 16px;
   box-shadow: var(--shadow);
@@ -1191,7 +909,7 @@ body {
   width: 100%;
   box-sizing: border-box;
   background: var(--input-bg);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 9px;
   padding: 9px 11px;
   color: var(--text);
@@ -1251,8 +969,8 @@ body {
   width: 34px;
   height: 19px;
   border-radius: 999px;
-  border: 1px solid var(--sidebar-border);
-  background: var(--sidebar-bg);
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-bg);
   cursor: pointer;
   padding: 0;
   transition: background 0.15s ease, border-color 0.15s ease;
@@ -1299,7 +1017,7 @@ body {
 
 /* Read-only value fields (country): muted fill, no focus ring. */
 .modal-input-locked:disabled {
-  background: var(--sidebar-bg);
+  background: var(--chrome-bg);
   color: var(--text);
   opacity: 1;
   cursor: default;
@@ -1479,7 +1197,7 @@ body {
 
 /* Settings: About */
 .about-section {
-  border-top: 1px solid var(--sidebar-border);
+  border-top: 1px solid var(--chrome-border);
   margin-top: 6px;
   padding-top: 12px;
 }
@@ -1505,7 +1223,7 @@ body {
 .about-link {
   margin-top: 8px;
   padding: 6px 10px;
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 8px;
   background: transparent;
   color: var(--accent);
@@ -1527,7 +1245,7 @@ body {
   padding: 0 2px 0 8px;
   height: 24px;
   border-radius: 12px;
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   background: rgba(255, 255, 255, 0.04);
   font-size: 11px;
   opacity: 0.95;
@@ -1573,7 +1291,7 @@ body {
 /* Thin divider between "IP · CC" and the button. */
 .proxy-chip-ip {
   padding-right: 7px;
-  border-right: 1px solid var(--sidebar-border);
+  border-right: 1px solid var(--chrome-border);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1651,8 +1369,8 @@ body {
   gap: 7px;
   padding: 0 6px;
   box-sizing: border-box;
-  background: var(--sidebar-bg);
-  border-bottom: 1px solid var(--sidebar-border);
+  background: var(--chrome-bg);
+  border-bottom: 1px solid var(--chrome-border);
   overflow: hidden;
   pointer-events: auto;
   -webkit-app-region: no-drag;
@@ -1723,7 +1441,7 @@ body {
   height: 12px;
   flex: 0 0 12px;
   border-radius: 50%;
-  border: 2px solid var(--sidebar-border);
+  border: 2px solid var(--chrome-border);
   border-top-color: var(--accent);
   animation: panel-spin 0.7s linear infinite;
 }
@@ -1736,17 +1454,10 @@ body {
   .panel-spinner { animation: none; opacity: 0.6; }
 }
 
-/* While the VPS required-gate banner (or the proxy pool panel) owns the
-   content area the native views are parked; this keeps the renderer layer
-   above them in every case. */
-html.views-hidden .proxy-pool-panel {
-  z-index: 700;
-}
-
 /* ---------- "Wajib lewat VPS" gate banner ---------- */
 .vps-gate {
   position: fixed;
-  left: var(--sidebar-width);
+  left: var(--chrome-width);
   right: 0;
   top: 0;
   bottom: 0;
@@ -1764,7 +1475,7 @@ html.views-hidden .proxy-pool-panel {
   width: 100%;
   text-align: center;
   background: var(--modal-bg);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 14px;
   padding: 24px 22px;
   box-shadow: var(--shadow);
@@ -1833,7 +1544,7 @@ html.views-hidden .proxy-pool-panel {
 }
 
 .vps-chip {
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   background: transparent;
   color: var(--text);
   border-radius: 999px;
@@ -1868,9 +1579,9 @@ html.views-hidden .proxy-pool-panel {
   flex-wrap: wrap;
   gap: 7px;
   padding: 9px 11px;
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 10px;
-  background: var(--sidebar-bg);
+  background: var(--chrome-bg);
   font-size: 12px;
   margin-bottom: 10px;
 }
@@ -2136,7 +1847,7 @@ html.views-hidden .proxy-pool-panel {
 }
 
 .vps-row-btn {
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   background: transparent;
   color: var(--text);
   width: 24px;
@@ -2170,7 +1881,7 @@ html.views-hidden .proxy-pool-panel {
   flex-wrap: wrap;
   gap: 6px 20px;
   padding: 10px 14px;
-  border-top: 1px solid var(--sidebar-border);
+  border-top: 1px solid var(--chrome-border);
   -webkit-app-region: no-drag;
 }
 
@@ -2187,7 +1898,7 @@ html.views-hidden .proxy-pool-panel {
 }
 
 .vps-form-overlay {
-  left: var(--sidebar-width);
+  left: var(--chrome-width);
   width: auto;
   right: 0;
   z-index: 900;
@@ -2239,66 +1950,16 @@ html.views-hidden .proxy-pool-panel {
 .vps-form-modal .vps-actions {
   margin-top: 12px;
 }
-
-/* Overlays for VPS dialogs: centered over the panel, not only the sidebar. */
-.vps-confirm-overlay,
-.vps-hostkey-overlay {
-  left: var(--sidebar-width);
+/* Overlays for VPS dialogs: centered over the panel,
+not only one place. */
+.vps-confirm-overlay {
+  left: var(--chrome-width);
   width: auto;
   right: 0;
 }
-
-.vps-confirm-modal,
-.vps-hostkey-modal {
+.vps-confirm-modal {
   max-width: 420px;
 }
-
-.vps-hostkey-sub {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-dim);
-  margin-bottom: 12px;
-}
-
-.vps-hostkey-facts,
-.vps-hostkey-fingerprint {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-bottom: 12px;
-}
-
-.vps-hostkey-label {
-  font-size: 10.5px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--text-dim);
-}
-
-.vps-hostkey-value {
-  font-size: 13px;
-  font-weight: 600;
-  word-break: break-all;
-}
-
-.vps-hostkey-fingerprint code,
-.vps-hostkey-raw {
-  display: block;
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text);
-  background: var(--input-bg);
-  border: 1px solid var(--sidebar-border);
-  border-radius: 8px;
-  padding: 8px 10px;
-  word-break: break-all;
-  white-space: pre-wrap;
-  user-select: text;
-}
-
-.vps-hostkey-actions,
 .vps-confirm-modal .modal-actions {
   display: flex;
   justify-content: flex-end;
@@ -2381,7 +2042,7 @@ html.views-hidden .proxy-pool-panel {
   width: 100%;
   padding: 7px 9px;
   border-radius: 8px;
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   background: var(--bg);
   color: var(--text);
   font-size: 12px;
@@ -2419,7 +2080,7 @@ html.views-hidden .proxy-pool-panel {
 .backup-form {
   margin-bottom: 8px;
   padding: 10px;
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 10px;
   background: var(--hover);
 }
@@ -2454,7 +2115,7 @@ html.views-hidden .proxy-pool-panel {
   padding: 6px 8px;
   border-radius: 8px;
   background: var(--bg);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
 }
 
 .backup-picked-name {
@@ -2485,12 +2146,6 @@ html.views-hidden .proxy-pool-panel {
   cursor: default;
 }
 
-/* Toolbar VPS chip + sidebar nav dot */
-.toolbar button.vps-toolbar-chip.on {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
 .vps-toolbar-dot {
   width: 7px;
   height: 7px;
@@ -2510,42 +2165,12 @@ html.views-hidden .proxy-pool-panel {
   background: #34d399;
   box-shadow: 0 0 5px rgba(52, 211, 153, 0.8);
 }
-
-.proxy-pool-btn.vps-nav-btn.online {
-  border-color: rgba(52, 211, 153, 0.45);
-}
-
-.proxy-pool-btn.vps-nav-btn.active,
-.proxy-pool-btn.vps-nav-btn.active:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-/* ---------- Slot akun (fitur #3) ---------- */
-.slot-panel {
-  position: fixed;
-  left: var(--sidebar-width);
-  right: 0;
-  top: var(--toolbar-height);
-  bottom: 0;
-  background: var(--bg);
-  border-left: 1px solid var(--sidebar-border);
-  z-index: 650;
-  display: flex;
-  flex-direction: column;
-  -webkit-app-region: no-drag;
-  pointer-events: auto;
-}
-html.views-hidden .slot-panel {
-  z-index: 700;
-}
 .slot-header {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 12px 12px 10px 14px;
-  border-bottom: 1px solid var(--sidebar-border);
+  border-bottom: 1px solid var(--chrome-border);
   -webkit-app-region: drag;
 }
 .slot-title {
@@ -2586,7 +2211,7 @@ html.views-hidden .slot-panel {
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
-  border-bottom: 1px solid var(--sidebar-border);
+  border-bottom: 1px solid var(--chrome-border);
   flex-wrap: wrap;
 }
 .slot-search-wrap {
@@ -2599,7 +2224,7 @@ html.views-hidden .slot-panel {
 .slot-search {
   width: 100%;
   background: var(--input-bg);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 8px;
   color: var(--text);
   font-size: 12px;
@@ -2615,14 +2240,14 @@ html.views-hidden .slot-panel {
   right: 8px;
   font-size: 10px;
   color: var(--text-dim);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 4px;
   padding: 0 4px;
   pointer-events: none;
 }
 .slot-toolbar select {
   background: var(--input-bg);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 8px;
   color: var(--text);
   font-size: 12px;
@@ -2650,8 +2275,8 @@ html.views-hidden .slot-panel {
   gap: 10px;
   align-items: flex-start;
   padding: 12px 12px 10px;
-  background: var(--sidebar-bg);
-  border: 1px solid var(--sidebar-border);
+  background: var(--chrome-bg);
+  border: 1px solid var(--chrome-border);
   border-radius: 12px;
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease;
@@ -2716,7 +2341,7 @@ html.views-hidden .slot-panel {
   height: 16px;
   border-radius: 50%;
   background: var(--modal-bg);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   color: #d9a441;
   font-size: 9px;
   display: inline-flex;
@@ -2820,7 +2445,7 @@ html.views-hidden .slot-panel {
   justify-content: center;
   gap: 10px;
   padding: 10px 14px;
-  border-top: 1px solid var(--sidebar-border);
+  border-top: 1px solid var(--chrome-border);
   font-size: 12px;
 }
 .slot-pagination .pool-import-toggle:disabled {
@@ -2843,7 +2468,7 @@ html.views-hidden .slot-panel {
   max-height: calc(100vh - 48px);
   overflow-y: auto;
   background: var(--modal-bg);
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 14px;
   padding: 16px 18px 18px;
   box-shadow: var(--shadow);
@@ -2901,7 +2526,7 @@ html.views-hidden .slot-panel {
   border: 2px solid transparent;
   cursor: pointer;
   padding: 0;
-  box-shadow: 0 0 0 1px var(--sidebar-border);
+  box-shadow: 0 0 0 1px var(--chrome-border);
 }
 .slot-color-swatch.active {
   border-color: var(--text);
@@ -2951,7 +2576,7 @@ html.views-hidden .slot-panel {
   gap: 12px;
   padding: 4px 0;
   font-size: 12px;
-  border-bottom: 1px dashed var(--sidebar-border);
+  border-bottom: 1px dashed var(--chrome-border);
 }
 .slot-info-row:last-child {
   border-bottom: none;
@@ -2979,7 +2604,7 @@ html.views-hidden .slot-panel {
 .slot-vps-editor {
   margin-top: 6px;
   padding-top: 6px;
-  border-top: 1px dashed var(--sidebar-border);
+  border-top: 1px dashed var(--chrome-border);
 }
 .slot-vps-editor .slot-inline-row {
   margin-top: 4px;
@@ -3016,7 +2641,7 @@ html.views-hidden .slot-panel {
 .slot-email-note .vps-link {
   margin: 0;
 }
-.slot-email-warn {
+.account-email-warn {
   color: #d9a441;
   opacity: 1;
 }
@@ -3034,48 +2659,6 @@ html.views-hidden .slot-panel {
 .panel-avatar {
   background: var(--avatar-grad);
 }
-
-
-/* ---------- Sidebar: version label ---------- */
-.sidebar-version {
-  padding: 0 10px 10px;
-  text-align: center;
-  font-size: 10.5px;
-  color: var(--text-dim);
-  opacity: 0.75;
-  letter-spacing: 0.02em;
-  user-select: none;
-}
-
-/* ---------- Sidebar navigation (cards moved into the Accounts panel) ---------- */
-.sidebar-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 0 4px;
-  overflow-y: auto;
-  -webkit-app-region: no-drag;
-}
-.sidebar-nav .proxy-pool-btn {
-  margin: 0 10px 4px;
-  justify-content: flex-start;
-  gap: 9px;
-  padding: 8px 11px;
-}
-.sidebar-nav .proxy-pool-btn svg {
-  flex: 0 0 auto;
-  color: var(--text-dim);
-}
-.sidebar-nav .proxy-pool-btn:hover svg {
-  color: var(--text);
-}
-.sidebar-nav .proxy-pool-btn.active svg {
-  color: var(--accent);
-}
-.sidebar-fill {
-  flex: 1 1 auto;
-  min-height: 8px;
-}
 .slot-toolbar .slot-add-btn {
   display: inline-flex;
   align-items: center;
@@ -3088,10 +2671,10 @@ html.views-hidden .slot-panel {
   filter: brightness(1.08);
 }
 
-/* Modals opened from the content area (panels): the sidebar no longer holds
+/* Modals opened from the content area (panels): the chrome no longer holds
    account cards, so dialogs are centered over the content pane. */
 .modal-overlay.content-overlay {
-  left: var(--sidebar-width);
+  left: var(--chrome-width);
   width: auto;
   right: 0;
 }
@@ -3209,7 +2792,7 @@ html.views-hidden .slot-panel {
   font-weight: 700;
   line-height: 17px;
   text-align: center;
-  border: 2px solid var(--sidebar-bg);
+  border: 2px solid var(--chrome-bg);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
   pointer-events: none;
 }
@@ -3237,7 +2820,7 @@ html.views-hidden .slot-panel {
   gap: 3px;
   margin-top: 2px;
   padding-top: 6px;
-  border-top: 1px dashed var(--sidebar-border);
+  border-top: 1px dashed var(--chrome-border);
 }
 .slot-session-row {
   display: flex;
@@ -3282,12 +2865,11 @@ html.views-hidden .slot-panel {
   text-align: right;
 }
 
-
 /* ---------- Usage status on account cards (fitur usage) ---------- */
 .slot-usage {
   margin-top: 6px;
   padding-top: 6px;
-  border-top: 1px dashed var(--sidebar-border);
+  border-top: 1px dashed var(--chrome-border);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -3377,14 +2959,14 @@ html.views-hidden .slot-panel {
   flex: 0 0 1px;
   align-self: stretch;
   margin: 0 2px;
-  background: var(--sidebar-border);
+  background: var(--chrome-border);
 }
 
 /* ---------- Change IP / connection popup: VPS route block ---------- */
 .change-vps {
   margin-top: 14px;
   padding-top: 12px;
-  border-top: 1px dashed var(--sidebar-border);
+  border-top: 1px dashed var(--chrome-border);
 }
 
 .change-vps-head {
@@ -3553,7 +3135,7 @@ html.views-hidden .slot-panel {
 .popup-footer-actions {
   margin-top: 14px;
   padding-top: 12px;
-  border-top: 1px dashed var(--sidebar-border);
+  border-top: 1px dashed var(--chrome-border);
 }
 .popup-error {
   margin: 8px 0 0 !important;
@@ -3584,7 +3166,7 @@ html.views-hidden .slot-panel {
   height: 14px;
   flex: 0 0 14px;
   border-radius: 50%;
-  border: 2px solid var(--sidebar-border);
+  border: 2px solid var(--chrome-border);
   border-top-color: var(--accent);
   animation: panel-spin 0.7s linear infinite;
 }
@@ -3593,7 +3175,7 @@ html.views-hidden .slot-panel {
   flex-direction: column;
   gap: 8px;
   padding: 11px 12px;
-  border: 1px solid var(--sidebar-border);
+  border: 1px solid var(--chrome-border);
   border-radius: 10px;
   background: var(--input-bg);
 }
@@ -3698,219 +3280,7 @@ html.views-hidden .slot-panel {
   flex: 0 0 auto;
   margin-top: 4px;
   padding-top: 12px;
-  border-top: 1px solid var(--sidebar-border);
-}
-
-/* ---------- Tab Skill (katalog prompt) ---------- */
-.skill-panel .skill-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px 18px 26px;
-  -webkit-app-region: no-drag;
-  user-select: text;
-}
-
-.skill-heading {
-  margin: 0 0 4px;
-  font-size: 17px;
-  font-weight: 700;
-}
-
-.skill-intro {
-  margin: 0 0 12px;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--text-dim);
-  max-width: 760px;
-}
-
-.skill-steps {
-  margin: 0 0 18px;
-  padding: 10px 14px 10px 30px;
-  background: var(--sidebar-bg);
-  border: 1px solid var(--sidebar-border);
-  border-radius: 10px;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--text);
-  max-width: 760px;
-}
-
-.skill-steps li {
-  margin: 2px 0;
-}
-
-.skill-steps .skill-note {
-  color: var(--text-dim);
-  list-style: none;
-  margin-left: -16px;
-  margin-top: 6px;
-}
-
-.skill-section {
-  margin-bottom: 20px;
-  max-width: 760px;
-}
-
-.skill-section-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 2px;
-}
-
-.skill-section-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.skill-count {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-dim);
-  background: var(--hover-strong);
-  border-radius: 999px;
-  padding: 1px 7px;
-}
-
-.skill-about {
-  margin: 0 0 8px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-dim);
-}
-
-.skill-card {
-  border: 1px solid var(--sidebar-border);
-  border-radius: 10px;
-  overflow: hidden;
-  background: var(--sidebar-bg);
-}
-
-.skill-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--sidebar-border);
-}
-
-.skill-row:last-child {
-  border-bottom: none;
-}
-
-.skill-row-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.skill-row-text strong {
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.skill-row-text small {
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--text-dim);
-}
-
-.skill-row button {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-
-.skill-by {
-  margin-top: 6px;
-  font-size: 11px;
-  color: var(--text-dim);
-}
-
-/* Skill Library: skill buatan pengguna */
-.skill-add-btn {
-  margin-left: auto;
-}
-
-.skill-head-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.skill-head-actions .skill-add-btn {
-  margin-left: 0;
-}
-
-.skill-search-row {
-  max-width: 760px;
-  margin-bottom: 14px;
-}
-
-.skill-search {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px 10px;
-}
-
-.skill-form {
-  padding: 12px;
-  margin-bottom: 10px;
-}
-
-.skill-form-title {
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 10px;
-}
-
-.skill-input {
-  width: 100%;
-  box-sizing: border-box;
-  background: var(--input-bg);
-  border: 1px solid var(--sidebar-border);
-  border-radius: 8px;
-  padding: 8px 10px;
-  color: var(--text);
-  font-size: 12.5px;
-  outline: none;
-  margin-bottom: 10px;
-}
-
-.skill-input:focus {
-  border-color: var(--accent);
-}
-
-.skill-textarea {
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 11.5px;
-  line-height: 1.45;
-  resize: vertical;
-}
-
-.skill-row-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-}
-
-.skill-row-actions .pool-import-toggle:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.skill-delete-btn:hover:not(:disabled) {
-  border-color: var(--danger);
-  color: var(--danger);
-}
-
-.skill-mine-empty {
-  margin: 0;
+  border-top: 1px solid var(--chrome-border);
 }
 
 /* ---------- Monitor sesi (fitur #4) ---------- */
@@ -3939,7 +3309,7 @@ html.views-hidden .slot-panel {
   max-width: 280px;
 }
 .monitor-avatar {
-  box-shadow: 0 0 0 1px var(--sidebar-border);
+  box-shadow: 0 0 0 1px var(--chrome-border);
 }
 .monitor-account-text {
   min-width: 0;
@@ -4002,104 +3372,11 @@ html.views-hidden .slot-panel {
   flex-wrap: wrap;
 }
 
-/* ---------- Skill Library: popup "Kirim" pilih akun ---------- */
-.skill-send-modal {
-  max-width: 380px;
-  display: flex;
-  flex-direction: column;
-  max-height: min(520px, 78vh);
-}
-.skill-send-search-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border: 1px solid var(--sidebar-border);
-  border-radius: 9px;
-  background: var(--input-bg);
-  color: var(--text-dim);
-  margin-bottom: 10px;
-}
-.skill-send-search-wrap:focus-within {
-  border-color: var(--accent);
-}
-.skill-send-search {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--text);
-  font-size: 12.5px;
-}
-.skill-send-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-y: auto;
-  min-height: 0;
-}
-.skill-send-account {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  text-align: left;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text);
-  border-radius: 9px;
-  padding: 7px 8px;
-  cursor: pointer;
-}
-.skill-send-account:hover:not(:disabled) {
-  background: var(--hover);
-  border-color: var(--sidebar-border);
-}
-.skill-send-account.disabled,
-.skill-send-account:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.skill-send-account-text {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  flex: 1;
-}
-.skill-send-account-text strong {
-  font-size: 12.5px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.skill-send-account-text small {
-  font-size: 11px;
-  color: var(--text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.skill-send-reason {
-  flex: 0 0 auto;
-  font-size: 10.5px;
-  color: var(--text-dim);
-  white-space: nowrap;
-}
-.skill-send-empty {
-  padding: 14px 8px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-/* Pesan singkat global (mis. gagal tempel skill ke chat Muse). */
+/* Pesan singkat global. */
 .app-note {
   position: fixed;
   top: calc(var(--toolbar-height) + 10px);
-  left: calc(var(--sidebar-width) + 50%);
+  left: calc(var(--chrome-width) + 50%);
   transform: translateX(-50%);
   z-index: 900;
   max-width: 480px;
@@ -4113,12 +3390,12 @@ html.views-hidden .slot-panel {
 .quota-meter-head h3 { margin:0; font-size:13px; font-weight:600; }
 .quota-meter-local-total { font-size:11.5px; color:var(--text-dim); white-space:nowrap; }
 .quota-meter-empty { font-size:12.5px; color:var(--text-dim); margin:0 0 10px; }
-.quota-group-card { position:relative; border:1px solid var(--sidebar-border); border-radius:8px; padding:10px 12px 8px; margin-bottom:8px; background:var(--sidebar-bg); }
+.quota-group-card { position:relative; border:1px solid var(--chrome-border); border-radius:8px; padding:10px 12px 8px; margin-bottom:8px; background:var(--chrome-bg); }
 .quota-group-card.is-muted { background:transparent; }
 .quota-group-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px; }
 .quota-group-name { font-size:13px; font-weight:600; }
 .quota-rename-row { display:inline-flex; align-items:center; gap:4px; }
-.quota-rename-row input { font-size:13px; font-weight:600; padding:3px 7px; border-radius:6px; border:1px solid var(--sidebar-border); background:var(--hover); color:var(--text); max-width:180px; }
+.quota-rename-row input { font-size:13px; font-weight:600; padding:3px 7px; border-radius:6px; border:1px solid var(--chrome-border); background:var(--hover); color:var(--text); max-width:180px; }
 .quota-group-remaining { font-size:15px; font-weight:650; white-space:nowrap; }
 .quota-group-remaining.is-warn { color:var(--danger); }
 .quota-group-remaining.is-unread { font-size:12.5px; font-weight:500; color:var(--text-dim); }
@@ -4129,7 +3406,7 @@ html.views-hidden .slot-panel {
 .quota-note { font-size:11.5px; margin:4px 0; padding:5px 8px; border-radius:6px; }
 .quota-note-warn { color:#e8b34b; background:rgba(232,179,75,0.1); }
 .quota-note-error { color:var(--danger); background:rgba(255,93,108,0.1); }
-.quota-account-list { margin-top:6px; border-top:1px solid var(--sidebar-border); }
+.quota-account-list { margin-top:6px; border-top:1px solid var(--chrome-border); }
 .quota-account-row { display:flex; justify-content:space-between; gap:12px; padding:4px 0; font-size:12px; }
 .quota-account-name { color:var(--text); }
 .quota-account-local { color:var(--text-dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
@@ -4137,20 +3414,17 @@ html.views-hidden .slot-panel {
 .quota-group-card:hover .quota-group-tools, .quota-group-card:focus-within .quota-group-tools { opacity:1; }
 .quota-group-head { padding-right:118px; }
 .quota-ghost-btn { background:transparent; border:1px solid transparent; color:var(--text-dim); border-radius:6px; padding:3px 8px; font-size:11.5px; cursor:pointer; }
-.quota-ghost-btn:hover:not(:disabled) { color:var(--text); border-color:var(--sidebar-border); background:var(--hover); }
+.quota-ghost-btn:hover:not(:disabled) { color:var(--text); border-color:var(--chrome-border); background:var(--hover); }
 .quota-ghost-btn.is-danger:hover:not(:disabled) { color:var(--danger); }
 .quota-ghost-btn:disabled { opacity:0.5; cursor:default; }
-.quota-add-btn { background:transparent; border:1px dashed var(--sidebar-border); color:var(--text-dim); border-radius:8px; padding:7px 12px; font-size:12.5px; cursor:pointer; width:100%; }
+.quota-add-btn { background:transparent; border:1px dashed var(--chrome-border); color:var(--text-dim); border-radius:8px; padding:7px 12px; font-size:12.5px; cursor:pointer; width:100%; }
 .quota-add-btn:hover { color:var(--text); border-color:var(--accent); }
 .quota-add-btn.is-primary { width:auto; border-style:solid; border-color:transparent; background:var(--accent); color:var(--accent-contrast); }
 .quota-add-btn.is-primary:disabled { opacity:0.5; cursor:default; }
 .quota-add-form { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
 .quota-lock-row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:6px; }
-.quota-lock-row select { background:var(--input-bg); color:var(--text); border:1px solid var(--sidebar-border); border-radius:6px; padding:4px 6px; font-size:12px; }
-.quota-add-form input { background:var(--input-bg); color:var(--text); border:1px solid var(--sidebar-border); border-radius:6px; padding:6px 8px; font-size:12.5px; }
-
-/* ---------- MuseRoom Satu Fokus (0.4.0) ---------- */
-.focus-rail{width:var(--sidebar-width);flex:0 0 var(--sidebar-width);height:100%;background:var(--sidebar-bg);border-right:1px solid #262c33;display:flex;align-items:center;justify-content:center}
+.quota-lock-row select { background:var(--input-bg); color:var(--text); border:1px solid var(--chrome-border); border-radius:6px; padding:4px 6px; font-size:12px; }
+.quota-add-form input { background:var(--input-bg); color:var(--text); border:1px solid var(--chrome-border); border-radius:6px; padding:6px 8px; font-size:12.5px; }
 .focus-dock{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:14px;background:#1d2126;border:1px solid #31373f;box-shadow:0 10px 28px rgba(0,0,0,.45);max-height:calc(100% - 24px);overflow-y:auto;scrollbar-width:none}
 .focus-dock::-webkit-scrollbar{display:none}
 .focus-account{position:relative;width:44px;height:44px;flex:0 0 44px;display:grid;place-items:center;border-radius:11px;background:#23282f;border:1px solid #31373f;color:#aeb8c2;font-size:15px;font-weight:700;cursor:pointer;padding:0;overflow:visible}
@@ -4168,7 +3442,7 @@ html.views-hidden .slot-panel {
 /* overflow TIDAK boleh hidden: drawer Menu & popover kuota absolute di dalam
    topbar, hidden memotongnya (regresi 0.6.0). Penyusutan topbar dijaga
    flex/min-width + media query di bawah, bukan clipping. */
-.focus-topbar{position:fixed;left:var(--sidebar-width);top:0;right:0;z-index:650;height:var(--toolbar-height);display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--bg);overflow:visible;-webkit-app-region:drag}
+.focus-topbar{position:fixed;left:var(--chrome-width);top:0;right:0;z-index:650;height:var(--toolbar-height);display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--bg);overflow:visible;-webkit-app-region:drag}
 .focus-topbar>*{flex:0 0 auto}
 .focus-topbar .focus-account-name{flex:0 1 auto;min-width:0}
 .focus-topbar .focus-spacer{flex:1 1 auto;min-width:4px}
@@ -4209,7 +3483,7 @@ button:focus-visible{outline:2px solid #e8b34b;outline-offset:2px}
 .mcp-body{overflow-y:auto;padding:16px;max-width:640px;display:flex;flex-direction:column;gap:12px}
 .mcp-note{font-size:13px;line-height:1.55;color:var(--text-dim);margin:0}
 .mcp-field{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--text-dim)}
-.mcp-field input,.mcp-field select{background:var(--bg);border:1px solid var(--sidebar-border);border-radius:8px;color:var(--text);padding:9px 11px;font-size:14px}
+.mcp-field input,.mcp-field select{background:var(--bg);border:1px solid var(--chrome-border);border-radius:8px;color:var(--text);padding:9px 11px;font-size:14px}
 .mcp-error{font-size:13px;color:#e57373;margin:0}
 .mcp-ok{font-size:13px;color:#81c784;margin:0}
 .mcp-paste{align-self:flex-start;background:#e8b34b;color:#171a1e;border:none;border-radius:8px;padding:10px 16px;font-weight:600;cursor:pointer}
@@ -4227,16 +3501,16 @@ button:focus-visible{outline:2px solid #e8b34b;outline-offset:2px}
 @media (max-width:1250px){.focus-home-btn{display:none}}
 .guide-steps{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:12px;line-height:1.55;font-size:14px}
 
-/* ---------- MuseRoom 1.1.0 Grid kartu dashboard (mockup konsep C) ---------- */
+/* ---------- MuseRoom Grid kartu dashboard (mockup konsep 3) ---------- */
 :root {
-  --sidebar-width: 0px;
+  --chrome-width: 0px;
   --toolbar-height: 55px;
   --tab-height: 0px;
 }
 .grid-app {
   --m-bg: #12161f; --m-card: #1b212e; --m-ink: #eef1f7; --m-muted: #98a2b3;
   --m-line: #2a3242; --m-soft: #232b3a; --blue: #2563eb; --gold: #dba858;
-  --bg: var(--m-bg); --sidebar-bg: var(--m-card); --sidebar-border: var(--m-line);
+  --bg: var(--m-bg); --chrome-bg: var(--m-card); --chrome-border: var(--m-line);
   --text: var(--m-ink); --text-dim: var(--m-muted); --modal-bg: var(--m-card);
   --input-bg: transparent; --accent: var(--blue); --accent-rgb: 37, 99, 235;
   --hover: var(--m-soft); --hover-strong: var(--m-soft);
@@ -4381,3 +3655,12 @@ button:focus-visible{outline:2px solid #e8b34b;outline-offset:2px}
   .chathead .who b { font-size: .88rem; }
   .chathead .who span { display: none; }
 }
+.kpi-click { text-align: left; font: inherit; color: inherit; cursor: pointer; width: 100%; }
+.kpi-click:hover { border-color: var(--m-accent, #3b82f6); }
+.kpi-hint { margin-top: 6px !important; font-size: .78rem !important; opacity: .75; }
+.grid-group-list { display: grid; gap: 12px; max-height: 55vh; overflow: auto; }
+.grid-group-row { border: 1px solid var(--m-line); border-radius: 14px; padding: 12px; }
+.grid-group-head { display: flex; justify-content: space-between; margin-bottom: 8px; }
+.grid-hosts { font-size: .78rem; color: var(--m-muted); word-break: break-all; }
+.grid-group-actions { justify-content: flex-start; }
+.grid-dialog textarea { width: 100%; box-sizing: border-box; font-family: monospace; font-size: .8rem; }

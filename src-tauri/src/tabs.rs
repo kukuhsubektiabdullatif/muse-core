@@ -179,7 +179,7 @@ fn main_window_size(app: &AppHandle) -> (f64, f64) {
 }
 
 /// Column count for split panels: 2+ panels always get at least 2 columns so
-/// the second panel splits side-by-side even while the 260px sidebar is open;
+/// the second panel splits side-by-side even in a narrow window;
 /// 3+ columns still require `MIN_PANEL_WIDTH` per panel.
 fn split_columns(count: usize, content_w: f64) -> usize {
     if count <= 1 {
@@ -198,7 +198,6 @@ fn compute_panel_geometry(app: &AppHandle, panel_ids: &[String]) -> HashMap<Stri
         return geometry;
     };
 
-    let sidebar_width = tabs.sidebar_width();
     let chrome_width = tabs.chrome_width();
 
     // Get window size from the main Tauri window (CSS pixels).
@@ -214,7 +213,7 @@ fn compute_panel_geometry(app: &AppHandle, panel_ids: &[String]) -> HashMap<Stri
     };
     let panel_ids: Vec<&String> = panel_ids.iter().filter(|id| existing.contains(*id)).collect();
 
-    let content_w = (win_w - sidebar_width - chrome_width).max(0.0);
+    let content_w = (win_w - chrome_width).max(0.0);
     let content_h = (win_h - TOOLBAR_HEIGHT).max(0.0);
 
     let n = panel_ids.len();
@@ -230,11 +229,11 @@ fn compute_panel_geometry(app: &AppHandle, panel_ids: &[String]) -> HashMap<Stri
     for (i, id) in panel_ids.iter().enumerate() {
         let col = i % cols;
         let row = i / cols;
-        let x = sidebar_width + chrome_width + col as f64 * (panel_w + GUTTER);
+        let x = chrome_width + col as f64 * (panel_w + GUTTER);
         let y = TOOLBAR_HEIGHT + row as f64 * (row_h + GUTTER);
         let is_last_in_row = col + 1 == cols;
         let width = if is_last_in_row {
-            (content_w - (x - sidebar_width - chrome_width)).max(0.0)
+            (content_w - (x - chrome_width)).max(0.0)
         } else {
             panel_w
         };
@@ -262,7 +261,7 @@ pub struct TabEntry {
     /// The view finished a page load at least once.
     pub loaded: bool,
     /// The view is waiting for the route to become allowed ("Wajib lewat
-    /// VPS": no Muse view loads while the tunnel is offline). The tab keeps
+    /// VPN": no Muse view loads while the tunnel is offline). The tab keeps
     /// its strip slot and reopened when the route is allowed again.
     pub blocked: bool,
     /// Browser arguments (relay) the view was created with.
@@ -279,7 +278,6 @@ pub struct Tabs {
     pub active_id: Mutex<Option<String>>,
     pub split: Mutex<bool>,
     pub panel_ids: Mutex<Vec<String>>, // tab ids shown as panels while split is on
-    pub sidebar_width: Mutex<f64>,
     pub chrome_width: Mutex<f64>,
     pub views_hidden: Mutex<bool>,
     pub tab_bar_visible: Mutex<bool>,
@@ -302,7 +300,6 @@ impl Tabs {
             active_id: Mutex::new(None),
             split: Mutex::new(false),
             panel_ids: Mutex::new(Vec::new()),
-            sidebar_width: Mutex::new(0.0), // Grid tanpa panel samping
             chrome_width: Mutex::new(0.0),
             views_hidden: Mutex::new(false),
             tab_bar_visible: Mutex::new(false),
@@ -318,23 +315,6 @@ impl Tabs {
     /// Panel ids in order while split is on.
     pub fn panel_ids(&self) -> Vec<String> {
         self.panel_ids.lock().expect("panel_ids poisoned").clone()
-    }
-
-    /// Grid 1.1.0 tanpa panel samping: selalu 0.
-    pub fn sidebar_width(&self) -> f64 {
-        *self.sidebar_width.lock().expect("sidebar_width poisoned")
-    }
-
-    /// Grid 1.1.0: lebar panel samping selalu 0, apa pun setting lama.
-    pub fn set_sidebar_width(&self, app: &AppHandle, _visible: bool) {
-        let mut w = self.sidebar_width.lock().expect("sidebar_width poisoned");
-        *w = 0.0;
-        drop(w);
-        place(app);
-        // Electron setSidebarVisible emits only while split is on.
-        if self.is_split() {
-            emit(app);
-        }
     }
 
     /// Chrome width (proxy pool panel extra width).
@@ -833,7 +813,6 @@ pub fn place(app: &AppHandle) {
     let split = tabs.is_split();
     let views_hidden = tabs.views_hidden();
     let tab_bar_visible = tabs.tab_bar_visible();
-    let sidebar_width = tabs.sidebar_width();
     let chrome_width = tabs.chrome_width();
 
     if views_hidden {
@@ -847,7 +826,7 @@ pub fn place(app: &AppHandle) {
         return;
     }
 
-    // Tabs whose account is blocked ("Wajib lewat VPS" with its bound VPS
+    // Tabs whose account is blocked ("Wajib lewat VPN" with its bound VPN
     // profile offline) are parked (none is shown/loaded), so a blocked tab
     // never paints over the renderer's banner; the other accounts keep theirs.
     let blocked_tabs: Vec<String> = {
@@ -869,11 +848,11 @@ pub fn place(app: &AppHandle) {
     if !split {
         // Normal mode: only the active tab gets the content area.
         let active_id = tabs.focused_entry();
-        let content_w = (win_w - sidebar_width - chrome_width).max(0.0);
+        let content_w = (win_w - chrome_width).max(0.0);
         let top = TOOLBAR_HEIGHT + if tab_bar_visible { TAB_BAR_HEIGHT } else { 0.0 };
         let content_h = (win_h - top).max(0.0);
         let cell = Box2 {
-            x: sidebar_width + chrome_width,
+            x: chrome_width,
             y: top,
             width: content_w,
             height: content_h,
@@ -1285,7 +1264,7 @@ fn create_extra_view(app: &AppHandle, spec: &ExtraViewSpec) {
             });
             let _ = view;
         }
-        Err(e) => eprintln!("[musecore] monitor view: {e} (label={})", spec.label),
+        Err(e) => eprintln!("[museroom] monitor view: {e} (label={})", spec.label),
     }
     CREATING.store(false, Ordering::SeqCst);
 }
@@ -1316,7 +1295,7 @@ fn create_view(app: &AppHandle, tab_id: &str) {
     let born = PARKED_RECT;
     CREATING.store(true, Ordering::SeqCst);
     if let Err(e) = embedded_view(&canvas.window(), &entry, born, |_, _, _| {}) {
-        eprintln!("[musecore] {e}");
+        eprintln!("[museroom] {e}");
     }
     CREATING.store(false, Ordering::SeqCst);
     crate::profile::ensure_poller(app, tab_id);
@@ -1526,10 +1505,6 @@ mod link_tests {
     }
 }
 
-fn trusted(url: &url::Url) -> bool {
-    matches!(url.scheme(), "https" | "http") && SITES.iter().any(|site| url.host_str() == Some(*site))
-}
-
 /// True only when the URL's host is exactly `muse.ai` (the in-page scripts
 /// refuse anything else). A substring check would accept `evil.com/?muse.ai`.
 pub fn is_muse_host(url: &str) -> bool {
@@ -1697,7 +1672,7 @@ fn reconcile(app: &AppHandle) {
         place(&handle);
         emit(&handle);
     }) {
-        eprintln!("[musecore] reconcile: {e}");
+        eprintln!("[museroom] reconcile: {e}");
     }
 }
 
@@ -2312,7 +2287,7 @@ mod tests {
 
     #[test]
     fn split_two_panels_side_by_side() {
-        // Simulate a window with 1400x900, sidebar 260, toolbar 55
+        // Simulate a window with 1400x900, left offset 260, toolbar 55
         let geometry = test_geometry_for_panels(1400.0, 900.0, 260.0, 0.0, &["tab-0".into(), "tab-1".into()]);
         
         // Two columns: content_w = 1400 - 260 - 0 = 1140
@@ -2351,7 +2326,7 @@ mod tests {
     }
 
     #[test]
-    fn split_with_sidebar_collapsed() {
+    fn split_full_width() {
         let geometry = test_geometry_for_panels(1400.0, 900.0, 0.0, 0.0, &["tab-0".into(), "tab-1".into()]);
         
         // content_w = 1400, panel_w = floor((1400 - 6) / 2) = 697
@@ -2380,8 +2355,8 @@ mod tests {
     }
 
     #[test]
-    fn split_two_panels_with_sidebar_open_stays_side_by_side() {
-        // Narrow window (e.g. minWidth 900 or 1100px laptop) with sidebar open (260px):
+    fn split_two_panels_narrow_window_stays_side_by_side() {
+        // Narrow window (e.g. minWidth 900 or 1100px laptop) with left offset 260px:
         // content_w < 966px, second panel must still split side-by-side, not vertically.
         for win_w in [900.0, 1092.0, 1200.0] {
             let geometry = test_geometry_for_panels(win_w, 820.0, 260.0, 0.0, &["tab-0".into(), "tab-1".into()]);
@@ -2418,13 +2393,13 @@ mod tests {
     fn test_geometry_for_panels(
         win_w: f64, 
         win_h: f64, 
-        sidebar: f64, 
+        left_offset: f64, 
         chrome: f64, 
         panel_ids: &[String]
     ) -> HashMap<String, (f64, f64, f64, f64)> {
         // We can't easily mock the app window size here, so we'll test the math directly
         // by replicating compute_panel_geometry logic with known params
-        let content_w = (win_w - sidebar - chrome).max(0.0);
+        let content_w = (win_w - left_offset - chrome).max(0.0);
         let content_h = (win_h - TOOLBAR_HEIGHT).max(0.0);
         
         let n = panel_ids.len();
@@ -2441,11 +2416,11 @@ mod tests {
         for (i, id) in panel_ids.iter().enumerate() {
             let col = i % cols;
             let row = i / cols;
-            let x = sidebar + chrome + col as f64 * (panel_w + GUTTER);
+            let x = left_offset + chrome + col as f64 * (panel_w + GUTTER);
             let y = TOOLBAR_HEIGHT + row as f64 * (row_h + GUTTER);
             let is_last_in_row = col + 1 == cols;
             let width = if is_last_in_row {
-                (content_w - (x - sidebar - chrome)).max(0.0)
+                (content_w - (x - left_offset - chrome)).max(0.0)
             } else {
                 panel_w
             };

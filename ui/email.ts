@@ -30,8 +30,8 @@ export function gmailCanonical(value: string): string | null {
 export type EmailConflict = {
   kind: 'exact' | 'alias'
   account: Account
-  /** 1-based position in the account list, shown as "slot 02". */
-  slot: number
+  /** 1-based position in the account list, shown as "account 02". */
+  position: number
 }
 
 /**
@@ -54,16 +54,16 @@ export function findEmailConflict(
     const otherEmail = cleanEmail(other.email ?? '')
     if (!otherEmail) continue
     if (otherEmail.toLowerCase() === lower) {
-      return { kind: 'exact', account: other, slot: i + 1 }
+      return { kind: 'exact', account: other, position: i + 1 }
     }
     if (!alias && canonical && gmailCanonical(otherEmail) === canonical) {
-      alias = { kind: 'alias', account: other, slot: i + 1 }
+      alias = { kind: 'alias', account: other, position: i + 1 }
     }
   }
   return alias
 }
 
-/** "02" style slot number for messages. */
-export function slotNumber(slot: number): string {
-  return String(slot).padStart(2, '0')
+/** "02" style account number for messages. */
+export function accountPosition(position: number): string {
+  return String(position).padStart(2, '0')
 }

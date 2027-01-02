@@ -18,7 +18,9 @@ const TABS_ID: { title: string; steps: string[] }[] = [
     steps: [
       'Tombol + Proxy: tempel API key Webshare, proxy grup itu muncul dan bisa dipilih per akun lewat menu Ganti jalur. Kuota dibagi satu grup, bukan per proxy.',
       'Kartu ringkasan di beranda menampilkan akun bangun, sisa kuota resmi Webshare, dan status VPN, termasuk pemakaian di luar MuseRoom.',
-      'Akun bisa memakai Proxy, VPN, atau jaringan PC langsung. Ganti jalur dari menu ⋮ kartu akun; zona waktu dan bahasa mengikuti negara jalur itu, bisa diatur manual per akun.'
+      'Akun bisa memakai Proxy, VPN, atau jaringan PC langsung. Ganti jalur dari menu ⋮ kartu akun; zona waktu dan bahasa mengikuti negara jalur itu, bisa diatur manual per akun.',
+      'VPN memakai WireGuard: tombol + VPN, tempel isi file .conf dari Proton VPN atau pilih filenya, sama seperti di Android. Profil tersimpan bisa diedit (nama/negara/.conf baru), dihubungkan, diputuskan, dan dihapus dari dialog yang sama.',
+      'Kartu Monitoring dan VPN di beranda bisa diklik: Monitoring membuka detail per grup Webshare (sisa, terpakai, kuota, reset, daftar proxy) dengan segarkan, edit nama, ganti API key, dan hapus grup; VPN membuka daftar profil dan statusnya.'
     ]
   },
   {
@@ -62,7 +64,9 @@ const TABS_EN: { title: string; steps: string[] }[] = [
     steps: [
       '+ Proxy button: paste a Webshare API key and that group of proxies appears for per-account selection via Change route. The quota is shared by the whole group.',
       'The summary cards on the home screen show accounts awake, official Webshare quota left, and VPN status, including usage outside MuseRoom.',
-      'An account can use a Proxy, a VPN, or the PC network directly. Change route from the card ⋮ menu; timezone and language follow the route country and can be set manually per account.'
+      'An account can use a Proxy, a VPN, or the PC network directly. Change route from the card ⋮ menu; timezone and language follow the route country and can be set manually per account.',
+      'VPN is WireGuard: + VPN button, paste a Proton VPN .conf file or pick the file, just like Android. Saved profiles can be edited (name/country/new .conf), connected, disconnected, and deleted in the same dialog.',
+      'The Monitoring and VPN cards on the home screen are clickable: Monitoring opens per-group Webshare detail (left, used, quota, reset, proxy list) with refresh, rename, replace API key, and delete group; VPN opens the profile list and status.'
     ]
   },
   {

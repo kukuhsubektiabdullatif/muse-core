@@ -21,7 +21,7 @@ pub const AVATAR_COLORS: [&str; 8] = [
     "tanah",
     "baja",
 ];
-/// Manual slot status choices; `None` follows the detected login state.
+/// Manual account status choices; `None` follows the detected login state.
 pub const STATUS_MANUALS: [&str; 3] = ["aktif", "daftar_tunggu", "belum_login"];
 /// Custom avatar photo limit (feature #3: JPEG ≤ 256 KB).
 pub const MAX_AVATAR_PHOTO_BYTES: usize = 256 * 1024;
@@ -108,7 +108,7 @@ pub struct Account {
     pub avatar_color: String,
     /// Custom JPEG photo data URL (≤ 256 KB), takes priority over `avatar`.
     pub avatar_photo: Option<String>,
-    /// Manual slot status override (`aktif` / `daftar_tunggu` / `belum_login`).
+    /// Manual account status override (`aktif` / `daftar_tunggu` / `belum_login`).
     pub status_manual: Option<String>,
     /// The one "Dipantau" (focal) account for the session monitor.
     pub focal: bool,
@@ -406,7 +406,7 @@ impl AccountStore {
         if let Some(email) = &patch.email {
             let trimmed = email.trim();
             if !trimmed.is_empty() {
-                // Same address on two slots is refused; Gmail alias variants are
+                // Same address on two accounts is refused; Gmail alias variants are
                 // only warned about in the UI (still a different login flow).
                 let taken = self.accounts.iter().enumerate().any(|(i, other)| {
                     i != index && other.email.trim().eq_ignore_ascii_case(trimmed)
@@ -621,7 +621,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("musecore-test-{name}"));
+        let dir = std::env::temp_dir().join(format!("museroom-test-{name}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -705,8 +705,8 @@ mod tests {
     }
 
     #[test]
-    fn slot_fields_default_and_validate() {
-        let dir = temp_dir("slot-fields");
+    fn account_fields_default_and_validate() {
+        let dir = temp_dir("account-fields");
         let mut store = AccountStore::load(&dir);
         let a = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
         assert_eq!(a.avatar_color, "arang");
@@ -747,7 +747,7 @@ mod tests {
 
     #[test]
     fn email_is_stored_trimmed_and_duplicates_blocked() {
-        let dir = temp_dir("slot-email");
+        let dir = temp_dir("account-email");
         let mut store = AccountStore::load(&dir);
         let a = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
         let b = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
@@ -757,7 +757,7 @@ mod tests {
             .unwrap();
         assert_eq!(updated.email, "Bejo@Example.com");
 
-        // Same address (case-insensitive) on another slot is refused.
+        // Same address (case-insensitive) on another account is refused.
         assert!(store
             .update(&b.id, AccountPatch { email: Some("bejo@example.com".into()), ..Default::default() })
             .is_err());
@@ -773,7 +773,7 @@ mod tests {
 
         // Old files without `email` load with an empty field.
         drop(store);
-        let dir2 = temp_dir("slot-email-old");
+        let dir2 = temp_dir("account-email-old");
         fs::write(dir2.join("accounts.json"), r#"[{"id":"x","label":"X","siap":true}]"#).unwrap();
         let old = AccountStore::load(&dir2);
         assert_eq!(old.get("x").unwrap().email, "");
@@ -789,7 +789,7 @@ mod tests {
 
     #[test]
     fn avatar_photo_must_be_jpeg_within_256kb() {
-        let dir = temp_dir("slot-photo");
+        let dir = temp_dir("account-photo");
         let mut store = AccountStore::load(&dir);
         let a = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
 
@@ -815,7 +815,7 @@ mod tests {
         assert!(store.get(&a.id).unwrap().avatar_photo.is_none());
         drop(store);
 
-        let dir2 = temp_dir("slot-photo-heal");
+        let dir2 = temp_dir("account-photo-heal");
         fs::write(
             dir2.join("accounts.json"),
             r#"[{"id":"x","label":"X","avatarColor":"ungu","avatarPhoto":"data:image/png;base64,AAAA","statusManual":"tidur","siap":true}]"#,
@@ -830,7 +830,7 @@ mod tests {
 
     #[test]
     fn focal_is_exclusive_and_last_opened_is_marked() {
-        let dir = temp_dir("slot-focal");
+        let dir = temp_dir("account-focal");
         let mut store = AccountStore::load(&dir);
         let a = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();
         let b = store.create(AccountInput { siap: Some(true), ..Default::default() }).unwrap();

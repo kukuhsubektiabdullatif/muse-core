@@ -19,6 +19,7 @@
 use crate::accounts::AccountPatch;
 use crate::Settings;
 use crate::Accounts;
+#[cfg(windows)]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -739,7 +740,7 @@ pub fn handle_message(app: &AppHandle, account_id: &str, text: &str) {
         };
         if let Ok(Some(updated)) = updated {
             let _ = app.emit("accounts:changed", updated);
-            // Refresh slot/monitor views + tab badges (neon dot) + tray.
+            // Refresh account/monitor views + tab badges (neon dot) + tray.
             crate::notify_list_changed(app);
         }
     }
@@ -827,7 +828,7 @@ fn clip_body(body: &str) -> String {
 }
 
 /// Toast XML with the same AppUserModelID the installed shortcut carries
-/// (`com.noobicore.musecore`), so Windows attributes the toast to Musecore.
+/// (`id.museroom.app`), so Windows attributes the toast to MuseRoom.
 fn toast_xml(title: &str, body: &str) -> String {
     toast_xml_actions(title, body, body, &[])
 }
@@ -888,7 +889,7 @@ pub fn show_toast_actions(
         let click: std::sync::Arc<dyn Fn(String) + Send + Sync> =
             std::sync::Arc::new(on_action);
         let _ = std::thread::Builder::new()
-            .name("musecore-toast".into())
+            .name("museroom-toast".into())
             .spawn(move || show_windows_toast(title, summary, detail, actions, click));
     }
     #[cfg(not(windows))]
@@ -929,24 +930,24 @@ fn show_windows_toast(
         let document = match XmlDocument::new() {
             Ok(doc) => doc,
             Err(e) => {
-                eprintln!("[musecore] toast: xml document: {e}");
+                eprintln!("[museroom] toast: xml document: {e}");
                 return;
             }
         };
         if let Err(e) = document.LoadXml(&HSTRING::from(xml)) {
-            eprintln!("[musecore] toast: load xml: {e}");
+            eprintln!("[museroom] toast: load xml: {e}");
             return;
         }
         let notification = match ToastNotification::CreateToastNotification(&document) {
             Ok(n) => n,
             Err(e) => {
-                eprintln!("[musecore] toast: create: {e}");
+                eprintln!("[museroom] toast: create: {e}");
                 return;
             }
         };
         let sequence = TOAST_SEQ.fetch_add(1, Ordering::SeqCst);
-        let _ = notification.SetTag(&HSTRING::from(format!("musecore-{sequence}")));
-        let _ = notification.SetGroup(&HSTRING::from("musecore"));
+        let _ = notification.SetTag(&HSTRING::from(format!("museroom-{sequence}")));
+        let _ = notification.SetGroup(&HSTRING::from("museroom"));
         let handler = TypedEventHandler::<ToastNotification, windows::core::IInspectable>::new(
             move |_sender, args| {
                 // Button clicks carry their argument; body click is "".
@@ -972,16 +973,16 @@ fn show_windows_toast(
             live_toasts().lock().expect("toasts poisoned").remove(0);
         }
         let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
-            "com.noobicore.musecore",
+            "id.museroom.app",
         ))
         .or_else(|_| ToastNotificationManager::CreateToastNotifier());
         match notifier {
             Ok(notifier) => {
                 if let Err(e) = notifier.Show(&notification) {
-                    eprintln!("[musecore] toast: show: {e}");
+                    eprintln!("[museroom] toast: show: {e}");
                 }
             }
-            Err(e) => eprintln!("[musecore] toast: notifier: {e}"),
+            Err(e) => eprintln!("[museroom] toast: notifier: {e}"),
         }
         let _ = (handler,);
     }

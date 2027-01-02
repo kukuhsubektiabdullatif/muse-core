@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import type { Account, ProxyEntryView, TimezoneOption, VpsInput, VpsMode, VpsState, VpsTunnelStatus } from '../types'
+import type { Account, ProxyEntryView, TimezoneOption, VpsInput, VpsState, VpsTunnelStatus } from '../types'
 import { AVATAR_COLOR_IDS, AVATAR_COLOR_HEX, avatarColorHex, avatarImage, initialOf } from '../avatar'
 import { useI18n } from '../I18nContext'
 import { LOGO_LOCKUP } from '../logo'
 import type { QuotaGroup } from '../quotaGroups'
 import { TimezoneSelect } from './TimezoneSelect'
 
-// MuseRoom 1.1.0 konsep Grid kartu dashboard: beranda tanpa panel samping,
-// kepala chat sempit, dialog +Akun/+Proxy/+VPN, menu ⋮ akun, dan ⓘ.
-// Ukuran/warna/radius mengikuti mockup konsep C persis (lihat styles.css
-// bagian "Grid kartu dashboard").
+// MuseRoom konsep Grid kartu dashboard (mockup konsep 3): beranda tanpa
+// panel samping, kepala chat sempit, dialog +Akun/+Proxy/+VPN, menu ⋮
+// akun, dan ⓘ. Ukuran/warna/radius mengikuti mockup persis (styles.css
+// bagian "Grid kartu dashboard") — jangan diubah beda dari mockup.
 
 export type RouteKind = 'vpn' | 'proxy' | 'direct'
 
@@ -232,6 +232,8 @@ type HomeProps = {
   onAddAccount: () => void
   onAddProxy: () => void
   onAddVpn: () => void
+  onProxyDetail: () => void
+  onVpnDetail: () => void
   onAccountAction: (action: AccountAction, account: Account) => void
 }
 
@@ -286,7 +288,7 @@ export function HomeDashboard(p: HomeProps): JSX.Element {
                 : t.gridAllAwake}
           </p>
         </div>
-        <div className="kpi">
+        <button type="button" className="kpi kpi-click" onClick={p.onProxyDetail}>
           <div className="k">{t.gridProxyWebshare}</div>
           <div className="v">{readable.length ? t.gridProxyLeft(fmtBytes(leftTotal)) : '—'}</div>
           {readable.length ? (
@@ -301,8 +303,9 @@ export function HomeDashboard(p: HomeProps): JSX.Element {
                 ? t.gridProxyUnread
                 : t.gridProxyNone}
           </p>
-        </div>
-        <div className="kpi">
+          <p className="kpi-hint">{t.gridClickDetail}</p>
+        </button>
+        <button type="button" className="kpi kpi-click" onClick={p.onVpnDetail}>
           <div className="k">{vpnProfile ? vpnLabel(vpnProfile.name) : 'VPN'}</div>
           <div className="v">
             {onlineProfile
@@ -320,7 +323,8 @@ export function HomeDashboard(p: HomeProps): JSX.Element {
                 ? vpnProfile.host
                 : t.gridVpnAddHint}
           </p>
-        </div>
+          <p className="kpi-hint">{t.gridClickDetail}</p>
+        </button>
       </div>
 
       <div className="secttl">{t.gridYourAccounts}</div>
@@ -567,13 +571,89 @@ export function AddProxyDialog({
   )
 }
 
-const VPN_MODES: { value: VpsMode; port: number; label: string }[] = [
-  { value: 'ssh', port: 22, label: 'SSH' },
-  { value: 'socks', port: 1080, label: 'SOCKS' },
-  { value: 'http', port: 8080, label: 'HTTP' },
-  { value: 'vless', port: 443, label: 'VLESS' },
-  { value: 'vmess', port: 443, label: 'VMess' }
-]
+
+export function ProxyDetailDialog({
+  groups,
+  onClose,
+  onRefresh,
+  onRename,
+  onRemove,
+  onRekey,
+  onAdd
+}: {
+  groups: QuotaGroup[]
+  onClose: () => void
+  onRefresh: (id: string) => Promise<void>
+  onRename: (id: string, name: string) => Promise<void>
+  onRemove: (id: string) => Promise<void>
+  onRekey: (id: string, apiKey: string) => Promise<void>
+  onAdd: () => void
+}): JSX.Element {
+  const { t } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [editId, setEditId] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [apiKey, setApiKey] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const run = async (fn: () => Promise<void>): Promise<void> => {
+    if (busy) return
+    setBusy(true); setError(null)
+    try { await fn() } catch (err) { setError(String(err).replace(/^Error:\s*/, '')) } finally { setBusy(false) }
+  }
+  return (
+    <GridDialog title={t.gridProxyDetailTitle} onClose={onClose}>
+      {groups.length === 0 ? <p>{t.gridNoGroups}</p> : null}
+      <div className="grid-group-list">
+        {groups.map((g) => {
+          const left = Math.max(0, g.quotaBytes - g.usedBytes)
+          const pct = g.quotaBytes > 0 ? Math.min(100, (left / g.quotaBytes) * 100) : 0
+          return (
+            <div key={g.id} className="grid-group-row">
+              <div className="grid-group-head">
+                <b>{g.name}</b>
+                <span>{t.gridGroupProxies(g.hosts.length)}</span>
+              </div>
+              <div className="grid-bar"><i style={{ width: `${pct}%` }} /></div>
+              <div className="grid-detail">
+                <div className="grid-detail-row"><span>{t.gridGroupLeft}</span><b>{g.officialOk ? fmtBytes(left) : '—'}</b></div>
+                <div className="grid-detail-row"><span>{t.gridGroupUsed}</span><b>{fmtBytes(g.usedBytes)}</b></div>
+                <div className="grid-detail-row"><span>{t.gridGroupQuota}</span><b>{fmtBytes(g.quotaBytes)}</b></div>
+                {g.periodEnd ? <div className="grid-detail-row"><span>{t.gridGroupReset}</span><b>{g.periodEnd}</b></div> : null}
+                {g.lastError ? <div className="grid-detail-row"><span>!</span><b>{g.lastError}</b></div> : null}
+              </div>
+              {g.hosts.length ? <p className="grid-hosts">{g.hosts.join(', ')}</p> : null}
+              <div className="row grid-group-actions">
+                <button type="button" className="grid-btn ghost small" disabled={busy} onClick={() => void run(() => onRefresh(g.id))}>{t.gridRefresh}</button>
+                <button type="button" className="grid-btn ghost small" disabled={busy} onClick={() => { setEditId(editId === g.id ? null : g.id); setName(g.name); setApiKey('') }}>{t.gridEdit}</button>
+                <button type="button" className="grid-btn ghost small danger" disabled={busy} onClick={() => {
+                  if (confirmDelete === g.id) { setConfirmDelete(null); void run(() => onRemove(g.id)) } else setConfirmDelete(g.id)
+                }}>{confirmDelete === g.id ? `${t.gridDeleteGroup}?` : t.gridDeleteGroup}</button>
+              </div>
+              {editId === g.id ? (
+                <div className="grid-group-edit">
+                  <label>{t.gridGroupName}</label>
+                  <input value={name} disabled={busy} onChange={(e) => setName(e.target.value)} />
+                  <label>{t.gridNewApiKey}</label>
+                  <input type="password" value={apiKey} autoComplete="off" disabled={busy} onChange={(e) => setApiKey(e.target.value)} />
+                  <div className="row">
+                    <button type="button" className="grid-btn ghost small" disabled={busy || !name.trim()} onClick={() => void run(async () => { await onRename(g.id, name.trim()); setEditId(null) })}>{t.gridSave}</button>
+                    <button type="button" className="grid-btn ghost small" disabled={busy || !apiKey.trim()} onClick={() => void run(async () => { await onRekey(g.id, apiKey.trim()); setEditId(null) })}>{t.gridRekey}</button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          )
+        })}
+      </div>
+      {error ? <div className="grid-dialog-error" role="alert">{error}</div> : null}
+      <div className="row">
+        <button type="button" className="grid-btn ghost" disabled={busy} onClick={onAdd}>{t.gridAddProxy}</button>
+        <button type="button" className="grid-btn primary" disabled={busy} onClick={onClose}>{t.close}</button>
+      </div>
+    </GridDialog>
+  )
+}
 
 export function AddVpnDialog({
   vps,
@@ -594,17 +674,14 @@ export function AddVpnDialog({
 }): JSX.Element {
   const { t } = useI18n()
   const [name, setName] = useState('')
-  const [mode, setMode] = useState<VpsMode>('ssh')
-  const [host, setHost] = useState('')
-  const [port, setPort] = useState(22)
-  const [user, setUser] = useState('')
-  const [secret, setSecret] = useState('')
+  const [conf, setConf] = useState('')
   const [negara, setNegara] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
-  const isXray = mode === 'vless' || mode === 'vmess'
+  const [editId, setEditId] = useState<string | null>(null)
+  const confFileRef = useRef<HTMLInputElement>(null)
 
   const run = async (fn: () => Promise<void>): Promise<void> => {
     if (busy) return
@@ -624,23 +701,18 @@ export function AddVpnDialog({
     run(async () => {
       await onSave(
         {
+          id: editId,
           name: name.trim(),
-          mode,
-          host: host.trim(),
-          port: Number(port) || 0,
-          user: user.trim(),
-          auth: 'password',
-          keyPath: '',
+          mode: 'wireguard',
           localPort: 0,
           negara: negara.trim().toUpperCase()
         },
-        secret || undefined
+        conf || undefined
       )
       setNote(t.gridVpnSaved(name.trim()))
+      setEditId(null)
       setName('')
-      setHost('')
-      setUser('')
-      setSecret('')
+      setConf('')
       setNegara('')
     })
 
@@ -660,7 +732,7 @@ export function AddVpnDialog({
                   <span className="grid-profile-main">
                     <b>{pr.name}</b>
                     <small>
-                      {pr.mode.toUpperCase()} · {pr.host}
+                      WireGuard · {pr.host}
                       {st?.state === 'error' && st.error ? ` · ${st.error}` : ''}
                     </small>
                   </span>
@@ -692,6 +764,19 @@ export function AddVpnDialog({
                   )}
                   <button
                     type="button"
+                    className="grid-btn ghost small"
+                    disabled={busy}
+                    onClick={() => {
+                      setEditId(pr.id)
+                      setName(pr.name)
+                      setConf('')
+                      setNegara(pr.negara)
+                    }}
+                  >
+                    {t.gridEdit}
+                  </button>
+                  <button
+                    type="button"
                     className="grid-btn ghost small danger"
                     disabled={busy}
                     onClick={() => {
@@ -721,53 +806,35 @@ export function AddVpnDialog({
         disabled={busy}
         onChange={(e) => setName(e.target.value)}
       />
-      <label htmlFor="grid-vpn-mode">{t.gridProfileKind}</label>
-      <select
-        id="grid-vpn-mode"
-        value={mode}
-        disabled={busy}
-        onChange={(e) => {
-          const next = e.target.value as VpsMode
-          setMode(next)
-          setPort(VPN_MODES.find((m) => m.value === next)?.port ?? 22)
-        }}
-      >
-        {VPN_MODES.map((m) => (
-          <option key={m.value} value={m.value}>
-            {m.label}
-          </option>
-        ))}
-      </select>
-      {!isXray ? (
-        <>
-          <label htmlFor="grid-vpn-host">{t.gridHost}</label>
-          <input id="grid-vpn-host" value={host} disabled={busy} onChange={(e) => setHost(e.target.value)} />
-          <div className="grid-field-pair">
-            <span>
-              <label htmlFor="grid-vpn-port">{t.gridPort}</label>
-              <input
-                id="grid-vpn-port"
-                type="number"
-                value={port}
-                disabled={busy}
-                onChange={(e) => setPort(Number(e.target.value))}
-              />
-            </span>
-            <span>
-              <label htmlFor="grid-vpn-user">{t.gridUser}</label>
-              <input id="grid-vpn-user" value={user} disabled={busy} onChange={(e) => setUser(e.target.value)} />
-            </span>
-          </div>
-        </>
-      ) : null}
-      <label htmlFor="grid-vpn-secret">{isXray ? t.gridLinkSecret : t.gridSecret}</label>
-      <input
-        id="grid-vpn-secret"
-        type="password"
-        value={secret}
+      <label htmlFor="grid-vpn-conf">{t.gridWgConf}</label>
+      <textarea
+        id="grid-vpn-conf"
+        value={conf}
+        placeholder={editId ? t.gridWgConfKeep : t.gridWgConfHint}
+        rows={7}
         autoComplete="off"
         disabled={busy}
-        onChange={(e) => setSecret(e.target.value)}
+        onChange={(e) => setConf(e.target.value)}
+      />
+      <div className="row">
+        <button type="button" className="grid-btn ghost small" disabled={busy} onClick={() => confFileRef.current?.click()}>
+          {t.gridWgPickFile}
+        </button>
+      </div>
+      <input
+        ref={confFileRef}
+        type="file"
+        accept=".conf,text/plain"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          e.target.value = ''
+          if (!file) return
+          void file.text().then((text) => {
+            setConf(text)
+            if (!name.trim()) setName(file.name.replace(/\.conf$/i, ''))
+          })
+        }}
       />
       <label htmlFor="grid-vpn-country">{t.gridCountry}</label>
       <input
@@ -791,10 +858,15 @@ export function AddVpnDialog({
         <button type="button" className="grid-btn ghost" disabled={busy} onClick={onClose}>
           {t.close}
         </button>
+        {editId ? (
+          <button type="button" className="grid-btn ghost" disabled={busy} onClick={() => { setEditId(null); setName(''); setConf('') }}>
+            {t.gridCancelEdit}
+          </button>
+        ) : null}
         <button
           type="button"
           className="grid-btn primary"
-          disabled={busy || !name.trim() || (!isXray && !host.trim()) || (isXray && !secret.trim())}
+          disabled={busy || !name.trim() || (!editId && !conf.trim())}
           onClick={() => void save()}
         >
           {busy ? t.gridSaving : t.gridSaveVpn}

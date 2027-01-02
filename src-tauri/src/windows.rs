@@ -385,7 +385,7 @@ mod tests {
 
     #[test]
     fn wipe_profile_refuses_escaping_partition_names() {
-        let root = std::env::temp_dir().join("musecore-wipe-profile-test");
+        let root = std::env::temp_dir().join("museroom-wipe-profile-test");
         let sessions = root.join("sessions");
         let victim = root.join("victim");
         let _ = std::fs::remove_dir_all(&root);

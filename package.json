@@ -1,9 +1,9 @@
 {
-  "name": "musecore",
+  "name": "museroom",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
-  "description": "MuseRoom \u2014 Muse account manager (Tauri)",
+  "description": "MuseRoom desktop: multi-account Muse workspace with per-account proxy/VPN routes",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && node build-ui.mjs",

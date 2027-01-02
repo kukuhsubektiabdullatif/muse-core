@@ -84,7 +84,7 @@ fn unread_tooltip(lang: Language, count: usize) -> String {
 /// Creates the tray icon and its handlers (called once in `setup`).
 pub fn init(app: &AppHandle) {
     let icon = tray_icon_png();
-    let mut builder = TrayIconBuilder::with_id("musecore-tray")
+    let mut builder = TrayIconBuilder::with_id("museroom-tray")
         // Left click toggles the window; the menu opens on right click.
         .show_menu_on_left_click(false)
         .tooltip("MuseRoom")
@@ -105,7 +105,7 @@ pub fn init(app: &AppHandle) {
             }
             refresh(app);
         }
-        Err(err) => eprintln!("[musecore] tray: {err}"),
+        Err(err) => eprintln!("[museroom] tray: {err}"),
     }
 }
 
@@ -114,7 +114,7 @@ pub fn destroy(app: &AppHandle) {
     if let Some(state) = app.try_state::<TrayState>() {
         let _ = state.icon.lock().expect("tray state poisoned").take();
     }
-    let _ = app.remove_tray_by_id("musecore-tray");
+    let _ = app.remove_tray_by_id("museroom-tray");
 }
 
 /// Rebuilds the tray menu + tooltip from the current accounts / settings /

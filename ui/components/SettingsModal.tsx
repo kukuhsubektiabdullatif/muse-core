@@ -25,7 +25,7 @@ export function SettingsModal({ onClose, vps, onVps }: Props): JSX.Element {
   const [settings, setSettings] = useState<AppSettings>({
     notificationsEnabled: true,
     theme: 'dark',
-    sidebarHidden: false,
+    chromeHidden: false,
     language: 'en'
   })
   const [loaded, setLoaded] = useState(false)

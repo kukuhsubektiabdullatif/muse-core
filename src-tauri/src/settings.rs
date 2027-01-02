@@ -1,8 +1,7 @@
-//! App settings — the Rust counterpart of `settings.ts`.
-//!
-//! One `settings.json` in the app data directory, same shape as Electron's so
-//! the file reads across both versions. The UI reads it at startup (theme,
-//! language, sidebar state) and writes back on change.
+//! Pengaturan aplikasi: satu `settings.json` di folder data, dibaca UI
+//! saat mulai (tema, bahasa, chrome chat) dan ditulis balik saat berubah.
+//! Field lama yang sudah dibuang diabaikan serde; `sidebarHidden` lama
+//! tetap terbaca lewat alias `chrome_hidden`.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -23,28 +22,16 @@ pub enum Language {
     En,
 }
 
-/// A skill saved by the user from the Skill Library panel. `content` is the
-/// prompt copied to the clipboard as-is.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CustomSkill {
-    pub id: String,
-    pub name: String,
-    pub desc: String,
-    pub content: String,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     /// Windows toast notifications while the app is not focused.
     pub notifications_enabled: bool,
     pub theme: ThemeMode,
-    /// Sidebar collapsed (the Muse views take the full width).
-    pub sidebar_hidden: bool,
+    /// Chrome chat disembunyikan (view Muse mengambil lebar penuh).
+    #[serde(alias = "sidebarHidden")]
+    pub chrome_hidden: bool,
     pub language: Language,
-    /// User-saved skills (Skill Library). Optional in old files: default empty.
-    pub custom_skills: Vec<CustomSkill>,
     /// "Selalu izinkan" approval kinds, `accountId|kind` (Android parity:
     /// only the same kind of approval is auto-allowed, never everything).
     #[serde(default)]
@@ -59,11 +46,10 @@ impl Default for AppSettings {
         Self {
             notifications_enabled: true,
             theme: ThemeMode::Dark,
-            sidebar_hidden: false,
+            chrome_hidden: false,
             // Same default as Electron. Locale sniffing ("id-ID" -> id) comes
             // with the first-run step; this keeps old files identical.
             language: Language::En,
-            custom_skills: Vec::new(),
             approval_always: Vec::new(),
             approval_log: Vec::new(),
         }
@@ -76,9 +62,9 @@ impl Default for AppSettings {
 pub struct SettingsPatch {
     pub notifications_enabled: Option<bool>,
     pub theme: Option<ThemeMode>,
-    pub sidebar_hidden: Option<bool>,
+    #[serde(alias = "sidebarHidden")]
+    pub chrome_hidden: Option<bool>,
     pub language: Option<Language>,
-    pub custom_skills: Option<Vec<CustomSkill>>,
     pub approval_always: Option<Vec<String>>,
     pub approval_log: Option<Vec<String>>,
 }
@@ -109,14 +95,11 @@ impl SettingsStore {
         if let Some(v) = patch.theme {
             self.current.theme = v;
         }
-        if let Some(v) = patch.sidebar_hidden {
-            self.current.sidebar_hidden = v;
+        if let Some(v) = patch.chrome_hidden {
+            self.current.chrome_hidden = v;
         }
         if let Some(v) = patch.language {
             self.current.language = v;
-        }
-        if let Some(v) = patch.custom_skills {
-            self.current.custom_skills = v;
         }
         if let Some(v) = patch.approval_always {
             self.current.approval_always = v;
@@ -144,7 +127,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("musecore-settings-{name}"));
+        let dir = std::env::temp_dir().join(format!("museroom-settings-{name}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -155,12 +138,12 @@ mod tests {
         let dir = temp_dir("reload");
         let mut store = SettingsStore::load(&dir);
         assert_eq!(store.get().theme, ThemeMode::Dark);
-        assert!(!store.get().sidebar_hidden);
+        assert!(!store.get().chrome_hidden);
 
         store
             .update(SettingsPatch {
                 theme: Some(ThemeMode::Light),
-                sidebar_hidden: Some(true),
+                chrome_hidden: Some(true),
                 ..Default::default()
             })
             .unwrap();
@@ -168,32 +151,24 @@ mod tests {
 
         let reloaded = SettingsStore::load(&dir);
         assert_eq!(reloaded.get().theme, ThemeMode::Light);
-        assert!(reloaded.get().sidebar_hidden);
+        assert!(reloaded.get().chrome_hidden);
         // Untouched fields keep their default.
         assert!(reloaded.get().notifications_enabled);
     }
 
     #[test]
-    fn custom_skills_survive_reload_and_old_file_defaults_empty() {
-        let dir = temp_dir("skills");
-        fs::write(dir.join("settings.json"), r#"{"language":"id"}"#).unwrap();
-        let mut store = SettingsStore::load(&dir);
-        assert!(store.get().custom_skills.is_empty());
-
-        let skill = CustomSkill {
-            id: "s1".into(),
-            name: "Riset".into(),
-            desc: "Bantu riset".into(),
-            content: "Baca aturan ini...".into(),
-        };
-        store
-            .update(SettingsPatch { custom_skills: Some(vec![skill.clone()]), ..Default::default() })
-            .unwrap();
-        drop(store);
-
-        let reloaded = SettingsStore::load(&dir);
-        assert_eq!(reloaded.get().custom_skills, vec![skill]);
-        assert_eq!(reloaded.get().language, Language::Id);
+    fn old_settings_file_with_removed_fields_still_loads() {
+        let dir = temp_dir("old-file");
+        // File lama: sidebarHidden + customSkills harus terbaca/diabaikan,
+        // bukan membuat pengaturan gagal dimuat.
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"language":"id","sidebarHidden":true,"customSkills":[{"id":"s1","name":"Riset","desc":"","content":"x"}]}"#,
+        )
+        .unwrap();
+        let store = SettingsStore::load(&dir);
+        assert_eq!(store.get().language, Language::Id);
+        assert!(store.get().chrome_hidden);
     }
 
     #[test]

@@ -35,7 +35,7 @@ const PROFILE_SCRIPT: &str = r#"(async () => {
   // Muse renders the agent avatar as a looping <video> (blob, ~5s, multiple
   // instances). All instances share the same blob. We must capture a
   // DETERMINISTIC frame (t=0 = idle/default pose), never the live playhead,
-  // otherwise the sidebar photo changes with the animation.
+  // otherwise the dashboard photo changes with the animation.
   const isAvatarVideo = (v) => {
     const r = v.getBoundingClientRect();
     const cls = (v.className && v.className.toString()) || '';
@@ -357,7 +357,7 @@ async fn read_login_state(view: &tauri::Webview) -> bool {
                 Ok(())
             })();
             if let Err(err) = result {
-                eprintln!("[musecore] profile cookie: {err}");
+                eprintln!("[museroom] profile cookie: {err}");
                 settle(&done, false);
             }
         });
@@ -448,7 +448,7 @@ async fn scan_profile(view: &tauri::Webview) -> (Option<String>, Option<String>,
                 Ok(())
             })();
             if let Err(err) = result {
-                eprintln!("[musecore] profile scan: {err}");
+                eprintln!("[museroom] profile scan: {err}");
                 settle(&done, String::new());
             }
         });
