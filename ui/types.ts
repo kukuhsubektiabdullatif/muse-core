@@ -25,7 +25,7 @@ export type ThemeMode = 'system' | 'dark' | 'light'
 /** UI language. */
 export type Language = 'id' | 'en'
 
-/** A skill saved by the user from the Skill Library panel. */
+/** Skill tersimpan lama di settings.json (data lama tetap terbaca). */
 export type CustomSkill = {
   id: string
   name: string
@@ -253,7 +253,7 @@ export type ProxyPatch = {
   lock?: boolean
 }
 
-/** Rejected line of a bulk/JSON import (blank lines are skipped, not errors). */
+/** Baris impor yang ditolak backend (kompatibilitas data lama). */
 export type ProxyRejectedIssue = {
   line: number
   reason: string
@@ -283,17 +283,7 @@ export type ProxyJsonImportResult =
   | { ok: true; path: string; result: ProxyImportResult }
   | { ok: false; reason: 'canceled' | 'invalid-json' | 'too-large' }
 
-/** `skills_export_json` result. */
-export type SkillExportResult =
-  | { ok: true; path: string; count: number }
-  | { ok: false; reason: 'canceled' | 'write-failed' }
-
-/** `skills_import_json` result; `reason` is an error message on bad files. */
-export type SkillImportResult =
-  | { ok: true; path: string; added: number }
-  | { ok: false; reason: string }
-
-/** Ringkasan isi file `.musecorebackup` (dipakai di pesan sukses). */
+/** Ringkasan isi cadangan (dipakai di pesan sukses). */
 export type BackupSummary = {
   accounts: number
   proxies: number
@@ -541,3 +531,12 @@ export type UpdateStatus =
   | { state: 'ready'; version: string }
   | { state: 'none' }
   | { state: 'error'; message: string }
+
+/** Baris `quota_meter`: byte lewat relay per label (id akun / `vps:<nama>`). */
+export type MeterEntry = {
+  label: string
+  todayUp: number
+  todayDown: number
+  cycleUp: number
+  cycleDown: number
+}

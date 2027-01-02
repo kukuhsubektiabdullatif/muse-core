@@ -61,18 +61,30 @@ try {
 }
 console.log('ui/ rebuilt: index.html + assets/app.js + assets/app.css')
 
-// MuseRoom 0.8.0: ikon aplikasi + tray dari logo pintu asli Android.
+// Ikon aplikasi + tray dari logo pintu asli (door-icon.b64.txt).
 // Berkas ikon biner tidak bisa didorong lewat konektor GitHub (teks saja),
 // jadi sumbernya teks base64 dan ikon dibuat ulang tiap build.
-try {
-  const b64 = readFileSync(join(ui, 'door-icon.b64.txt'), 'utf8').trim()
-  const src = join(tmpdir(), 'museroom-door-icon.png')
-  writeFileSync(src, Buffer.from(b64, 'base64'))
-  const iconsDir = resolve(import.meta.dirname, 'src-tauri', 'icons')
-  execFileSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['tauri', 'icon', src, '-o', iconsDir], { stdio: 'inherit' })
-  const traySrc = join(iconsDir, '32x32.png')
-  if (existsSync(traySrc)) copyFileSync(traySrc, resolve(import.meta.dirname, 'src-tauri', 'tray.png'))
-  console.log('icons regenerated from door logo')
-} catch (err) {
-  console.warn('icon regeneration skipped:', err.message)
+// GAGAL KERAS bila regenerasi gagal: installer CI tidak boleh diam-diam
+// membawa ikon lama (analisa desktop 1.0.0).
+const b64 = readFileSync(join(ui, 'door-icon.b64.txt'), 'utf8').trim()
+if (!b64) throw new Error('door-icon.b64.txt kosong: ikon tidak bisa dibuat')
+const doorPng = Buffer.from(b64, 'base64')
+if (doorPng.length < 8 || doorPng.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') {
+  throw new Error('door-icon.b64.txt bukan PNG yang valid: ikon tidak bisa dibuat')
 }
+const src = join(tmpdir(), 'museroom-door-icon.png')
+writeFileSync(src, doorPng)
+const iconsDir = resolve(import.meta.dirname, 'src-tauri', 'icons')
+execFileSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['tauri', 'icon', src, '-o', iconsDir], { stdio: 'inherit' })
+const traySrc = join(iconsDir, '32x32.png')
+if (!existsSync(traySrc)) throw new Error('ikon 32x32.png tidak terbuat: tray tidak bisa dibuat')
+copyFileSync(traySrc, resolve(import.meta.dirname, 'src-tauri', 'tray.png'))
+for (const required of ['icon.ico', '32x32.png', '128x128.png', '128x128@2x.png']) {
+  if (!existsSync(join(iconsDir, required))) {
+    throw new Error(`ikon ${required} tidak terbuat dari logo pintu`)
+  }
+}
+if (!existsSync(resolve(import.meta.dirname, 'src-tauri', 'tray.png'))) {
+  throw new Error('tray.png tidak terbuat dari logo pintu')
+}
+console.log('icons regenerated from door logo')

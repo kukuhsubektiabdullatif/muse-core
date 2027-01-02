@@ -7,24 +7,24 @@ const TABS_ID: { title: string; steps: string[] }[] = [
   {
     title: 'Cara pakai',
     steps: [
-      'Tambah akun lewat tombol + di sidebar, lalu login Muse di jendela akun itu. Tiap akun punya sesi sendiri, tidak bocor antar akun.',
-      'Ketuk akun untuk membukanya, ketuk lagi akun lain untuk pindah. Menutup jendela utama hanya menyembunyikan ke tray, pekerjaan tidak terjeda; keluar penuh dari menu tray.',
-      'Tombol Kembali ke Muse di kepala selalu pulang ke halaman utama muse.ai bila nyangkut di halaman lain seperti GitHub.',
-      'Strip akun bisa digulir dengan panah atau roda mouse; panah hanya menggulir, pindah akun tetap ketuk akunnya.'
+      'Tambah akun lewat tombol + Akun di beranda, pilih jalurnya, lalu login Muse di dalamnya. Tiap akun punya sesi sendiri, tidak bocor antar akun.',
+      'Ketuk Buka chat pada kartu akun untuk membukanya. Di dalam chat, strip avatar di kepala untuk pindah akun dan ‹ Kembali ke Muse untuk pulang ke beranda. Menutup jendela utama hanya menyembunyikan ke tray, pekerjaan tidak terjeda; keluar penuh dari menu tray.',
+      'Bila nyangkut di halaman lain seperti GitHub, menu ⋮ di kepala chat punya Halaman utama Muse untuk pulang ke muse.ai.',
+      'Strip avatar bisa digulir dengan roda mouse; pindah akun tetap ketuk avatarnya. Menu ⋮ tiap kartu berisi ganti jalur, zona waktu & bahasa, avatar, nama, tes kecepatan, tidurkan, dan hapus akun.'
     ]
   },
   {
     title: 'Proxy & Monitoring',
     steps: [
-      'Menu + Proxy: tempel API key Webshare, 10 proxy grup itu muncul dan bisa dipilih per akun. Kuota 1 GB dibagi satu grup 10 proxy, bukan per proxy.',
-      'Monitoring menampilkan sisa kuota resmi Webshare dan tanggal kembali penuh, termasuk pemakaian di luar MuseRoom.',
-      'Akun bisa memakai Proxy, VPS, atau jaringan PC langsung. Ganti jalur dari panel akun; zona waktu dan bahasa mengikuti negara jalur itu, bisa diatur manual per akun.'
+      'Tombol + Proxy: tempel API key Webshare, proxy grup itu muncul dan bisa dipilih per akun lewat menu Ganti jalur. Kuota dibagi satu grup, bukan per proxy.',
+      'Kartu ringkasan di beranda menampilkan akun bangun, sisa kuota resmi Webshare, dan status VPN, termasuk pemakaian di luar MuseRoom.',
+      'Akun bisa memakai Proxy, VPN, atau jaringan PC langsung. Ganti jalur dari menu ⋮ kartu akun; zona waktu dan bahasa mengikuti negara jalur itu, bisa diatur manual per akun.'
     ]
   },
   {
     title: 'Cadangan HP/PC',
     steps: [
-      'Menu Cadangan: Ekspor .mrbak membuat satu berkas terenkripsi kata sandi buatanmu. Berkas yang sama bisa diimpor di MuseRoom Android, dan cadangan dari HP bisa diimpor di sini.',
+      'ⓘ lalu Cadangan: Ekspor .mrbak membuat satu berkas terenkripsi kata sandi buatanmu. Berkas yang sama bisa diimpor di MuseRoom Android, dan cadangan dari HP bisa diimpor di sini.',
       'Impor memilih Gabung (akun bernama sama dilewati) atau Ganti semua. Kata sandi salah ditolak dan data lama tidak berubah; salinan undo otomatis disimpan.',
       'Sesi login tidak ikut cadangan, jadi sesudah impor login tiap akun sekali lagi. Tanpa kata sandi berkas tidak bisa dibuka siapa pun, jangan kirim kata sandinya ke siapa pun.'
     ]
@@ -40,7 +40,7 @@ const TABS_ID: { title: string; steps: string[] }[] = [
   {
     title: 'Update',
     steps: [
-      'Nomor versi tampil di kepala aplikasi dan di Pengaturan, bagian Tentang.',
+      'Nomor versi tampil di ⓘ, bagian Tentang.',
       'Tombol Cek update di Tentang memeriksa rilis terbaru tanpa mengirim data apa pun.',
       'Bila ada update, unduh installernya dan pasang menimpa versi lama. Data akun, proxy, dan pengaturan tetap, tidak perlu uninstall.'
     ]
@@ -51,24 +51,24 @@ const TABS_EN: { title: string; steps: string[] }[] = [
   {
     title: 'How to use',
     steps: [
-      'Add an account with the + button in the sidebar, then sign in to Muse in that account window. Each account has its own session.',
-      'Click an account to open it. Closing the main window only hides it to the tray; work is not paused. Quit fully from the tray menu.',
-      'The Back to Muse button in the header always returns to muse.ai if you get stuck on another page such as GitHub.',
-      'The account strip scrolls with arrows or the mouse wheel; arrows only scroll, click an account to switch.'
+      'Add an account with the + Account button on the home screen, pick its route, then sign in to Muse inside it. Each account has its own session.',
+      'Click Open chat on an account card. Inside the chat, the avatar strip switches accounts and Back to Muse returns home. Closing the main window only hides it to the tray; work is not paused. Quit fully from the tray menu.',
+      'If you get stuck on another page such as GitHub, the ⋮ menu in the chat header has Muse home page to return to muse.ai.',
+      'The avatar strip scrolls with the mouse wheel; click an avatar to switch. Each card ⋮ menu has change route, timezone & language, avatar, rename, speed test, sleep, and delete.'
     ]
   },
   {
     title: 'Proxy & Monitoring',
     steps: [
-      '+ Proxy menu: paste a Webshare API key and that group of 10 proxies appears for per-account selection. The 1 GB quota is shared by the whole group.',
-      'Monitoring shows the official Webshare quota left and reset date, including usage outside MuseRoom.',
-      'An account can use a Proxy, a VPS, or the PC network directly. Timezone and language follow the route country and can be set manually per account.'
+      '+ Proxy button: paste a Webshare API key and that group of proxies appears for per-account selection via Change route. The quota is shared by the whole group.',
+      'The summary cards on the home screen show accounts awake, official Webshare quota left, and VPN status, including usage outside MuseRoom.',
+      'An account can use a Proxy, a VPN, or the PC network directly. Change route from the card ⋮ menu; timezone and language follow the route country and can be set manually per account.'
     ]
   },
   {
     title: 'Phone/PC backup',
     steps: [
-      'Backup menu: Export .mrbak creates one password-encrypted file. The same file imports in MuseRoom Android, and a phone backup imports here.',
+      'ⓘ then Backup: Export .mrbak creates one password-encrypted file. The same file imports in MuseRoom Android, and a phone backup imports here.',
       'Import merges (same-name accounts are skipped) or replaces everything. A wrong password is rejected and current data is untouched; an undo copy is saved automatically.',
       'Login sessions are not included, so sign in once per account after importing. Without the password nobody can open the file.'
     ]
@@ -84,7 +84,7 @@ const TABS_EN: { title: string; steps: string[] }[] = [
   {
     title: 'Updates',
     steps: [
-      'The version number shows in the app header and in Settings, About section.',
+      'The version number shows under ⓘ, About.',
       'Check for updates in About looks for the latest release without sending any data.',
       'Install an update over the old version. Accounts, proxies, and settings are kept; no uninstall needed.'
     ]

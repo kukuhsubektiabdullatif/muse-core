@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   Account,
   AppSettings,
   ChangeProxyResult,
+  MeterEntry,
+  ProxyEntryView,
   TabsSnapshot,
   TimezoneOption,
   TimezonesResult,
@@ -11,104 +13,101 @@ import type {
   VpsState,
   VpsTunnelStatus
 } from './types'
-import { FocusRail, FocusTopBar } from './components/FocusRail'
-import { TabBar } from './components/TabBar'
+import {
+  AboutDialog,
+  AddAccountDialog,
+  AddProxyDialog,
+  AddVpnDialog,
+  AvatarDialog,
+  ChatHead,
+  DetailDialog,
+  HomeDashboard,
+  RenameDialog,
+  SpeedDialog,
+  TzDialog,
+  vpnLabel,
+  type AccountAction,
+  type MenuItem,
+  type RouteInfo
+} from './components/GridDashboard'
 import { PanelHeaders } from './components/PanelHeaders'
 import { ConfirmModal } from './components/ConfirmModal'
 import { ProxySetupModal } from './components/ProxySetupModal'
 import { ChangeProxyModal } from './components/ChangeProxyModal'
-import { ProxyPoolPanel } from './components/ProxyPoolPanel'
 import { SettingsModal } from './components/SettingsModal'
 import { BackupModal } from './components/BackupModal'
+import { GuideModal } from './components/GuideModal'
 import { VpsGateBanner } from './components/VpsGateBanner'
-import { VpsPanel } from './components/VpsPanel'
 import { HostkeyModal } from './components/HostkeyModal'
-import { SlotPanel } from './components/SlotPanel'
-import { SessionMonitorPanel } from './components/SessionMonitorPanel'
-import { SkillPanel } from './components/SkillPanel'
-import { McpPanel } from './components/McpPanel'
 import { RouteCheckModal } from './components/RouteCheckModal'
+import { fileToJpegDataUrl } from './avatar'
+import { setQuotaGroups, useQuotaGroups } from './quotaGroups'
 import { watchTheme } from './theme'
 import { I18nContext } from './I18nContext'
 import { getDict } from './i18n'
 
 type DeleteState = { id: string; label: string } | null
+type DialogState =
+  | { kind: 'addAccount' | 'addProxy' | 'addVpn' | 'guide' | 'settings' | 'backup' | 'about' }
+  | { kind: 'rename' | 'tz' | 'avatar' | 'detail' | 'speed'; accountId: string }
+  | null
 
 const DEFAULT_SETTINGS: AppSettings = {
   notificationsEnabled: true,
   theme: 'dark',
-  sidebarHidden: false,
-  language: 'en'
+  sidebarHidden: true,
+  language: 'id'
 }
 
 const EMPTY_SNAPSHOT: TabsSnapshot = { tabs: [], panels: [], split: false }
 
 /**
- * Main window: sidebar (accounts, pool, settings) plus the Muse view of the
- * selected account.
+ * MuseRoom 1.1.0 konsep Grid kartu dashboard: beranda kartu akun tanpa panel
+ * samping, chat berkepala sempit. View native diparkir (hideViews) setiap
+ * beranda/dialog/menu chat terbuka, supaya tidak ada klik yang terasa diam.
  */
 export function App(): JSX.Element {
   const [accounts, setAccounts] = useState<Account[]>([])
+  const [screen, setScreen] = useState<'home' | 'chat'>('home')
+  const [dialog, setDialog] = useState<DialogState>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [del, setDel] = useState<DeleteState>(null)
-  const [adding] = useState(false)
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [focusOverlay, setFocusOverlay] = useState(false)
-  /** Popup Backup & restore (hamburger menu). */
-  const [backupOpen, setBackupOpen] = useState(false)
-  /** Connection popup + the account it is being set up for (created on open). */
+  /** Popup koneksi akun baru / sambung ulang akun logout. */
   const [proxy, setProxy] = useState<{ accountId: string; reconnect?: boolean } | null>(null)
-  const [poolOpen, setPoolOpen] = useState(false)
-  /** VPS screen panel (docked like the proxy pool). */
-  const [vpsOpen, setVpsOpen] = useState(false)
-  /** Slot akun screen (fitur #3), docked like the proxy pool. */
-  const [slotOpen, setSlotOpen] = useState(false)
-  /** Monitor sesi screen (fitur #4), docked like the proxy pool. */
-  const [monitorOpen, setMonitorOpen] = useState(false)
-  /** Account to open in the slot detail when jumping from the monitor. */
-  const [slotFocusId, setSlotFocusId] = useState<string | null>(null)
-  /** Tab "Skill": katalog prompt, docked like the proxy pool. */
-  const [skillOpen, setSkillOpen] = useState(false)
-  const [mcpOpen, setMcpOpen] = useState(false)
-  /** Skill "Kirim" yang menunggu akunnya terbuka (diisi setelah route check). */
-  const pendingSkillRef = useRef<{ accountId: string; text: string } | null>(null)
-  /** Pesan singkat di atas konten (gagal tempel skill ke chat Muse). */
   const [appNote, setAppNote] = useState<string | null>(null)
   const appNoteTimer = useRef<number | null>(null)
-  /** Akun yang barusan ditolak gate "Wajib lewat VPS" (banner tetap muncul untuknya). */
   const [blockedAttemptId, setBlockedAttemptId] = useState<string | null>(null)
-  /** Account ids with a standalone Muse window open (block slot delete). */
-  const [openWindowIds, setOpenWindowIds] = useState<string[]>([])
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
   const [snap, setSnap] = useState<TabsSnapshot>(EMPTY_SNAPSHOT)
-  /** Header "Change IP": which account's connection popup is open. */
   const [changeIp, setChangeIp] = useState<string | null>(null)
-  /** Pre-entry route check: account whose Muse is waiting for IP/location/timezone confirmation. */
   const [routeCheck, setRouteCheck] = useState<string | null>(null)
-  /** Accounts already confirmed this session (their Muse opens straight away). */
   const [routeConfirmed, setRouteConfirmed] = useState<Set<string>>(() => new Set())
   const [activeId, setActiveId] = useState<string | null>(null)
-  /** VPS profiles + "Wajib lewat VPS" (`vps.json`). */
+  const [version, setVersion] = useState('')
   const [vps, setVps] = useState<VpsState>({ profiles: [], selected: null, required: false, autoConnect: false })
   const [vpsHostkey, setVpsHostkey] = useState<VpsHostkeyPrompt | null>(null)
   const [vpsBusy, setVpsBusy] = useState(false)
   const [vpsError, setVpsError] = useState<string | null>(null)
-  /** Live tunnel status per VPS profile (`profileId -> status`); missing = off. */
   const [vpsStatuses, setVpsStatuses] = useState<Record<string, VpsTunnelStatus>>({})
-  /** "World time": dropdown options + effective/auto/explicit timezone per account. */
+  const [vpsExitIps, setVpsExitIps] = useState<Record<string, string>>({})
   const [tzOptions, setTzOptions] = useState<TimezoneOption[]>([])
   const [tzInfo, setTzInfo] = useState<TimezonesResult>({ options: [], effective: {}, explicit: {}, auto: {}, localeOptions: [], localeEffective: {}, localeAuto: {} })
+  const [meter, setMeter] = useState<MeterEntry[]>([])
+  const [proxies, setProxies] = useState<ProxyEntryView[]>([])
+  const groups = useQuotaGroups()
   const t = getDict(appSettings.language)
-  /** Bahasa terbaru untuk callback async (pesan error tetap ikut bahasa aktif). */
   const appSettingsRef = useRef(appSettings)
   appSettingsRef.current = appSettings
   const { tabs, panels, split } = snap
 
-  // Show the version in the window's title bar (Windows uses the HTML title).
   useEffect(() => {
     window.muse
       .getVersion()
       .then((v) => {
-        if (v) document.title = `MuseRoom ${v}`
+        if (v) {
+          setVersion(v)
+          document.title = `MuseRoom ${v}`
+        }
       })
       .catch(() => undefined)
   }, [])
@@ -118,29 +117,47 @@ export function App(): JSX.Element {
     setActiveId(await window.muse.getActive())
   }, [])
 
+  /** Monitoring beranda: kelompok kuota Webshare + meter + daftar proxy. */
+  const loadMonitoring = useCallback(() => {
+    window.muse.quotaGroups().then(setQuotaGroups).catch(() => undefined)
+    window.muse.quotaMeter().then(setMeter).catch(() => undefined)
+    window.muse.listProxies().then(setProxies).catch(() => undefined)
+  }, [])
+
   useEffect(() => {
     void refresh()
+    loadMonitoring()
+    // Kelompok basi disegarkan sekali di awal (tanpa memaksa), seperti panel lama.
+    window.muse
+      .quotaGroups()
+      .then(async (list) => {
+        for (const g of list.filter((x) => x.stale)) {
+          setQuotaGroups(await window.muse.quotaGroupRefresh(g.id, false))
+        }
+      })
+      .catch(() => undefined)
+    const timer = window.setInterval(loadMonitoring, 15000)
     window.muse.listTabs().then(setSnap).catch(() => undefined)
     const offActive = window.muse.onActiveChanged((id) => setActiveId(id))
     const offChanged = window.muse.onAccountChanged((account) => {
       setAccounts((prev) => prev.map((a) => (a.id === account.id ? account : a)))
     })
-    // Keep the sidebar in sync whenever the main process changes the list
-    // (add/remove from any source: UI, tray, another window, IPC).
     const offList = window.muse.onListChanged((list) => {
       setAccounts(list)
       window.muse.getActive().then(setActiveId).catch(() => undefined)
     })
     const offTabs = window.muse.onTabsChanged((s) => setSnap(s))
+    const offPool = window.muse.onPoolReplaced((entries) => setProxies(entries))
     return () => {
+      window.clearInterval(timer)
       offActive()
       offChanged()
       offList()
       offTabs()
+      offPool()
     }
-  }, [refresh])
+  }, [refresh, loadMonitoring])
 
-  /** Re-reads the timezone options and per-account effective/auto zones. */
   const refreshTimezones = useCallback(() => {
     window.muse
       .getTimezones()
@@ -151,7 +168,6 @@ export function App(): JSX.Element {
       .catch(() => undefined)
   }, [])
 
-  /** Re-reads every profile's live tunnel status (after connect/disconnect). */
   const refreshVpsStatuses = useCallback(() => {
     window.muse
       .getVpsStatuses()
@@ -165,9 +181,6 @@ export function App(): JSX.Element {
       .catch(() => undefined)
   }, [])
 
-  // VPS gate: an account tied to a VPS profile is blocked while `required` is
-  // on and that profile's tunnel is offline. The banner names the profile and
-  // connects it in place.
   useEffect(() => {
     const syncVps = (): void => {
       window.muse.getVps().then(setVps).catch(() => undefined)
@@ -180,12 +193,17 @@ export function App(): JSX.Element {
       if (!id) return
       setVpsStatuses((prev) => ({ ...prev, [id]: status }))
       if (status.state === 'online') setVpsError(null)
-      // Tunnel online/offline can flip the route country (VPS country vs pool).
+      if (status.state !== 'online') {
+        setVpsExitIps((prev) => {
+          if (!(id in prev)) return prev
+          const next = { ...prev }
+          delete next[id]
+          return next
+        })
+      }
       refreshTimezones()
     })
     const offPrompt = window.muse.onVpsHostkeyPrompt((prompt) => setVpsHostkey(prompt))
-    // Exit country auto-detected once a tunnel is online: refresh profiles and
-    // the accounts' automatic timezone.
     const offState = window.muse.onVpsState((state) => {
       setVps(state)
       refreshTimezones()
@@ -195,16 +213,28 @@ export function App(): JSX.Element {
       offPrompt()
       offState()
     }
-  }, [refreshVpsStatuses])
+  }, [refreshVpsStatuses, refreshTimezones])
 
-  // "World time" options + per-account zones: reload when the account list
-  // changes (new account, proxy/VPS binding, country tag) or a VPS profile is
-  // saved.
+  // IP keluar profil VPN yang sedang online, untuk kartu/chathead.
+  useEffect(() => {
+    for (const profile of vps.profiles) {
+      if (vpsStatuses[profile.id]?.state !== 'online') continue
+      if (vpsExitIps[profile.id]) continue
+      window.muse
+        .testVpsExitIp(profile.id)
+        .then((res) => {
+          if (res.ok && res.ip) {
+            setVpsExitIps((prev) => ({ ...prev, [profile.id]: res.ip as string }))
+          }
+        })
+        .catch(() => undefined)
+    }
+  }, [vps.profiles, vpsStatuses, vpsExitIps])
+
   useEffect(() => {
     refreshTimezones()
   }, [refreshTimezones, accounts, vps])
 
-  // Apply the saved theme on startup and keep it in sync when changed elsewhere.
   useEffect(() => {
     let off = watchTheme('dark')
     window.muse.getSettings().then((s) => {
@@ -223,65 +253,36 @@ export function App(): JSX.Element {
     }
   }, [])
 
-  // The proxy pool panel owns the content area while open: the native Muse
-  // views are parked (main process), and the renderer is brought above the
-  // native layer so nothing can peek through.
   useEffect(() => {
-    // Tauri `listen()` is async, unlike Electron's synchronous `ipcRenderer.on`;
-    // keep the listener for the app's lifetime so no emit is missed on open.
     const off = window.muse.onViewsHidden((hidden) => {
       document.documentElement.classList.toggle('views-hidden', hidden)
     })
     return off
   }, [])
 
-  useEffect(() => {
-    // The native Muse views are parked while any docked renderer panel (proxy
-    // pool or VPS/Accounts screen) owns the content area, AND while a dialog
-    // centered over the content area is open (connection popup, Change IP,
-    // confirm dialogs, SSH fingerprint). Otherwise the native WebView2 child
-    // window paints over the modal and it is only seen when a docked panel
-    // happens to be open.
-    const modalOverContent =
-      !!proxy ||
-      !!changeIp ||
-      !!del ||
-      !!vpsHostkey ||
-      !!routeCheck ||
-      settingsOpen ||
-      backupOpen
-    window.muse
-      .hideViews(poolOpen || vpsOpen || slotOpen || monitorOpen || skillOpen || mcpOpen || modalOverContent || focusOverlay)
-      .catch(() => undefined)
-  }, [poolOpen, vpsOpen, slotOpen, monitorOpen, skillOpen, mcpOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen, focusOverlay])
+  const blockedAccounts = useMemo(() => {
+    if (!vps.required) return []
+    return accounts.filter(
+      (a) =>
+        a.vpsId &&
+        a.siap &&
+        vps.profiles.some((p) => p.id === a.vpsId) &&
+        vpsStatuses[a.vpsId]?.state !== 'online'
+    )
+  }, [vps.required, vps.profiles, accounts, vpsStatuses])
 
-  // Refresh which accounts have an open standalone Muse window whenever the
-  // panel is open or tabs change (the slot detail blocks deleting those).
-  useEffect(() => {
-    if (!slotOpen) return
-    const sync = (): void => {
-      window.muse.openAccountIds().then(setOpenWindowIds).catch(() => undefined)
-    }
-    sync()
-    const off = window.muse.onTabsChanged(() => sync())
-    const timer = window.setInterval(sync, 2000)
-    return () => {
-      off()
-      window.clearInterval(timer)
-    }
-  }, [slotOpen, tabs.length])
+  const activeBlockedAccount = useMemo(() => {
+    if (!blockedAttemptId) return null
+    return blockedAccounts.find((a) => a.id === blockedAttemptId) ?? null
+  }, [blockedAccounts, blockedAttemptId])
 
-  // Adding an account: it is created right away but stays invisible until the
-  // connection popup is confirmed, so Muse never loads through the plain
-  // connection before its proxy is chosen. Nothing opens before that.
-  const requestAdd = useCallback(async () => {
-    if (proxy) return
-    setPoolOpen(false)
-    try {
-      const account = await window.muse.addAccount()
-      if (account) setProxy({ accountId: account.id })
-    } catch {}
-  }, [proxy])
+  // Parkir view native: beranda, dialog apa pun, menu chat, banner gate.
+  // Tanpa ini child webview native menutupi HTML dan klik terasa diam.
+  useEffect(() => {
+    const modalOpen =
+      !!dialog || !!proxy || !!changeIp || !!del || !!vpsHostkey || !!routeCheck || !!activeBlockedAccount
+    window.muse.hideViews(screen === 'home' || modalOpen || menuOpen).catch(() => undefined)
+  }, [screen, dialog, proxy, changeIp, del, vpsHostkey, routeCheck, activeBlockedAccount, menuOpen])
 
   const flashAppNote = useCallback((text: string) => {
     setAppNote(text)
@@ -289,7 +290,6 @@ export function App(): JSX.Element {
     appNoteTimer.current = window.setTimeout(() => setAppNote(null), 4200)
   }, [])
 
-  // Link eksternal dari chat dibuka di browser default (backend); beri tahu user.
   useEffect(() => {
     const offOk = window.muse.onLinkOpenedExternal((host) =>
       flashAppNote(getDict(appSettingsRef.current.language).linkOpenedExternal(host))
@@ -297,139 +297,65 @@ export function App(): JSX.Element {
     const offErr = window.muse.onLinkOpenFailed((host) =>
       flashAppNote(getDict(appSettingsRef.current.language).linkOpenFailed(host))
     )
-    return () => { offOk(); offErr() }
+    return () => {
+      offOk()
+      offErr()
+    }
   }, [flashAppNote])
 
-  /** Opens the account's Muse tab (already route-checked or confirmed). */
-  const openAccountNow = useCallback(
-    async (id: string) => {
-      setPoolOpen(false)
-      setSlotOpen(false)
-      setMonitorOpen(false)
-      setVpsOpen(false)
-      setSkillOpen(false)
-      setMcpOpen(false)
-      try {
-        await window.muse.showAccount(id)
-      } catch (err) {
-        // "Wajib lewat VPS": the core refused (tunnel offline); show the
-        // banner for this account so the user knows why and can connect VPS.
-        console.warn('accounts_show refused:', err)
-        // Core gate message: "Mode wajib VPS aktif. Profil VPS: <name>."
-        if (String(err).includes('Mode wajib VPS')) setBlockedAttemptId(id)
-        pendingSkillRef.current = null
-        return
-      }
-      setActiveId(id)
-      setBlockedAttemptId(null)
-      // Skill "Kirim": tempel ke kotak chat Muse akun ini (Enter tetap manual).
-      const pending = pendingSkillRef.current
-      if (pending && pending.accountId === id) {
-        pendingSkillRef.current = null
-        const tNow = getDict(appSettingsRef.current.language)
-        window.muse.prefillSkill(id, pending.text).catch(() => flashAppNote(tNow.skillSendFail))
-      }
-    },
-    [flashAppNote]
-  )
+  const openAccountNow = useCallback(async (id: string) => {
+    try {
+      await window.muse.showAccount(id)
+    } catch (err) {
+      console.warn('accounts_show refused:', err)
+      if (String(err).includes('Mode wajib VPS')) setBlockedAttemptId(id)
+      return
+    }
+    setActiveId(id)
+    setBlockedAttemptId(null)
+    setScreen('chat')
+  }, [])
 
   const handleShow = useCallback(
     async (id: string) => {
-      // Klik akun tidur di dock = bangunkan, lalu lanjut alur buka normal
-      // (gate VPS / route check tetap berlaku seperti akun bangun).
       let account = accounts.find((a) => a.id === id)
       if (account?.asleep) {
         await window.muse.wakeAccount(id)
         account = { ...account, asleep: false }
         void refresh()
       }
-      // Logged out from Muse: offer the connection popup (proxy pool / VPS)
-      // again like a new account, so the login page never opens on the old
-      // route; after connecting it opens on the newly picked route.
       if (account && account.siap && !account.loggedIn) {
-        setPoolOpen(false)
-        setSlotOpen(false)
-        setMonitorOpen(false)
-        setVpsOpen(false)
-        setSkillOpen(false)
-      setMcpOpen(false)
         setProxy({ accountId: id, reconnect: true })
         return
       }
-      // Per-account gate "Wajib lewat VPS": blocked accounts get the banner, not
-      // a route check for a tunnel that is down.
       if (account && vps.required && account.vpsId && vpsStatuses[account.vpsId]?.state !== 'online') {
         await openAccountNow(id)
         return
       }
-      // Already open in a tab: just focus it (no new network path).
       if (tabs.some((tab) => tab.accountId === id)) {
         await openAccountNow(id)
         return
       }
-      // First open this session: confirm exit IP / location / timezone first,
-      // except when auto-connect VPS is on and this account is bound to a VPS
-      // profile (the route was already confirmed when the profile was chosen;
-      // reopening the app should go straight in).
       const autoVps = vps.autoConnect && !!account?.vpsId
       if (account && !routeConfirmed.has(id) && !autoVps) {
-        setPoolOpen(false)
-        setSlotOpen(false)
-        setMonitorOpen(false)
-        setVpsOpen(false)
-        setSkillOpen(false)
-      setMcpOpen(false)
         setRouteCheck(id)
         return
       }
-      // Reaches here only when the route was already confirmed above.
       if (autoVps) {
-        setRouteConfirmed((prev) => {
-          if (prev.has(id)) return prev
-          const next = new Set(prev)
-          next.add(id)
-          return next
-        })
+        setRouteConfirmed((prev) => new Set(prev).add(id))
       }
       await openAccountNow(id)
     },
     [accounts, tabs, vps.required, vpsStatuses, vps.autoConnect, routeConfirmed, openAccountNow, refresh]
   )
 
-  /** Sembunyi/tampil dock akun; persisten lewat setting sidebarHidden. */
-  const toggleDock = useCallback(() => {
-    const next = !appSettingsRef.current.sidebarHidden
-    setAppSettings((prev) => ({ ...prev, sidebarHidden: next }))
-    window.muse.setSettings({ sidebarHidden: next }).then(setAppSettings).catch(() => undefined)
-  }, [])
-
-  // Satu Fokus keyboard: Ctrl+B dock, Escape tutup panel drawer teratas,
-  // angka 1-9 pindah akun (tanpa modifier, tanpa panel/modal terbuka).
+  // Angka 1-9 pindah akun (tanpa modifier, tanpa dialog terbuka).
   useEffect(() => {
-    const panelOpen = poolOpen || vpsOpen || slotOpen || monitorOpen || skillOpen || mcpOpen
-    const modalOpen = !!proxy || !!changeIp || !!del || !!vpsHostkey || !!routeCheck || settingsOpen || backupOpen
     const onKey = (e: KeyboardEvent): void => {
       const el = e.target as HTMLElement | null
-      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'b') {
-        if (typing) return
-        e.preventDefault()
-        toggleDock()
-        return
-      }
-      if (e.key === 'Escape') {
-        // Menu/popover topbar dan modal menangani Escape-nya sendiri.
-        if (focusOverlay || modalOpen || !panelOpen) return
-        setPoolOpen(false)
-        setVpsOpen(false)
-        setSlotOpen(false)
-        setMonitorOpen(false)
-        setSkillOpen(false)
-      setMcpOpen(false)
-        document.getElementById('focus-menu-btn')?.focus()
-        return
-      }
-      if (typing || e.ctrlKey || e.altKey || e.metaKey || panelOpen || modalOpen || focusOverlay) return
+      const typing =
+        !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
+      if (typing || e.ctrlKey || e.altKey || e.metaKey || dialog || proxy || changeIp || del || routeCheck) return
       const n = Number(e.key)
       if (!Number.isInteger(n) || n < 1 || n > 9) return
       const target = accounts.filter((a) => a.siap)[n - 1]
@@ -437,67 +363,62 @@ export function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [accounts, handleShow, toggleDock, poolOpen, vpsOpen, slotOpen, monitorOpen, skillOpen, mcpOpen, proxy, changeIp, del, vpsHostkey, routeCheck, settingsOpen, backupOpen, focusOverlay])
+  }, [accounts, handleShow, dialog, proxy, changeIp, del, routeCheck])
 
-  /** Route check confirmed: remember it for the session and open the account. */
   const confirmRoute = useCallback(
     (id: string) => {
-      setRouteConfirmed((prev) => {
-        const next = new Set(prev)
-        next.add(id)
-        return next
-      })
+      setRouteConfirmed((prev) => new Set(prev).add(id))
+      setRouteCheck(null)
       void openAccountNow(id)
     },
     [openAccountNow]
   )
 
-  /**
-   * Skill "Kirim": pilih akun -> tutup panel Skill, buka tab Muse akun itu
-   * (alur normal: gate VPS / route check), lalu tempel teks ke kotak chat.
-   * Teks disimpan dulu supaya tetap jalan setelah route check dikonfirmasi.
-   */
-  const sendSkillToAccount = useCallback(
-    (accountId: string, text: string) => {
-      const account = accounts.find((a) => a.id === accountId)
-      if (!account || account.asleep || !account.loggedIn) return
-      pendingSkillRef.current = { accountId, text }
-      void handleShow(accountId)
+  /** +Akun: nama dari dialog mockup, lalu popup jalur yang sudah ada. */
+  const submitAddAccount = useCallback(
+    async (name: string) => {
+      setDialog(null)
+      try {
+        const account = await window.muse.addAccount(name ? { label: name } : undefined)
+        if (account) setProxy({ accountId: account.id })
+      } catch (err) {
+        flashAppNote(String(err))
+      }
     },
-    [accounts, handleShow]
+    [flashAppNote]
   )
 
-  /** Next without proxy: the account becomes visible, then its tab opens. */
+  /** +Proxy: langsung dialog API key Webshare -> quota_group_add. */
+  const submitAddProxy = useCallback(
+    async (name: string, apiKey: string) => {
+      const next = await window.muse.quotaGroupAdd(name, apiKey)
+      setQuotaGroups(next)
+      loadMonitoring()
+      setDialog(null)
+      flashAppNote(getDict(appSettingsRef.current.language).gridProxyAdded(name))
+    },
+    [loadMonitoring, flashAppNote]
+  )
+
   const connectDirect = useCallback(async () => {
     const current = proxy
     if (!current) return
     setProxy(null)
-    // Reconnect: keep the account confirmed and only switch its route to
-    // direct (accounts_connect would also work, but the reconnect path uses
-    // the same probe/rollback as Change IP).
     const res = current.reconnect
       ? await window.muse.changeAccountProxy(current.accountId, null, false)
       : await window.muse.connectAccount(current.accountId, null, false)
     if (!res.ok) return
     await refresh()
-    setSlotOpen(false)
-    setMonitorOpen(false)
-    setSkillOpen(false)
-      setMcpOpen(false)
+    loadMonitoring()
     setRouteConfirmed((prev) => new Set(prev).add(current.accountId))
-    await window.muse.showAccount(current.accountId)
-    setActiveId(current.accountId)
-  }, [proxy, refresh])
+    await openAccountNow(current.accountId)
+  }, [proxy, refresh, loadMonitoring, openAccountNow])
 
-  /** Confirm: the account becomes visible, held by the chosen proxy (+ lock). */
   const connectProxy = useCallback(
     async (proxyId: string, lock: boolean) => {
       const current = proxy
       if (!current) return
       setProxy(null)
-      // Reconnect: the account is already confirmed; only its route changes
-      // (accounts_change_proxy also probes the new entry and rolls back when
-      // it does not answer).
       const res = current.reconnect
         ? await window.muse.changeAccountProxy(current.accountId, proxyId, lock)
         : await window.muse.connectAccount(current.accountId, proxyId, lock)
@@ -506,32 +427,19 @@ export function App(): JSX.Element {
           const tt = getDict(appSettingsRef.current.language)
           const reason = 'reason' in res ? res.reason : ''
           flashAppNote(
-            reason === 'held'
-              ? tt.popupHeld
-              : reason === 'unreachable'
-                ? tt.changeIpFailed
-                : tt.changeIpMissing
+            reason === 'held' ? tt.popupHeld : reason === 'unreachable' ? tt.changeIpFailed : tt.changeIpMissing
           )
         }
         return
       }
       await refresh()
-      setSlotOpen(false)
-      setMonitorOpen(false)
-      setSkillOpen(false)
-      setMcpOpen(false)
+      loadMonitoring()
       setRouteConfirmed((prev) => new Set(prev).add(current.accountId))
-      await window.muse.showAccount(current.accountId)
-      setActiveId(current.accountId)
+      await openAccountNow(current.accountId)
     },
-    [proxy, refresh, flashAppNote]
+    [proxy, refresh, loadMonitoring, openAccountNow, flashAppNote]
   )
 
-  /**
-   * Popup closed without a choice: an unconfirmed account was never listed and
-   * never connected, so it is dropped here (no data to wipe, no trace left).
-   * A logged-out reconnect only closes the popup; the account stays.
-   */
   const cancelConnect = useCallback(async () => {
     const current = proxy
     if (!current) return
@@ -550,12 +458,10 @@ export function App(): JSX.Element {
   const commitDelete = useCallback(async () => {
     if (!del) return
     const id = del.id
-    // Close the dialog and drop the card right away: closing the account's
-    // WebView2 views and wiping its profile can take a moment, and waiting for
-    // that made the card look like it was not deleted (needed a second click).
     setDel(null)
     setAccounts((prev) => prev.filter((a) => a.id !== id))
     setActiveId((prev) => (prev === id ? null : prev))
+    if (activeId === id) setScreen('home')
     setRouteConfirmed((prev) => {
       if (!prev.has(id)) return prev
       const next = new Set(prev)
@@ -565,55 +471,101 @@ export function App(): JSX.Element {
     try {
       await window.muse.removeAccount(id)
     } catch (err) {
-      // The optimistic removal above must not hide a failed delete.
       console.warn('removeAccount failed:', err)
       flashAppNote(getDict(appSettingsRef.current.language).removeFailed)
     } finally {
       await refresh()
+      loadMonitoring()
     }
-  }, [del, refresh, flashAppNote])
-
-  const handleOpenWindow = useCallback(async (id: string) => {
-    const account = accounts.find((a) => a.id === id)
-    const autoVps = vps.autoConnect && !!account?.vpsId
-    if (account && !routeConfirmed.has(id) && !autoVps && !(vps.required && account.vpsId && vpsStatuses[account.vpsId]?.state !== 'online')) {
-      setRouteCheck(id)
-      return
-    }
-    if (account && !routeConfirmed.has(id)) {
-      setRouteConfirmed((prev) => new Set(prev).add(id))
-    }
-    await window.muse.openInWindow(id)
-  }, [accounts, routeConfirmed, vps.required, vpsStatuses, vps.autoConnect])
+  }, [del, activeId, refresh, loadMonitoring, flashAppNote])
 
   const toggleSleep = useCallback(
     async (id: string) => {
       const account = accounts.find((a) => a.id === id)
       if (!account) return
-      if (account.asleep) await window.muse.wakeAccount(id)
-      else await window.muse.sleepAccount(id)
+      if (account.asleep) {
+        await window.muse.wakeAccount(id)
+      } else {
+        await window.muse.sleepAccount(id)
+        if (screen === 'chat' && activeId === id) setScreen('home')
+      }
       await refresh()
     },
-    [accounts, refresh]
+    [accounts, refresh, screen, activeId]
   )
 
-  const commitEdit = useCallback(
-    async (id: string, label: string) => {
-      if (!label.trim()) return
-      await window.muse.updateAccount(id, { label })
-      await refresh()
+  const updateAccountField = useCallback(
+    async (id: string, patch: Partial<Account>) => {
+      const updated = await window.muse.updateAccount(id, patch)
+      if (updated) {
+        setAccounts((prev) => prev.map((a) => (a.id === id ? updated : a)))
+      } else {
+        await refresh()
+      }
     },
     [refresh]
+  )
+
+  const handleAccountAction = useCallback(
+    (action: AccountAction, account: Account) => {
+      if (action === 'route') setChangeIp(account.id)
+      else if (action === 'sleep') void toggleSleep(account.id)
+      else if (action === 'delete') requestDelete(account.id)
+      else setDialog({ kind: action, accountId: account.id })
+    },
+    [toggleSleep, requestDelete]
+  )
+
+  /** Tes kecepatan nyata: latensi probe proxy, atau cek jalur untuk VPN/lansung. */
+  const runSpeedTest = useCallback(
+    async (account: Account): Promise<string> => {
+      const tt = getDict(appSettingsRef.current.language)
+      if (account.proxyId && !(account.vpsId && vpsStatuses[account.vpsId]?.state === 'online')) {
+        const entryId = account.proxyId
+        const startedAt = Date.now()
+        const result = await new Promise<string>((resolve) => {
+          let done = false
+          const finish = (text: string): void => {
+            if (done) return
+            done = true
+            off()
+            window.clearTimeout(timer)
+            resolve(text)
+          }
+          const off = window.muse.onProxyChanged((entry) => {
+            if (entry.id !== entryId) return
+            const probe = entry.probeTerakhir
+            if (!probe || new Date(probe.waktu).getTime() < startedAt - 1000) return
+            if (probe.latencyMs !== null && probe.ipKeluar) {
+              finish(
+                `${tt.gridSpeedLatency(Math.round(probe.latencyMs))} · IP ${probe.ipKeluar}` +
+                  (probe.negaraKeluar ? ` · ${probe.negaraKeluar}` : '')
+              )
+            } else if (probe.ipKeluar) {
+              finish(`${tt.gridSpeedNoLatency} IP ${probe.ipKeluar}`)
+            } else {
+              finish(tt.gridSpeedFailed)
+            }
+          })
+          const timer = window.setTimeout(() => finish(tt.gridSpeedFailed), 25000)
+          window.muse.probeProxy(entryId).catch((err) => finish(String(err)))
+        })
+        loadMonitoring()
+        return result
+      }
+      const res = await window.muse.checkRoute(account.id)
+      if (!res.ok) return `${tt.gridSpeedFailed}${res.error ? ` ${res.error}` : ''}`
+      return `${tt.gridSpeedNoLatency}${res.ip ? ` IP ${res.ip}` : ''}${res.country ? ` · ${res.country}` : ''}`
+    },
+    [vpsStatuses, loadMonitoring]
   )
 
   const changeAccount = changeIp ? (accounts.find((a) => a.id === changeIp) ?? null) : null
 
   const finishChangeIp = useCallback(
     async (res: ChangeProxyResult) => {
-      // Route changed: ask for the IP/location/timezone confirmation again the
-      // next time this account's Muse is opened.
-      if (changeIp) {
-        const id = changeIp
+      const id = changeIp
+      if (id) {
         setRouteConfirmed((prev) => {
           const next = new Set(prev)
           next.delete(id)
@@ -623,125 +575,17 @@ export function App(): JSX.Element {
       setChangeIp(null)
       void res
       await refresh()
-      // Show the result right away: the route check dialog re-reads the exit
-      // IP / location / timezone through the new route (and offers Open Muse).
-      if (changeIp) setRouteCheck(changeIp)
+      loadMonitoring()
+      if (id) setRouteCheck(id)
     },
-    [refresh, changeIp]
+    [refresh, loadMonitoring, changeIp]
   )
-
-  /** "Change IP" from the route check: open the connection popup for that account. */
-  const changeRouteFromCheck = useCallback(
-    (id: string) => {
-      setRouteCheck(null)
-      setChangeIp(id)
-    },
-    []
-  )
-
-  const activateTab = useCallback((id: string) => {
-    void window.muse.activateTab(id)
-  }, [])
-
-  const closeTab = useCallback((id: string) => {
-    void window.muse.closeTab(id)
-  }, [])
-
-  const closePanel = useCallback((tabId: string) => {
-    void window.muse.closePanel(tabId)
-  }, [])
-
-  const reorderTab = useCallback((id: string, toIndex: number) => {
-    void window.muse.reorderTab(id, toIndex)
-  }, [])
-
-  const toggleSplit = useCallback(() => {
-    window.muse.toggleSplit()
-  }, [])
-
-  // "+" opens a new tab for the account of the currently active tab.
-  const newTab = useCallback(() => {
-    const active = tabs.find((tab) => tab.active)
-    if (active) window.muse.newTabFor(active.accountId)
-  }, [tabs])
 
   const proxiedIds = useMemo(
     () => new Set(accounts.filter((a) => !!a.proxyId).map((a) => a.id)),
     [accounts]
   )
 
-  const openChangeIp = useCallback((accountId: string) => setChangeIp(accountId), [])
-
-  const isProfileOnline = useCallback(
-    (id: string | null | undefined): boolean => !!id && vpsStatuses[id]?.state === 'online',
-    [vpsStatuses]
-  )
-
-  /** Accounts blocked right now: bound to a VPS profile whose tunnel is offline. */
-  const blockedAccounts = useMemo(() => {
-    if (!vps.required) return []
-    return accounts.filter(
-      (a) => a.vpsId && a.siap && vps.profiles.some((p) => p.id === a.vpsId) && !isProfileOnline(a.vpsId)
-    )
-  }, [vps.required, vps.profiles, accounts, isProfileOnline])
-
-  /**
-   * Banner "Wajib lewat VPS" only covers the content area for the account the
-   * user is actually looking at (active tab/account); an unrelated blocked
-   * account must not block another account that routes through the pool/direct.
-   */
-  const activeBlockedAccount = useMemo(() => {
-    if (blockedAccounts.length === 0) return null
-    const focusedId = activeId ?? tabs.find((tab) => tab.active)?.accountId ?? null
-    const candidate =
-      (blockedAttemptId && blockedAccounts.find((a) => a.id === blockedAttemptId)) ||
-      (focusedId && blockedAccounts.find((a) => a.id === focusedId)) ||
-      null
-    return candidate
-  }, [blockedAccounts, activeId, tabs, blockedAttemptId])
-
-  // Pindah ke akun/tab lain: banner percobaan akun terblokir sebelumnya tidak
-  // boleh menutupi konten akun yang sekarang aktif.
-  const prevActiveRef = useRef<string | null>(null)
-  useEffect(() => {
-    const prev = prevActiveRef.current
-    prevActiveRef.current = activeId
-    if (prev !== activeId) setBlockedAttemptId((cur) => (cur && cur !== activeId ? null : cur))
-  }, [activeId])
-
-  /** Banner button: connects the active blocked account's VPS profile. */
-  const connectBlockedNow = useCallback(async () => {
-    if (vpsBusy) return
-    const target = activeBlockedAccount
-    if (!target?.vpsId) return
-    setVpsBusy(true)
-    setVpsError(null)
-    try {
-      await window.muse.connectVps(target.vpsId)
-      refreshVpsStatuses()
-      window.muse.getVps().then(setVps).catch(() => undefined)
-    } catch (err) {
-      setVpsError(String(err))
-      refreshVpsStatuses()
-    } finally {
-      setVpsBusy(false)
-    }
-  }, [vpsBusy, activeBlockedAccount, refreshVpsStatuses])
-
-  /** Host-key dialog: trust (`yes`) or refuse (`no`, the core disconnects). */
-  const answerHostkey = useCallback(
-    async (accept: boolean) => {
-      try {
-        await window.muse.answerVpsHostkey(accept, vpsHostkey?.profileId)
-      } catch {
-        // The prompt may have timed out in ssh already; the status event covers it.
-      }
-      setVpsHostkey(null)
-    },
-    [vpsHostkey]
-  )
-
-  /** VPS route of one account right now (online profile bound to it, or null). */
   const vpsRouteFor = useCallback(
     (accountId: string): ViewVpsRoute | null => {
       const account = accounts.find((a) => a.id === accountId)
@@ -754,288 +598,396 @@ export function App(): JSX.Element {
     [accounts, vpsStatuses, vps.profiles]
   )
 
-  /** Which accounts currently have a live per-account tunnel (for settings). */
-  const vpsOnlineFor = useMemo(() => {
-    const map: Record<string, boolean> = {}
-    for (const a of accounts) {
-      map[a.id] = isProfileOnline(a.vpsId)
+  /** Jalur nyata akun sekarang: VPN online menang, lalu proxy, lalu langsung. */
+  const routeOf = useCallback(
+    (account: Account): RouteInfo => {
+      const accountMeter = meter.find((e) => e.label === account.id)
+      const accountToday = accountMeter ? accountMeter.todayUp + accountMeter.todayDown : null
+      const profile = account.vpsId ? vps.profiles.find((p) => p.id === account.vpsId) : null
+      if (profile && vpsStatuses[profile.id]?.state === 'online') {
+        const vpsMeter = meter.find((e) => e.label === `vps:${profile.name}`)
+        return {
+          kind: 'vpn',
+          label: vpnLabel(profile.name),
+          ip: vpsExitIps[profile.id] ?? null,
+          todayBytes: accountToday ?? (vpsMeter ? vpsMeter.todayUp + vpsMeter.todayDown : 0)
+        }
+      }
+      const entry = account.proxyId ? proxies.find((e) => e.id === account.proxyId) : null
+      if (entry) {
+        return {
+          kind: 'proxy',
+          label: entry.groupId ? t.gridProxyWebshare : t.gridRouteProxy,
+          ip: entry.probeTerakhir?.ipKeluar ?? null,
+          todayBytes: accountToday ?? 0
+        }
+      }
+      return {
+        kind: 'direct',
+        label: t.gridRouteDirect,
+        ip: null,
+        todayBytes: accountToday
+      }
+    },
+    [meter, vps.profiles, vpsStatuses, vpsExitIps, proxies, t]
+  )
+
+  const connectBlockedNow = useCallback(async () => {
+    if (vpsBusy) return
+    const target = activeBlockedAccount
+    if (!target?.vpsId) return
+    setVpsBusy(true)
+    setVpsError(null)
+    try {
+      await window.muse.connectVps(target.vpsId)
+      refreshVpsStatuses()
+      window.muse.getVps().then(setVps).catch(() => undefined)
+      setBlockedAttemptId(null)
+    } catch (err) {
+      setVpsError(String(err))
+      refreshVpsStatuses()
+    } finally {
+      setVpsBusy(false)
     }
-    return map
-  }, [accounts, isProfileOnline])
+  }, [vpsBusy, activeBlockedAccount, refreshVpsStatuses])
 
-  const togglePool = useCallback(() => {
-    setVpsOpen(false)
-    setSlotOpen(false)
-    setMonitorOpen(false)
-    setSkillOpen(false)
-      setMcpOpen(false)
-    setPoolOpen((v) => !v)
-  }, [])
+  const answerHostkey = useCallback(
+    async (accept: boolean) => {
+      try {
+        await window.muse.answerVpsHostkey(accept, vpsHostkey?.profileId)
+      } catch {
+        // Prompt mungkin sudah kedaluwarsa di ssh; event status yang bicara.
+      }
+      setVpsHostkey(null)
+    },
+    [vpsHostkey]
+  )
 
-  /** Opens the VPS screen from the gate banner. */
-  const toggleVps = useCallback(() => {
-    setPoolOpen(false)
-    setSlotOpen(false)
-    setMonitorOpen(false)
-    setSkillOpen(false)
-      setMcpOpen(false)
-    setVpsOpen((v) => !v)
-  }, [])
+  const infoItems: MenuItem[] = [
+    { kind: 'header', label: 'MuseRoom' },
+    { kind: 'item', label: t.guideTitle, onClick: () => setDialog({ kind: 'guide' }) },
+    { kind: 'item', label: t.settingsTitle, onClick: () => setDialog({ kind: 'settings' }) },
+    { kind: 'item', label: t.backupTitle, onClick: () => setDialog({ kind: 'backup' }) },
+    { kind: 'item', label: t.about, onClick: () => setDialog({ kind: 'about' }) }
+  ]
 
-  /** Slot akun screen (fitur #3), docked like the proxy pool/VPS. */
-  const toggleSlot = useCallback(() => {
-    setPoolOpen(false)
-    setVpsOpen(false)
-    setMonitorOpen(false)
-    setSkillOpen(false)
-      setMcpOpen(false)
-    setSlotFocusId(null)
-    setSlotOpen((v) => !v)
-  }, [])
+  const activeAccount =
+    accounts.find((a) => a.id === activeId) ??
+    accounts.find((a) => a.id === tabs.find((tab) => tab.active)?.accountId) ??
+    null
 
-  /** Monitor sesi screen (fitur #4), docked like the proxy pool/VPS. */
-  const toggleMonitor = useCallback(() => {
-    setPoolOpen(false)
-    setVpsOpen(false)
-    setSlotOpen(false)
-    setSkillOpen(false)
-      setMcpOpen(false)
-    setMonitorOpen((v) => !v)
-  }, [])
+  const chatMenuItems: MenuItem[] = activeAccount
+    ? [
+        { kind: 'header', label: activeAccount.label },
+        { kind: 'item', label: t.gridSpeedTest, onClick: () => handleAccountAction('speed', activeAccount) },
+        { kind: 'item', label: t.gridChangeRoute, onClick: () => handleAccountAction('route', activeAccount) },
+        { kind: 'item', label: t.gridTzLanguage, onClick: () => handleAccountAction('tz', activeAccount) },
+        { kind: 'item', label: t.gridChangeAvatar, onClick: () => handleAccountAction('avatar', activeAccount) },
+        { kind: 'item', label: t.gridRename, onClick: () => handleAccountAction('rename', activeAccount) },
+        { kind: 'item', label: t.gridTechDetail, onClick: () => handleAccountAction('detail', activeAccount) },
+        {
+          kind: 'item',
+          label: activeAccount.asleep ? t.gridWake : t.gridSleep,
+          onClick: () => handleAccountAction('sleep', activeAccount)
+        },
+        { kind: 'sep' },
+        { kind: 'item', label: t.gridNavBack, onClick: () => void window.muse.goBack() },
+        { kind: 'item', label: t.gridNavForward, onClick: () => void window.muse.goForward() },
+        { kind: 'item', label: t.gridNavReload, onClick: () => void window.muse.reload() },
+        {
+          kind: 'item',
+          label: t.gridNavHome,
+          onClick: () => void window.muse.loadUrl('https://muse.ai')
+        },
+        { kind: 'item', label: t.gridNavSite, onClick: () => void window.muse.toggleSite() },
+        {
+          kind: 'item',
+          label: split ? t.gridSplitOff : t.gridSplitOn,
+          disabled: !split && tabs.length < 2,
+          onClick: () => void window.muse.toggleSplit()
+        },
+        {
+          kind: 'item',
+          label: t.gridNewTab,
+          onClick: () => void window.muse.newTabFor(activeAccount.id)
+        },
+        {
+          kind: 'item',
+          label: t.gridCloseTab,
+          onClick: () => {
+            const tab = tabs.find((x) => x.accountId === activeAccount.id)
+            if (tab) void window.muse.closeTab(tab.id)
+            setScreen('home')
+          }
+        },
+        {
+          kind: 'item',
+          label: t.gridOpenWindow,
+          onClick: () => void window.muse.openInWindow(activeAccount.id)
+        },
+        { kind: 'sep' },
+        { kind: 'item', label: t.gridAddAccount, onClick: () => setDialog({ kind: 'addAccount' }) },
+        { kind: 'item', label: t.gridAddProxy, onClick: () => setDialog({ kind: 'addProxy' }) },
+        { kind: 'item', label: t.gridAddVpn, onClick: () => setDialog({ kind: 'addVpn' }) },
+        { kind: 'sep' },
+        ...infoItems.slice(1),
+        { kind: 'sep' },
+        {
+          kind: 'item',
+          label: t.gridDeleteAccount,
+          danger: true,
+          onClick: () => handleAccountAction('delete', activeAccount)
+        }
+      ]
+    : infoItems
 
-  /** Tab "Skill" (katalog prompt), docked like the other panels. */
-  const toggleSkill = useCallback(() => {
-    setPoolOpen(false)
-    setVpsOpen(false)
-    setSlotOpen(false)
-    setMonitorOpen(false)
-    setSkillOpen((v) => !v)
-  }, [])
-
-  /** Panel MCP & konektor, docked like the other panels. */
-  const toggleMcp = useCallback(() => {
-    setPoolOpen(false)
-    setVpsOpen(false)
-    setSlotOpen(false)
-    setMonitorOpen(false)
-    setSkillOpen(false)
-    setMcpOpen((v) => !v)
-  }, [])
+  const dialogAccount =
+    dialog && 'accountId' in dialog ? (accounts.find((a) => a.id === dialog.accountId) ?? null) : null
 
   return (
     <I18nContext.Provider value={{ lang: appSettings.language, t }}>
-      <div className={`app ${appSettings.sidebarHidden ? 'sidebar-collapsed' : ''} ${poolOpen && !appSettings.sidebarHidden ? 'pool-open' : ''}`}>
-        <FocusRail
-          accounts={accounts}
-          activeId={activeId}
-          onShow={(id) => void handleShow(id)}
-          onAdd={() => void requestAdd()}
-        />
-
-        {poolOpen && <ProxyPoolPanel onClose={() => setPoolOpen(false)} accounts={accounts} />}
-        {slotOpen && (
-          <SlotPanel
+      <div className="app grid-app">
+        {screen === 'home' ? (
+          <HomeDashboard
             accounts={accounts}
-            openIds={new Set([...openWindowIds, ...tabs.map((tab) => tab.accountId)])}
-            focusId={slotFocusId}
-            onFocusConsumed={() => setSlotFocusId(null)}
-            onAccounts={setAccounts}
-            onAdd={() => void requestAdd()}
-            adding={adding}
-            activeId={activeId}
-            onShow={(id) => {
-              void handleShow(id)
-            }}
-            onOpenWindow={(id) => void handleOpenWindow(id)}
-            onRemove={(id) => requestDelete(id)}
-            onToggleSleep={(id) => void toggleSleep(id)}
-            onCommitEdit={(id, label) => void commitEdit(id, label)}
+            groups={groups}
             vps={vps}
             vpsStatuses={vpsStatuses}
-            onVps={setVps}
-            onVpsStatuses={refreshVpsStatuses}
-            tzOptions={tzOptions}
-            tzAuto={tzInfo.auto}
-            localeOptions={tzInfo.localeOptions}
-            localeAuto={tzInfo.localeAuto}
-            localeEffective={tzInfo.localeEffective}
-            onClose={() => setSlotOpen(false)}
+            routeOf={routeOf}
+            infoItems={infoItems}
+            onOpen={(id) => void handleShow(id)}
+            onAddAccount={() => setDialog({ kind: 'addAccount' })}
+            onAddProxy={() => setDialog({ kind: 'addProxy' })}
+            onAddVpn={() => setDialog({ kind: 'addVpn' })}
+            onAccountAction={handleAccountAction}
           />
+        ) : (
+          <>
+            <ChatHead
+              accounts={accounts}
+              active={activeAccount}
+              route={activeAccount ? routeOf(activeAccount) : null}
+              menuItems={chatMenuItems}
+              note={appNote}
+              onMenuOpen={setMenuOpen}
+              onBack={() => setScreen('home')}
+              onSwitch={(id) => void handleShow(id)}
+            />
+            {split && panels.length > 0 ? (
+              <PanelHeaders
+                panels={panels}
+                onClosePanel={(tabId) => void window.muse.closePanel(tabId)}
+                onChangeIp={(accountId) => setChangeIp(accountId)}
+                proxied={proxiedIds}
+                vpsRouteFor={vpsRouteFor}
+              />
+            ) : null}
+          </>
         )}
-        {monitorOpen && (
-          <SessionMonitorPanel
-            accounts={accounts}
-            onAccounts={setAccounts}
-            onOpen={(id) => {
-              setMonitorOpen(false)
-              void handleShow(id)
-            }}
-            onDetail={(id) => {
-              setMonitorOpen(false)
-              setSlotFocusId(id)
-              setSlotOpen(true)
-            }}
-            onClose={() => setMonitorOpen(false)}
-          />
-        )}
-        {vpsOpen && (
-          <VpsPanel
-            vps={vps}
-            statuses={vpsStatuses}
-            accounts={accounts}
-            onVps={setVps}
-            onStatuses={refreshVpsStatuses}
-            onClose={() => setVpsOpen(false)}
-          />
-        )}
-        {skillOpen && (
-          <SkillPanel
-            onClose={() => setSkillOpen(false)}
-            accounts={accounts}
-            onSendToAccount={sendSkillToAccount}
-          />
-        )}
-        {mcpOpen && (
-          <McpPanel
-            onClose={() => setMcpOpen(false)}
-            accounts={accounts}
-            activeId={activeId}
-            onSendToAccount={(id, text) => {
-              setMcpOpen(false)
-              sendSkillToAccount(id, text)
-            }}
-          />
-        )}
-        {appNote ? (
-          <div className="vps-panel-note err app-note" role="status">
-            <span>{appNote}</span>
-            <button type="button" className="pool-json-note-close" aria-label={t.close} onClick={() => setAppNote(null)}>
-              ✕
-            </button>
+
+        {appNote && screen === 'home' ? (
+          <div className="grid-toast" role="status">
+            {appNote}
           </div>
         ) : null}
-        <FocusTopBar
-          dockHidden={appSettings.sidebarHidden}
-          onToggleDock={toggleDock}
-          account={accounts.find((a) => a.id === activeId) ?? null}
-          activePanel={slotOpen ? 'slot' : monitorOpen ? 'monitor' : skillOpen ? 'skill' : vpsOpen ? 'vps' : poolOpen ? 'pool' : mcpOpen ? 'mcp' : null}
-          vpsOnline={Object.values(vpsStatuses).some((st) => st.state === 'online')}
-          vpsRequired={vps.required}
-          split={split}
-          canSplit={tabs.length > 1}
-          onToggleSplit={toggleSplit}
-          onToggleSleep={(id) => void toggleSleep(id)}
-          onOpenPanel={(panel) => {
-            if (panel === 'slot') toggleSlot()
-            else if (panel === 'monitor') toggleMonitor()
-            else if (panel === 'skill') toggleSkill()
-            else if (panel === 'vps') toggleVps()
-            else if (panel === 'mcp') toggleMcp()
-            else togglePool()
-          }}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenBackup={() => setBackupOpen(true)}
-          onOverlay={setFocusOverlay}
-        />
-        {split && panels.length > 0 ? (
-          <PanelHeaders
-            panels={panels}
-            onClosePanel={closePanel}
-            onChangeIp={openChangeIp}
-            proxied={proxiedIds}
-            vpsRouteFor={vpsRouteFor}
+
+        {activeBlockedAccount
+          ? (() => {
+              const first = activeBlockedAccount
+              const profile = vps.profiles.find((p) => p.id === first.vpsId) ?? null
+              const st = first.vpsId ? vpsStatuses[first.vpsId] : undefined
+              return (
+                <VpsGateBanner
+                  profileName={profile?.name ?? ''}
+                  connecting={vpsBusy || st?.state === 'connecting'}
+                  error={vpsError ?? st?.error ?? null}
+                  noProfile={!profile}
+                  onConnect={() => void connectBlockedNow()}
+                  onClose={() => setBlockedAttemptId(null)}
+                />
+              )
+            })()
+          : null}
+
+        {dialog?.kind === 'addAccount' ? (
+          <AddAccountDialog onClose={() => setDialog(null)} onSubmit={(name) => void submitAddAccount(name)} />
+        ) : null}
+        {dialog?.kind === 'addProxy' ? (
+          <AddProxyDialog
+            existingNames={groups.map((g) => g.name)}
+            onClose={() => setDialog(null)}
+            onSubmit={submitAddProxy}
           />
         ) : null}
-        {!split && tabs.length > 0 ? (
-          <TabBar
-            tabs={tabs}
-            onActivate={activateTab}
-            onClose={closeTab}
-            onNew={newTab}
-            onReorder={reorderTab}
-            onChangeIp={openChangeIp}
-            proxied={proxiedIds}
-            vpsRouteFor={vpsRouteFor}
+        {dialog?.kind === 'addVpn' ? (
+          <AddVpnDialog
+            vps={vps}
+            statuses={vpsStatuses}
+            onClose={() => setDialog(null)}
+            onSave={async (input, secret) => {
+              setVps(await window.muse.saveVps(input, secret))
+              refreshVpsStatuses()
+            }}
+            onConnect={async (id) => {
+              await window.muse.connectVps(id)
+              setVps(await window.muse.getVps())
+              refreshVpsStatuses()
+            }}
+            onDisconnect={async (id) => {
+              await window.muse.disconnectVpsProfile(id)
+              refreshVpsStatuses()
+            }}
+            onDelete={async (id) => {
+              setVps(await window.muse.deleteVps(id))
+              refreshVpsStatuses()
+              void refresh()
+            }}
+          />
+        ) : null}
+        {dialog?.kind === 'guide' ? <GuideModal onClose={() => setDialog(null)} /> : null}
+        {dialog?.kind === 'settings' ? (
+          <SettingsModal
+            onClose={() => setDialog(null)}
+            vps={vps}
+            onVps={setVps}
+          />
+        ) : null}
+        {dialog?.kind === 'backup' ? (
+          <BackupModal
+            onClose={() => setDialog(null)}
+            onRestored={() => {
+              window.muse.getSettings().then(setAppSettings).catch(() => undefined)
+              window.muse.getVps().then(setVps).catch(() => undefined)
+              refreshVpsStatuses()
+              refreshTimezones()
+              void refresh()
+              loadMonitoring()
+            }}
+          />
+        ) : null}
+        {dialog?.kind === 'about' ? (
+          <AboutDialog version={version} onClose={() => setDialog(null)} />
+        ) : null}
+        {dialog?.kind === 'rename' && dialogAccount ? (
+          <RenameDialog
+            account={dialogAccount}
+            onClose={() => setDialog(null)}
+            onSave={(label) => updateAccountField(dialogAccount.id, { label })}
+          />
+        ) : null}
+        {dialog?.kind === 'tz' && dialogAccount ? (
+          <TzDialog
+            account={dialogAccount}
+            tzOptions={tzOptions}
+            tzAuto={tzInfo.auto[dialogAccount.id] ?? null}
+            localeOptions={tzInfo.localeOptions}
+            localeAuto={tzInfo.localeAuto[dialogAccount.id] ?? null}
+            onClose={() => setDialog(null)}
+            onSave={(timezone, locale) => updateAccountField(dialogAccount.id, { timezone, locale })}
+          />
+        ) : null}
+        {dialog?.kind === 'avatar' && dialogAccount ? (
+          <AvatarDialog
+            account={dialogAccount}
+            onClose={() => setDialog(null)}
+            onColor={(color) => updateAccountField(dialogAccount.id, { avatarColor: color })}
+            onPhoto={async (file) => {
+              const dataUrl = await fileToJpegDataUrl(file, 256 * 1024)
+              await updateAccountField(dialogAccount.id, { avatarPhoto: dataUrl })
+            }}
+            onRemovePhoto={() => updateAccountField(dialogAccount.id, { avatarPhoto: '' })}
+          />
+        ) : null}
+        {dialog?.kind === 'detail' && dialogAccount ? (
+          <DetailDialog
+            account={dialogAccount}
+            route={routeOf(dialogAccount)}
+            proxyEntry={
+              dialogAccount.proxyId
+                ? (proxies.find((e) => e.id === dialogAccount.proxyId) ?? null)
+                : null
+            }
+            tzEffective={tzInfo.effective[dialogAccount.id] ?? null}
+            localeEffective={tzInfo.localeEffective[dialogAccount.id] ?? null}
+            onClose={() => setDialog(null)}
+          />
+        ) : null}
+        {dialog?.kind === 'speed' && dialogAccount ? (
+          <SpeedDialog
+            account={dialogAccount}
+            onClose={() => setDialog(null)}
+            run={() => runSpeedTest(dialogAccount)}
           />
         ) : null}
 
-        {activeBlockedAccount && !poolOpen && !vpsOpen && !slotOpen && !monitorOpen && !skillOpen && !mcpOpen && (() => {
-          const first = activeBlockedAccount
-          const profile = vps.profiles.find((p) => p.id === first.vpsId) ?? null
-          const st = first.vpsId ? vpsStatuses[first.vpsId] : undefined
-          return (
-            <VpsGateBanner
-              profileName={profile?.name ?? ''}
-              connecting={vpsBusy || st?.state === 'connecting'}
-              error={vpsError ?? st?.error ?? null}
-              noProfile={!profile}
-              onConnect={() => void connectBlockedNow()}
-            />
-          )
-        })()}
-
-        {del && (
+        {del ? (
           <ConfirmModal
             title={t.removeTitle(del.label)}
             message={t.removeMessage}
             confirmLabel={t.removeConfirm}
             cancelLabel={t.cancel}
-            onConfirm={commitDelete}
+            onConfirm={() => void commitDelete()}
             onCancel={() => setDel(null)}
           />
-        )}
+        ) : null}
 
-        {routeCheck && (() => {
-          const acc = accounts.find((a) => a.id === routeCheck)
-          if (!acc) return null
-          return (
-            <RouteCheckModal
-              account={acc}
-              countryName={(code) => {
-                try {
-                  const name = new Intl.DisplayNames([appSettings.language === 'id' ? 'id' : 'en'], { type: 'region' }).of(code)
-                  return name && name !== code ? name : code
-                } catch {
-                  return code
-                }
-              }}
-              onClose={() => {
-                // Route check dibatalkan: batalkan juga skill "Kirim" yang menunggu.
-                pendingSkillRef.current = null
-                setRouteCheck(null)
-              }}
-              onOpen={() => confirmRoute(routeCheck)}
-              onChangeRoute={() => changeRouteFromCheck(routeCheck)}
-            />
-          )
-        })()}
+        {routeCheck
+          ? (() => {
+              const acc = accounts.find((a) => a.id === routeCheck)
+              if (!acc) return null
+              return (
+                <RouteCheckModal
+                  account={acc}
+                  countryName={(code) => {
+                    try {
+                      const name = new Intl.DisplayNames(
+                        [appSettings.language === 'id' ? 'id' : 'en'],
+                        { type: 'region' }
+                      ).of(code)
+                      return name && name !== code ? name : code
+                    } catch {
+                      return code
+                    }
+                  }}
+                  onClose={() => setRouteCheck(null)}
+                  onOpen={() => confirmRoute(routeCheck)}
+                  onChangeRoute={() => {
+                    setRouteCheck(null)
+                    setChangeIp(routeCheck)
+                  }}
+                />
+              )
+            })()
+          : null}
 
-        {proxy && (() => {
-          const proxyAccount = accounts.find((a) => a.id === proxy.accountId) ?? null
-          return (
-            <ProxySetupModal
-              accountId={proxy.accountId}
-              accounts={accounts}
-              onClose={() => void cancelConnect()}
-              onDirect={() => void connectDirect()}
-              onConfirm={(id, lock) => void connectProxy(id, lock)}
-              vps={vps}
-              statuses={vpsStatuses}
-              onVps={setVps}
-              onStatuses={refreshVpsStatuses}
-              onAssigned={() => void refresh()}
-              tzOptions={tzOptions}
-              tzAuto={tzInfo.auto[proxy.accountId] ?? null}
-              reconnect={!!proxy.reconnect}
-              currentProxyId={proxyAccount?.proxyId ?? null}
-              currentVpsId={proxyAccount?.vpsId ?? null}
-              currentTimezone={proxyAccount?.timezone ?? ''}
-              title={proxy.reconnect ? t.reconnectTitle : t.connection}
-            />
-          )
-        })()}
+        {proxy
+          ? (() => {
+              const proxyAccount = accounts.find((a) => a.id === proxy.accountId) ?? null
+              return (
+                <ProxySetupModal
+                  accountId={proxy.accountId}
+                  accounts={accounts}
+                  onClose={() => void cancelConnect()}
+                  onDirect={() => void connectDirect()}
+                  onConfirm={(id, lock) => void connectProxy(id, lock)}
+                  vps={vps}
+                  statuses={vpsStatuses}
+                  onVps={setVps}
+                  onStatuses={refreshVpsStatuses}
+                  onAssigned={() => void refresh()}
+                  tzOptions={tzOptions}
+                  tzAuto={tzInfo.auto[proxy.accountId] ?? null}
+                  reconnect={!!proxy.reconnect}
+                  currentProxyId={proxyAccount?.proxyId ?? null}
+                  currentVpsId={proxyAccount?.vpsId ?? null}
+                  currentTimezone={proxyAccount?.timezone ?? ''}
+                  title={proxy.reconnect ? t.reconnectTitle : t.connection}
+                />
+              )
+            })()
+          : null}
 
-        {changeAccount && (
+        {changeAccount ? (
           <ChangeProxyModal
             accountId={changeAccount.id}
             currentProxyId={changeAccount.proxyId ?? null}
@@ -1050,36 +1002,15 @@ export function App(): JSX.Element {
             onAssigned={() => void refresh()}
             tzOptions={tzOptions}
             tzAuto={tzInfo.auto[changeAccount.id] ?? null}
-            onAccountUpdated={(acc) => setAccounts((prev) => prev.map((a) => (a.id === acc.id ? acc : a)))}
+            onAccountUpdated={(acc) =>
+              setAccounts((prev) => prev.map((a) => (a.id === acc.id ? acc : a)))
+            }
           />
-        )}
+        ) : null}
 
-        {settingsOpen && (
-          <SettingsModal
-            onClose={() => setSettingsOpen(false)}
-            vps={vps}
-            vpsStatuses={vpsStatuses}
-            accounts={accounts}
-            onVps={setVps}
-            onStatuses={refreshVpsStatuses}
-          />
-        )}
-
-        {backupOpen && (
-          <BackupModal
-            onClose={() => setBackupOpen(false)}
-            onRestored={() => {
-              window.muse.getSettings().then(setAppSettings).catch(() => undefined)
-              window.muse.getVps().then(setVps).catch(() => undefined)
-              refreshVpsStatuses()
-              refreshTimezones()
-            }}
-          />
-        )}
-
-        {vpsHostkey && (
+        {vpsHostkey ? (
           <HostkeyModal prompt={vpsHostkey} onAnswer={(accept) => void answerHostkey(accept)} />
-        )}
+        ) : null}
       </div>
     </I18nContext.Provider>
   )

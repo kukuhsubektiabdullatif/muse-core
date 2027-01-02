@@ -37,10 +37,10 @@ const PARKED: f64 = -20000.0;
 /// Height of a split panel header in CSS px (`--panel-header-height` in
 /// `ui/styles.css`): the cells start at its top, the views right below it.
 pub const PANEL_HEADER: f64 = 32.0;
-/// Toolbar height (Electron TOOLBAR_HEIGHT = 40).
-const TOOLBAR_HEIGHT: f64 = 40.0;
-/// Tab bar height (Electron TAB_BAR_HEIGHT = 40).
-const TAB_BAR_HEIGHT: f64 = 40.0;
+/// Tinggi kepala chat sempit Grid 1.1.0 (padding 8 + tombol 38 + garis 1).
+const TOOLBAR_HEIGHT: f64 = 55.0;
+/// Tidak ada tab bar lagi di Grid; strip avatar ada di kepala chat.
+const TAB_BAR_HEIGHT: f64 = 0.0;
 
 // ---------------------------------------------------------------------------
 // IPC types
@@ -302,7 +302,7 @@ impl Tabs {
             active_id: Mutex::new(None),
             split: Mutex::new(false),
             panel_ids: Mutex::new(Vec::new()),
-            sidebar_width: Mutex::new(76.0), // lebar dock Satu Fokus; CSS --sidebar-width sama
+            sidebar_width: Mutex::new(0.0), // Grid tanpa panel samping
             chrome_width: Mutex::new(0.0),
             views_hidden: Mutex::new(false),
             tab_bar_visible: Mutex::new(false),
@@ -320,15 +320,15 @@ impl Tabs {
         self.panel_ids.lock().expect("panel_ids poisoned").clone()
     }
 
-    /// Lebar dock Satu Fokus (76 tampil, 0 sembunyi; sama dengan CSS).
+    /// Grid 1.1.0 tanpa panel samping: selalu 0.
     pub fn sidebar_width(&self) -> f64 {
         *self.sidebar_width.lock().expect("sidebar_width poisoned")
     }
 
-    /// Sets sidebar width and triggers layout.
-    pub fn set_sidebar_width(&self, app: &AppHandle, visible: bool) {
+    /// Grid 1.1.0: lebar panel samping selalu 0, apa pun setting lama.
+    pub fn set_sidebar_width(&self, app: &AppHandle, _visible: bool) {
         let mut w = self.sidebar_width.lock().expect("sidebar_width poisoned");
-        *w = if visible { 76.0 } else { 0.0 };
+        *w = 0.0;
         drop(w);
         place(app);
         // Electron setSidebarVisible emits only while split is on.
@@ -410,8 +410,9 @@ impl Tabs {
         *self.tab_bar_visible.lock().expect("tab_bar_visible poisoned")
     }
 
-    pub fn set_tab_bar_visible(&self, visible: bool) {
-        *self.tab_bar_visible.lock().expect("tab_bar_visible poisoned") = visible;
+    pub fn set_tab_bar_visible(&self, _visible: bool) {
+        // Grid: tidak ada tab bar; kepala chat selalu 55px.
+        *self.tab_bar_visible.lock().expect("tab_bar_visible poisoned") = false;
     }
 
     /// Enables split view: all tabs become panels.
@@ -2311,7 +2312,7 @@ mod tests {
 
     #[test]
     fn split_two_panels_side_by_side() {
-        // Simulate a window with 1400x900, sidebar 260, toolbar 40
+        // Simulate a window with 1400x900, sidebar 260, toolbar 55
         let geometry = test_geometry_for_panels(1400.0, 900.0, 260.0, 0.0, &["tab-0".into(), "tab-1".into()]);
         
         // Two columns: content_w = 1400 - 260 - 0 = 1140
@@ -2323,8 +2324,8 @@ mod tests {
         
         assert_eq!(first.0, 260.0); // x
         assert_eq!(second.0, 833.0); // x
-        assert_eq!(first.1, 40.0); // y = TOOLBAR_HEIGHT
-        assert_eq!(second.1, 40.0); // y = TOOLBAR_HEIGHT
+        assert_eq!(first.1, 55.0); // y = TOOLBAR_HEIGHT
+        assert_eq!(second.1, 55.0); // y = TOOLBAR_HEIGHT
         assert_eq!(first.2, 567.0); // width
         assert_eq!(second.2, 567.0); // width (last in row: contentW - col*(panelW+GUTTER))
         assert!(first.3 > 800.0); // height ~ row_h
@@ -2336,7 +2337,7 @@ mod tests {
         let geometry = test_geometry_for_panels(1400.0, 900.0, 260.0, 0.0, &["tab-0".into(), "tab-1".into(), "tab-2".into()]);
         
         // Three panels, two columns, two rows
-        // content_w = 1140, cols = 2, panel_w = 567, row_h = floor((860 - 6) / 2) = 427
+        // content_w = 1140, cols = 2, panel_w = 567, row_h = floor((845 - 6) / 2) = 419
         let first = geometry.get("tab-0").unwrap();   // row 0, col 0
         let second = geometry.get("tab-1").unwrap();  // row 0, col 1
         let third = geometry.get("tab-2").unwrap();   // row 1, col 0
@@ -2344,9 +2345,9 @@ mod tests {
         assert_eq!(first.0, 260.0);
         assert_eq!(second.0, 833.0);
         assert_eq!(third.0, 260.0);
-        assert_eq!(first.1, 40.0);
-        assert_eq!(second.1, 40.0);
-        assert_eq!(third.1, 40.0 + 427.0 + 6.0); // row 1: y = TOOLBAR_HEIGHT + row_h + GUTTER
+        assert_eq!(first.1, 55.0);
+        assert_eq!(second.1, 55.0);
+        assert_eq!(third.1, 55.0 + 419.0 + 6.0); // row 1: y = TOOLBAR_HEIGHT + row_h + GUTTER
     }
 
     #[test]
@@ -2372,8 +2373,8 @@ mod tests {
         
         assert_eq!(first.0, 460.0); // 260 + 200
         assert_eq!(second.0, 933.0); // 460 + 467 + 6
-        assert_eq!(first.1, 40.0);
-        assert_eq!(second.1, 40.0);
+        assert_eq!(first.1, 55.0);
+        assert_eq!(second.1, 55.0);
         assert_eq!(first.2, 467.0);
         assert_eq!(second.2, 467.0);
     }
@@ -2388,8 +2389,8 @@ mod tests {
             let second = geometry.get("tab-1").unwrap();
             assert_eq!(first.0, 260.0);
             assert!(second.0 > first.0);
-            assert_eq!(first.1, 40.0);
-            assert_eq!(second.1, 40.0);
+            assert_eq!(first.1, 55.0);
+            assert_eq!(second.1, 55.0);
         }
     }
 

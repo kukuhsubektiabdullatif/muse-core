@@ -10,6 +10,7 @@ type Props = {
   /** No profile selected: nothing to connect. */
   noProfile: boolean
   onConnect: () => void
+  onClose?: () => void
 }
 
 /**
@@ -17,7 +18,7 @@ type Props = {
  * online. No Muse view loads in this state; the button connects the selected
  * profile (Tahap 4 adds the VPS screen it also links to).
  */
-export function VpsGateBanner({ profileName, connecting, error, noProfile, onConnect }: Props): JSX.Element {
+export function VpsGateBanner({ profileName, connecting, error, noProfile, onConnect, onClose }: Props): JSX.Element {
   const { t } = useI18n()
   return (
     <div className="vps-gate" role="alert">
@@ -46,6 +47,11 @@ export function VpsGateBanner({ profileName, connecting, error, noProfile, onCon
         >
           {connecting ? t.vpsConnecting : t.vpsConnectNow}
         </button>
+        {onClose ? (
+          <button type="button" className="vps-gate-btn ghost" onClick={onClose}>
+            {t.close}
+          </button>
+        ) : null}
       </div>
     </div>
   )

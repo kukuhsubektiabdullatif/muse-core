@@ -6,15 +6,13 @@ type Props = {
   onRestored: () => void
 }
 
-type Action = 'create' | 'restore' | 'undo' | 'exportMrbak' | 'importMrbak' | null
+type Action = 'undo' | 'exportMrbak' | 'importMrbak' | null
 
 const MIN_PASSWORD = 8
 
 /**
- * Popup Backup & restore: buat file `.musecorebackup` terenkripsi, pulihkan
- * dari file, atau batalkan restore terakhir. Form aksi muncul inline di
- * bagian ini (tanpa popup bertumpuk). Alur restore: pilih file dulu (header
- * dicek tanpa password), baru minta password file itu.
+ * Cadangan .mrbak saja (format sama HP/PC): ekspor, impor, atau batalkan
+ * impor terakhir. Form aksi muncul inline di bagian ini.
  */
 export function BackupSection({ onRestored }: Props): JSX.Element {
   const { t } = useI18n()
@@ -53,90 +51,6 @@ export function BackupSection({ onRestored }: Props): JSX.Element {
     setPassword('')
     setConfirmPass('')
     setPicked(null)
-  }
-
-  const pickRestoreFile = async (): Promise<void> => {
-    setNote(null)
-    setPassword('')
-    try {
-      const res = await window.muse.backupPickRestoreFile()
-      if (res.ok) {
-        setPicked({ path: res.path, fileName: res.fileName })
-        setAction('restore')
-      } else if (res.reason !== 'canceled') {
-        setNote({ kind: 'err', text: res.reason })
-      }
-    } catch (err) {
-      setNote({ kind: 'err', text: String(err) })
-    }
-  }
-
-  const runCreate = async (): Promise<void> => {
-    // Same rule as the Rust side (`chars().count()`): count code points, not
-    // UTF-16 units, so an emoji counts as one character in both places.
-    if ([...password].length < MIN_PASSWORD) {
-      setNote({ kind: 'err', text: t.backupPasswordShort })
-      return
-    }
-    if (password !== confirmPass) {
-      setNote({ kind: 'err', text: t.backupPasswordMismatch })
-      return
-    }
-    setBusy(true)
-    setNote(null)
-    try {
-      const res = await window.muse.backupCreate(password)
-      if (res.ok) {
-        const s = res.summary
-        setAction(null)
-        setPassword('')
-        setConfirmPass('')
-        setNote({
-          kind: 'ok',
-          text: s ? t.backupCreated(s.accounts, s.proxies, s.profiles, res.path ?? '') : t.backupCanceled
-        })
-      } else {
-        setNote({
-          kind: 'err',
-          text: res.reason === 'canceled' ? t.backupCanceled : res.reason
-        })
-      }
-    } catch (err) {
-      setNote({ kind: 'err', text: String(err) })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const runRestore = async (): Promise<void> => {
-    if (!picked) return
-    if ([...password].length === 0) {
-      setNote({ kind: 'err', text: t.backupPasswordShort })
-      return
-    }
-    setBusy(true)
-    setNote(null)
-    try {
-      const res = await window.muse.backupRestore(picked.path, password)
-      if (res.ok) {
-        const s = res.summary
-        setAction(null)
-        setPassword('')
-        setPicked(null)
-        setNote({
-          kind: 'ok',
-          text: s ? t.backupRestored(s.accounts, s.proxies, s.profiles) : t.backupUndone
-        })
-        refreshUndo()
-        onRestored()
-      } else {
-        setNote({ kind: 'err', text: res.reason })
-      }
-    } catch (err) {
-      setNote({ kind: 'err', text: String(err) })
-    } finally {
-      setBusy(false)
-    }
   }
 
   const runUndo = async (): Promise<void> => {
@@ -234,50 +148,31 @@ export function BackupSection({ onRestored }: Props): JSX.Element {
   }
 
   const runAction = async (): Promise<void> => {
-    if (action === 'create') await runCreate()
-    else if (action === 'restore') await runRestore()
-    else if (action === 'undo') await runUndo()
+    if (action === 'undo') await runUndo()
     else if (action === 'exportMrbak') await runExportMrbak()
     else if (action === 'importMrbak') await runImportMrbak()
   }
 
   const actionTitle =
-    action === 'create'
-      ? t.backupCreateTitle
-      : action === 'restore'
-        ? t.backupRestoreTitle
-        : action === 'exportMrbak'
-          ? t.mrbakExportTitle
-          : action === 'importMrbak'
-            ? t.mrbakImportTitle
-            : t.backupConfirmTitle
+    action === 'exportMrbak'
+      ? t.mrbakExportTitle
+      : action === 'importMrbak'
+        ? t.mrbakImportTitle
+        : t.backupConfirmTitle
 
   const actionMessage =
-    action === 'create'
-      ? t.backupConfirmCreate
-      : action === 'restore'
-        ? `${t.backupConfirmRestore} ${t.backupNoteRestore}`
-        : action === 'exportMrbak'
-          ? t.mrbakConfirmExport
-          : action === 'importMrbak'
-            ? t.mrbakConfirmImport
-            : t.backupConfirmUndo
+    action === 'exportMrbak'
+      ? t.mrbakConfirmExport
+      : action === 'importMrbak'
+        ? t.mrbakConfirmImport
+        : t.backupConfirmUndo
 
   const actionLabel =
-    action === 'create'
-      ? t.backupCreate
-      : action === 'restore'
-        ? t.backupRestore
-        : action === 'exportMrbak'
-          ? t.mrbakExport
-          : action === 'importMrbak'
-            ? t.mrbakImport
-            : t.backupUndo
+    action === 'exportMrbak' ? t.mrbakExport : action === 'importMrbak' ? t.mrbakImport : t.backupUndo
 
   return (
     <div className="settings-section backup-section">
       <div className="settings-section-title">{t.backupTitle}</div>
-      <div className="backup-desc">{t.backupDesc}</div>
       <div className="backup-desc">{t.mrbakDesc}</div>
 
       {action ? (
@@ -285,7 +180,7 @@ export function BackupSection({ onRestored }: Props): JSX.Element {
           <div className="backup-form-title">{actionTitle}</div>
           <div className="backup-form-message">{actionMessage}</div>
 
-          {action === 'create' || action === 'exportMrbak' ? (
+          {action === 'exportMrbak' ? (
             <>
               <label className="backup-field">
                 <span className="backup-label">{t.backupPassword}</span>
@@ -314,7 +209,7 @@ export function BackupSection({ onRestored }: Props): JSX.Element {
             </>
           ) : null}
 
-          {action === 'restore' || action === 'importMrbak' ? (
+          {action === 'importMrbak' ? (
             <>
               {picked ? (
                 <div className="backup-picked">
@@ -325,7 +220,7 @@ export function BackupSection({ onRestored }: Props): JSX.Element {
                     type="button"
                     className="backup-pick-another"
                     disabled={busy}
-                    onClick={() => void (action === 'importMrbak' ? pickMrbakFile() : pickRestoreFile())}
+                    onClick={() => void pickMrbakFile()}
                   >
                     {t.backupPickAnother}
                   </button>
@@ -380,23 +275,6 @@ export function BackupSection({ onRestored }: Props): JSX.Element {
         </div>
       ) : (
         <div className="backup-actions">
-          <button
-            type="button"
-            className="pool-import-toggle"
-            disabled={busy}
-            onClick={() => openAction('create')}
-          >
-            {t.backupCreate}
-          </button>
-          <button
-            type="button"
-            className="pool-import-toggle"
-            disabled={busy}
-            title={t.backupNoteRestore}
-            onClick={() => void (action === 'importMrbak' ? pickMrbakFile() : pickRestoreFile())}
-          >
-            {t.backupRestore}
-          </button>
           <button
             type="button"
             className="pool-import-toggle"

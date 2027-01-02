@@ -9,6 +9,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getVersion } from '@tauri-apps/api/app'
+import type { QuotaGroup } from './quotaGroups'
 import type {
   Account,
   AccountInput,
@@ -21,11 +22,10 @@ import type {
   ProxyImportResult,
   ProxyJsonImportResult,
   ProxyPatch,
-  SkillExportResult,
-  SkillImportResult,
   ProxyProbeStatus,
   BackupPickResult,
   BackupResult,
+  MeterEntry,
   NavAction,
   ProxyRemoveResult,
   RouteCheck,
@@ -117,8 +117,6 @@ const api = {
     invoke<Account | null>('accounts_update', { id, patch }).then((a) => a ?? undefined),
   /** Shows the account in the main window: opens or focuses its tab. */
   showAccount: (id: string): Promise<void> => invoke('accounts_show', { id }),
-  /** Tempel teks skill ke kotak chat Muse akun ini (tidak mengirim; user tekan Enter). */
-  prefillSkill: (id: string, text: string): Promise<void> => invoke('skill_prefill', { id, text }),
   onLinkOpenedExternal: (cb: (host: string) => void): (() => void) => on('link:opened-external', cb),
   onLinkOpenFailed: (cb: (host: string) => void): (() => void) => on('link:open-failed', cb),
   /** Standalone Muse window (header "open window", sidebar ⧉). */
@@ -151,9 +149,8 @@ const api = {
   onViewsHidden: (cb: (hidden: boolean) => void): (() => void) =>
     on<boolean>('ui:views-hidden', cb),
 
-  // ---- Proxy pool ---------------------------------------------------------
+  // ---- Proxy (jalur akun; panel pool lama sudah dibuang dari UI) ----------
   listProxies: (): Promise<ProxyEntryView[]> => invoke<ProxyEntryView[]>('proxies_list'),
-  importProxies: (text: string): Promise<ProxyImportResult> => invoke<ProxyImportResult>('proxies_import', { text }),
   /** Returns the refreshed list; the same update also arrives as an event. */
   updateProxy: (id: string, patch: ProxyPatch): Promise<ProxyEntryView[]> =>
     invoke<ProxyEntryView[]>('proxies_update', { id, patch }),
@@ -162,14 +159,6 @@ const api = {
   /** Pindahkan baris naik (-1) / turun (+1); urutan manual tersimpan di pool. */
   reorderProxy: (id: string, direction: -1 | 1): Promise<ProxyEntryView[]> =>
     invoke<ProxyEntryView[]>('proxies_reorder', { id, direction }),
-  /** Save the pool to a JSON file the user picks (passwords in plain text). */
-  exportProxiesJson: (): Promise<ProxyExportResult> => invoke<ProxyExportResult>('proxies_export_json'),
-  /** Load a JSON pool file and merge it (entries arrive free and unprobed). */
-  importProxiesJson: (): Promise<ProxyJsonImportResult> => invoke<ProxyJsonImportResult>('proxies_import_json'),
-  /** Export skill buatan pengguna (`customSkills`) ke file JSON pilihan user. */
-  exportSkillsJson: (): Promise<SkillExportResult> => invoke<SkillExportResult>('skills_export_json'),
-  /** Impor skill dari file JSON lalu gabungkan ke `customSkills`. */
-  importSkillsJson: (): Promise<SkillImportResult> => invoke<SkillImportResult>('skills_import_json'),
   probeProxy: (id: string): Promise<void> => invoke('proxies_probe_one', { id }),
   probeAllProxies: (): Promise<void> => invoke('proxies_probe_all'),
   cancelProxyProbes: (): Promise<void> => invoke('proxies_probe_cancel'),
@@ -182,16 +171,16 @@ const api = {
   onPoolReplaced: (cb: (entries: ProxyEntryView[]) => void): (() => void) =>
     on<ProxyEntryView[]>('pool:replaced', cb),
 
+  // ---- Kelompok kuota Webshare + meter ------------------------------------
+  quotaGroups: (): Promise<QuotaGroup[]> => invoke<QuotaGroup[]>('quota_groups'),
+  quotaMeter: (): Promise<MeterEntry[]> => invoke<MeterEntry[]>('quota_meter'),
+  /** +Proxy: API key -> impor proxy kelompok + meter; error tampil di dialog. */
+  quotaGroupAdd: (name: string, apiKey: string): Promise<QuotaGroup[]> =>
+    invoke<QuotaGroup[]>('quota_group_add', { name, apiKey }),
+  quotaGroupRefresh: (id: string, force: boolean): Promise<QuotaGroup[]> =>
+    invoke<QuotaGroup[]>('quota_group_refresh', { id, force }),
+
   // ---- Backup & restore ---------------------------------------------------
-  /** Buat file `.musecorebackup` terenkripsi (dialog simpan native). */
-  backupCreate: (password: string): Promise<BackupResult> =>
-    invoke<BackupResult>('backup_create', { password }),
-  /** Pilih file `.musecorebackup` (dialog buka native) + cek header tanpa password. */
-  backupPickRestoreFile: (): Promise<BackupPickResult> =>
-    invoke<BackupPickResult>('backup_pick_restore_file'),
-  /** Pulihkan dari file `.musecorebackup` yang sudah dipilih. */
-  backupRestore: (path: string, password: string): Promise<BackupResult> =>
-    invoke<BackupResult>('backup_restore', { path, password }),
   /** Batalkan restore terakhir (kembalikan salinan undo). */
   backupUndo: (): Promise<BackupResult> => invoke<BackupResult>('backup_undo'),
   /** Apakah ada salinan undo dari restore terakhir. */
@@ -361,7 +350,7 @@ const api = {
   setSettings: (patch: Partial<AppSettings>): Promise<AppSettings> => invoke<AppSettings>('settings_set', { patch }),
   onSettingsChanged: (cb: (settings: AppSettings) => void): (() => void) =>
     on<AppSettings>('settings:changed', cb),
-  /** Whether Musecore is registered to start with Windows (Run key). */
+  /** Whether MuseRoom is registered to start with Windows (Run key). */
   getAutostart: (): Promise<boolean> => invoke<boolean>('autostart_get'),
   setAutostart: (enabled: boolean): Promise<boolean> => invoke<boolean>('autostart_set', { enabled })
 }
