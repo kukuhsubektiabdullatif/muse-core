@@ -92,3 +92,16 @@ if (!existsSync(resolve(import.meta.dirname, 'src-tauri', 'tray.png'))) {
   throw new Error('tray.png tidak terbuat dari logo pintu')
 }
 console.log('icons regenerated from door logo')
+
+// Verifikasi ikon hasil regenerasi: logo pintu hitam-putih, bukan ungu.
+execFileSync(process.execPath, [
+  resolve(import.meta.dirname, 'tools', 'verify-icon.mjs'),
+  join(iconsDir, '128x128.png'),
+  join(iconsDir, 'icon.png'),
+  resolve(import.meta.dirname, 'src-tauri', 'tray.png')
+], { stdio: 'inherit' })
+
+// wireproxy.exe dari sumber terpin sama dengan Android (+ smoke di Windows).
+execFileSync(process.execPath, [
+  resolve(import.meta.dirname, 'tools', 'ensure-wireproxy.mjs')
+], { stdio: 'inherit' })
