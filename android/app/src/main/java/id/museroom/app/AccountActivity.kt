@@ -1951,9 +1951,14 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
         const val REQ_MEDIA_PERMISSION = 7102
     }
 
-    /** Unduhan http/https lewat DownloadManager (cookie+UA akun ini,
-     *  tersimpan di folder Downloads, notif selesai dari sistem);
-     *  blob:/data: diambil dari konteks halaman lalu disimpan bridge. */
+    /** Unduhan lampiran chat (termasuk APK besar): streaming native
+     *  lewat forwarder jalur akun ini (proxy/VPN tetap dipakai, tidak
+     *  bocor ke jaringan HP), cookie sesi akun ini per hop redirect,
+     *  ditulis bertahap ke Downloads. Jalur lama fetch-blob+base64 di
+     *  halaman gagal untuk lampiran muse.ai/files/... karena
+     *  redirect ke storage bertanda tangan kena CORS dan berkas besar
+     *  meledak di memori/bridge. blob:/data: (ekspor Markdown/PDF)
+     *  tetap diambil dari konteks halaman, kini chunked. */
     private fun handleDownload(url: String, ua: String?, cd: String?, mime: String?) {
         // Unduhan hanya dari halaman Muse/auth ruangan ini.
         if (!isMuseOrAuthHost(hostOf(webView?.url))) {
@@ -1965,43 +1970,307 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             if (url.startsWith("blob:") || url.startsWith("data:")) {
                 val name = URLUtil.guessFileName(url, cd, mime)
                 webView?.evaluateJavascript(blobFetchJs(url, name, mime ?: ""), null)
-                Toast.makeText(this, "Mengunduh $name…", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Mengunduh $name\u2026", Toast.LENGTH_SHORT).show()
                 return
             }
             val name = URLUtil.guessFileName(url, cd, mime)
-            val req = DownloadManager.Request(Uri.parse(url)).apply {
-                setMimeType(mime)
-                addRequestHeader("User-Agent", ua ?: webView?.settings?.userAgentString ?: "")
-                CookieManager.getInstance().getCookie(url)?.let {
-                    addRequestHeader("Cookie", it)
-                }
-                setTitle(name)
-                setDescription("Unduhan MuseRoom")
-                setNotificationVisibility(
-                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-            }
-            (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
-            Toast.makeText(this, "Mengunduh $name…", Toast.LENGTH_SHORT).show()
+            streamDownload(url, name, ua, mime)
         } catch (e: Exception) {
-            Toast.makeText(this, "Unduhan gagal dimulai", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Unduhan gagal dimulai: ${e.message}",
+                Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** Streaming http/https ke Downloads dengan progres notifikasi.
+     *  Redirect diikuti manual supaya cookie hanya dikirim ke host
+     *  yang berhak dan nama/MIME akhir dari Content-Disposition. */
+    private fun streamDownload(startUrl: String, hintName: String,
+                               ua: String?, hintMime: String?) {
+        val port = localPort
+        val agent = ua ?: webView?.settings?.userAgentString ?: ""
+        Toast.makeText(this, "Mengunduh $hintName\u2026", Toast.LENGTH_SHORT).show()
+        Thread {
+            val notifId = (System.currentTimeMillis() % 100000).toInt() + 7
+            var pendingUri: Uri? = null
+            var legacyFile: File? = null
+            try {
+                var url = startUrl
+                var conn: HttpURLConnection? = null
+                var hops = 0
+                while (true) {
+                    val proxy = if (port > 0) Proxy(
+                        Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
+                        else Proxy.NO_PROXY
+                    conn = (URL(url).openConnection(proxy) as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 30000
+                        readTimeout = 60000
+                        setRequestProperty("User-Agent", agent)
+                        setRequestProperty("Accept", "*/*")
+                        CookieManager.getInstance().getCookie(url)?.let {
+                            setRequestProperty("Cookie", it)
+                        }
+                    }
+                    val code = conn.responseCode
+                    if (code in intArrayOf(301, 302, 303, 307, 308)) {
+                        val loc = conn.getHeaderField("Location")
+                            ?: throw IllegalStateException("redirect tanpa alamat (HTTP $code)")
+                        conn.disconnect()
+                        if (++hops > 10) throw IllegalStateException("redirect terlalu banyak")
+                        url = URL(URL(url), loc).toString()
+                        continue
+                    }
+                    if (code !in 200..299) {
+                        val body = try {
+                            conn.errorStream?.bufferedReader()?.readText()?.take(160).orEmpty()
+                        } catch (e: Exception) { "" }
+                        throw IllegalStateException("HTTP $code $body".trim())
+                    }
+                    break
+                }
+                val c = conn!!
+                val cdName = filenameFromDisposition(
+                    c.getHeaderField("Content-Disposition"))
+                var name = (cdName ?: hintName)
+                    .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                    .ifBlank { "unduhan-museroom" }
+                var mime = c.contentType?.substringBefore(';')?.trim()
+                    ?.ifBlank { null } ?: hintMime?.ifBlank { null }
+                    ?: "application/octet-stream"
+                if (!name.contains('.')) {
+                    val ext = android.webkit.MimeTypeMap.getSingleton()
+                        .getExtensionFromMimeType(mime)
+                    if (!ext.isNullOrBlank()) name = "$name.$ext"
+                }
+                if (name.endsWith(".apk", true)) {
+                    mime = "application/vnd.android.package-archive"
+                }
+                val total = c.contentLengthLong
+                val out: java.io.OutputStream
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, name)
+                        put(MediaStore.Downloads.MIME_TYPE, mime)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    pendingUri = contentResolver.insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("folder Downloads tidak bisa ditulis")
+                    out = contentResolver.openOutputStream(pendingUri!!)
+                        ?: throw IllegalStateException("folder Downloads tidak bisa ditulis")
+                } else {
+                    val dir = Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS)
+                    dir.mkdirs()
+                    legacyFile = File(dir, name)
+                    out = java.io.FileOutputStream(legacyFile)
+                }
+                var done = 0L
+                var lastNotif = 0L
+                c.inputStream.use { input ->
+                    out.use { output ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            output.write(buf, 0, n)
+                            done += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastNotif > 1000) {
+                                lastNotif = now
+                                notifyDownloadProgress(notifId, name, done, total)
+                            }
+                        }
+                    }
+                }
+                if (total > 0 && done < total) {
+                    throw IllegalStateException(
+                        "terputus di $done dari $total byte")
+                }
+                if (pendingUri != null) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.IS_PENDING, 0)
+                    }
+                    contentResolver.update(pendingUri, values, null, null)
+                }
+                runOnUiThread {
+                    Toast.makeText(this,
+                        "Tersimpan di Downloads: $name", Toast.LENGTH_LONG).show()
+                    notifyDownloadDone(name)
+                }
+            } catch (e: Exception) {
+                try { pendingUri?.let { contentResolver.delete(it, null, null) } }
+                catch (_: Exception) { }
+                try { legacyFile?.delete() } catch (_: Exception) { }
+                val reason = e.message?.take(180) ?: e.javaClass.simpleName
+                runOnUiThread {
+                    Toast.makeText(this,
+                        "Gagal mengunduh $hintName: $reason",
+                        Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                try {
+                    (getSystemService(Context.NOTIFICATION_SERVICE)
+                        as NotificationManager).cancel(notifId)
+                } catch (_: Exception) { }
+            }
+        }.start()
+    }
+
+    private fun filenameFromDisposition(cd: String?): String? {
+        if (cd.isNullOrBlank()) return null
+        Regex("filename\\*\\s*=\\s*(?:UTF-8'')?\"?([^\";]+)\"?",
+            RegexOption.IGNORE_CASE).find(cd)?.let {
+            return try {
+                java.net.URLDecoder.decode(it.groupValues[1].trim(), "UTF-8")
+            } catch (e: Exception) { it.groupValues[1].trim() }
+        }
+        Regex("filename\\s*=\\s*\"?([^\";]+)\"?",
+            RegexOption.IGNORE_CASE).find(cd)?.let {
+            return it.groupValues[1].trim()
+        }
+        return null
+    }
+
+    private fun notifyDownloadProgress(id: Int, name: String,
+                                       done: Long, total: Long) {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(NotificationChannel(
+                    "unduhan", "Unduhan MuseRoom", NotificationManager.IMPORTANCE_LOW))
+            }
+            val pct = if (total > 0) (done * 100 / total).toInt() else -1
+            val b = android.app.Notification.Builder(this, "unduhan")
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("Mengunduh $name")
+                .setContentText(
+                    if (pct >= 0) "$pct% \u00b7 ${done / 1048576} MB"
+                    else "${done / 1048576} MB")
+                .setOngoing(true)
+            if (pct >= 0) b.setProgress(100, pct, false)
+            else b.setProgress(0, 0, true)
+            nm.notify(id, b.build())
+        } catch (e: Exception) { }
     }
 
     private fun blobFetchJs(url: String, name: String, mime: String): String {
         val u = JSONObject.quote(url); val n = JSONObject.quote(name)
         val m = JSONObject.quote(mime)
+        // Chunked 256KB: berkas blob besar tidak lagi jadi satu string
+        // base64 raksasa yang meledak di memori/bridge.
         return """
-        (function(){fetch($u).then(function(r){return r.blob();}).then(function(b){
-          var rd=new FileReader();rd.onloadend=function(){
-            var s=String(rd.result);var i=s.indexOf(',');
-            MuseRoomDownload.save($n, b.type||$m, i>=0?s.substring(i+1):'');
-          };rd.readAsDataURL(b);
+        (function(){fetch($u).then(function(r){
+          if(!r.ok) throw new Error('HTTP '+r.status);
+          return r.blob();
+        }).then(function(b){
+          var CH=262144, off=0;
+          function step(){
+            var slice=b.slice(off, off+CH);
+            var rd=new FileReader();
+            rd.onloadend=function(){
+              var s=String(rd.result); var i=s.indexOf(',');
+              var last=(off+CH>=b.size);
+              MuseRoomDownload.saveChunk($n, b.type||$m,
+                i>=0?s.substring(i+1):'', off===0, last);
+              off+=CH;
+              if(!last) step();
+            };
+            rd.onerror=function(){MuseRoomDownload.fail('baca blob gagal');};
+            rd.readAsDataURL(slice);
+          }
+          if(b.size===0){MuseRoomDownload.saveChunk($n,b.type||$m,'',true,true);}
+          else step();
         }).catch(function(e){MuseRoomDownload.fail(String(e));});})()
         """.trimIndent()
     }
 
     inner class DownloadBridge {
+        /** Klik lampiran http/https dari halaman: streaming native,
+         *  bukan fetch-blob di halaman (CORS redirect + memori). */
+        @JavascriptInterface
+        fun http(url: String, name: String) {
+            if (!isMuseOrAuthHost(hostOf(webView?.url))) return
+            runOnUiThread {
+                handleDownload(url, webView?.settings?.userAgentString,
+                    if (name.isNotBlank()) "attachment; filename=\"$name\"" else null,
+                    null)
+            }
+        }
+
+        private var chunkUri: Uri? = null
+        private var chunkFile: File? = null
+        private var chunkName: String = ""
+
+        @JavascriptInterface
+        fun saveChunk(name: String, mime: String, base64: String,
+                      first: Boolean, last: Boolean) {
+            if (!isMuseOrAuthHost(hostOf(webView?.url))) return
+            io.execute {
+                try {
+                    val bytes = if (base64.isEmpty()) ByteArray(0)
+                        else android.util.Base64.decode(
+                            base64, android.util.Base64.DEFAULT)
+                    val safe = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                        .ifBlank { "unduhan-museroom" }
+                    if (first) {
+                        chunkName = safe
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            val values = ContentValues().apply {
+                                put(MediaStore.Downloads.DISPLAY_NAME, safe)
+                                put(MediaStore.Downloads.MIME_TYPE,
+                                    mime.ifBlank { "application/octet-stream" })
+                                put(MediaStore.Downloads.IS_PENDING, 1)
+                            }
+                            chunkUri = contentResolver.insert(
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                ?: throw IllegalStateException("insert gagal")
+                            chunkFile = null
+                        } else {
+                            val dir = Environment
+                                .getExternalStoragePublicDirectory(
+                                    Environment.DIRECTORY_DOWNLOADS)
+                            dir.mkdirs()
+                            chunkFile = File(dir, safe)
+                            chunkUri = null
+                        }
+                    }
+                    if (bytes.isNotEmpty()) {
+                        val out = if (chunkUri != null)
+                            contentResolver.openOutputStream(chunkUri!!, "wa")
+                            else java.io.FileOutputStream(chunkFile, !first)
+                        out?.use { it.write(bytes) }
+                            ?: throw IllegalStateException("tulis gagal")
+                    }
+                    if (last) {
+                        chunkUri?.let { uri ->
+                            val values = ContentValues().apply {
+                                put(MediaStore.Downloads.IS_PENDING, 0)
+                            }
+                            contentResolver.update(uri, values, null, null)
+                        }
+                        val doneName = chunkName
+                        chunkUri = null; chunkFile = null
+                        runOnUiThread {
+                            Toast.makeText(this@AccountActivity,
+                                "Tersimpan di Downloads: $doneName",
+                                Toast.LENGTH_LONG).show()
+                            notifyDownloadDone(doneName)
+                        }
+                    }
+                } catch (e: Exception) {
+                    try { chunkUri?.let { contentResolver.delete(it, null, null) } }
+                    catch (_: Exception) { }
+                    chunkUri = null; chunkFile = null
+                    runOnUiThread {
+                        Toast.makeText(this@AccountActivity,
+                            "Unduhan gagal disimpan: ${e.message}",
+                            Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+
         @JavascriptInterface
         fun save(name: String, mime: String, base64: String) {
             // Bridge hanya melayani halaman Muse/auth, bukan situs asing.
@@ -2049,7 +2318,8 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             if (!isMuseOrAuthHost(hostOf(webView?.url))) return
             runOnUiThread {
                 Toast.makeText(this@AccountActivity,
-                    "Unduhan gagal diambil dari halaman", Toast.LENGTH_LONG).show()
+                    "Unduhan gagal diambil dari halaman: ${msg.take(160)}",
+                    Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -2317,17 +2587,38 @@ abstract class AccountActivity(private val slot: Int) : Activity() {
             var href = a.getAttribute('href') || '';
             var dl = a.hasAttribute('download');
             if (!dl && href.indexOf('blob:') !== 0 && href.indexOf('data:') !== 0) return;
-            if (href.indexOf('http') === 0 && !dl) return;
             e.preventDefault(); e.stopPropagation();
-            var name = a.getAttribute('download') || 'unduhan-museroom';
-            fetch(href).then(function(r){return r.blob();}).then(function(b){
-              var rd = new FileReader();
-              rd.onloadend = function(){
-                var s = String(rd.result); var i = s.indexOf(',');
-                MuseRoomDownload.save(name, b.type || '',
-                  i >= 0 ? s.substring(i+1) : '');
-              };
-              rd.readAsDataURL(b);
+            var name = a.getAttribute('download') || '';
+            if (href.indexOf('http') === 0) {
+              // Lampiran chat: streaming native lewat jalur akun ini.
+              // fetch-blob di halaman gagal kena CORS redirect storage
+              // dan berkas besar (APK) meledak jadi base64 raksasa.
+              MuseRoomDownload.http(a.href, name);
+              return;
+            }
+            if (!name) name = 'unduhan-museroom';
+            fetch(href).then(function(r){
+              if(!r.ok) throw new Error('HTTP '+r.status);
+              return r.blob();
+            }).then(function(b){
+              var CH=262144, off=0;
+              function step(){
+                var slice=b.slice(off, off+CH);
+                var rd=new FileReader();
+                rd.onloadend=function(){
+                  var s=String(rd.result); var i=s.indexOf(',');
+                  var last=(off+CH>=b.size);
+                  MuseRoomDownload.saveChunk(name, b.type||'',
+                    i>=0?s.substring(i+1):'', off===0, last);
+                  off+=CH;
+                  if(!last) step();
+                };
+                rd.onerror=function(){MuseRoomDownload.fail('baca blob gagal');};
+                rd.readAsDataURL(slice);
+              }
+              if(b.size===0){
+                MuseRoomDownload.saveChunk(name,b.type||'','',true,true);
+              } else step();
             }).catch(function(err){ MuseRoomDownload.fail(String(err)); });
           }, true);
         })()
