@@ -3,6 +3,7 @@ import type { Account, AppSettings, ThemeMode, VpsState, VpsTunnelStatus } from 
 import { applyTheme } from '../theme'
 import { useI18n } from '../I18nContext'
 import { VpsSettingsSection } from './VpsSettingsSection'
+import { GuideModal } from './GuideModal'
 
 type Props = {
   onClose: () => void
@@ -35,6 +36,10 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
   const [loaded, setLoaded] = useState(false)
   const [version, setVersion] = useState('')
   const [autostart, setAutostart] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
+  const [updateNote, setUpdateNote] = useState<string | null>(null)
+  const [updateUrl, setUpdateUrl] = useState('')
+  const [checking, setChecking] = useState(false)
 
   useEffect(() => {
     window.muse.getSettings().then((s) => {
@@ -53,6 +58,25 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
+
+  const runCheckUpdate = async (): Promise<void> => {
+    setChecking(true)
+    setUpdateNote(null)
+    setUpdateUrl('')
+    try {
+      const res = await window.muse.checkUpdate()
+      if (!res.ok) setUpdateNote(res.reason ?? t.updateNone)
+      else if (!res.latest) setUpdateNote(t.updateNone)
+      else if (res.updateAvailable) {
+        setUpdateNote(t.updateAvailableText(res.latest))
+        setUpdateUrl(res.url ?? '')
+      } else setUpdateNote(t.updateLatest(res.current))
+    } catch (err) {
+      setUpdateNote(String(err))
+    } finally {
+      setChecking(false)
+    }
+  }
 
   const toggleAutostart = async (): Promise<void> => {
     try {
@@ -215,13 +239,43 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
           <div className="settings-section about-section">
             <div className="settings-section-title">{t.about}</div>
             <div className="about-name">
-              Musecore <span className="about-version">v{version || '-'}</span>
+              MuseRoom <span className="about-version">v{version || '-'}</span>
             </div>
             <div className="about-desc">{t.aboutDesc}</div>
+            <div className="backup-actions">
+              <button type="button" className="pool-import-toggle" onClick={() => setGuideOpen(true)}>
+                {t.guideOpen}
+              </button>
+              <button
+                type="button"
+                className="pool-import-toggle"
+                disabled={checking}
+                onClick={() => void runCheckUpdate()}
+              >
+                {checking ? t.updateChecking : t.updateCheck}
+              </button>
+            </div>
+            {updateNote ? (
+              <div className="vps-note ok" role="status">
+                {updateNote}
+                {updateUrl ? (
+                  <>
+                    {' '}
+                    <button
+                      type="button"
+                      className="about-link"
+                      onClick={() => void window.muse.openExternal(updateUrl)}
+                    >
+                      {t.updateOpen} ↗
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
             <button
               type="button"
               className="about-link"
-              onClick={() => void window.muse.openExternal('https://github.com/noobicore/muse-core')}
+              onClick={() => void window.muse.openExternal('https://github.com/kukuhsubektiabdullatif/muse-core')}
             >
               {t.aboutRepo} ↗
             </button>
@@ -234,6 +288,7 @@ export function SettingsModal({ onClose, vps, vpsStatuses, accounts, onVps, onSt
           </button>
         </div>
       </div>
+      {guideOpen ? <GuideModal onClose={() => setGuideOpen(false)} /> : null}
     </div>
   )
 }

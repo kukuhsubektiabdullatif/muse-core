@@ -27,12 +27,14 @@ const MAX_KEY_BYTES: u64 = 1024 * 1024;
 const UNDO_DIR: &str = "backup-undo";
 const UNDO_MANIFEST: &str = "undo.json";
 /// Data files copied into the backup/undo snapshot.
-const DATA_FILES: [&str; 5] = [
+const DATA_FILES: [&str; 7] = [
     "accounts.json",
     "pool.json",
     "vps.json",
     "settings.json",
     "known_hosts",
+    "quota-groups.json",
+    "vpns-imported.json",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -834,6 +836,24 @@ fn aead_encrypt(_: &str, _: &[u8], _: &[u8], _: &[u8], _: &[u8]) -> Result<Vec<u
     Err("backup hanya didukung di Windows".into())
 }
 
+#[cfg(windows)]
+fn aead_encrypt_iter(
+    password: &str,
+    salt: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    plain: &[u8],
+    iterations: u32,
+) -> Result<Vec<u8>, String> {
+    let key = derive_key(password, salt, iterations)?;
+    cng::encrypt(&key, nonce, aad, plain)
+}
+
+#[cfg(not(windows))]
+fn aead_encrypt_iter(_: &str, _: &[u8], _: &[u8], _: &[u8], _: &[u8], _: u32) -> Result<Vec<u8>, String> {
+    Err("backup hanya didukung di Windows".into())
+}
+
 #[cfg(not(windows))]
 fn aead_decrypt(
     _: &str,
@@ -844,6 +864,434 @@ fn aead_decrypt(
     _: u32,
 ) -> Result<Vec<u8>, String> {
     Err("backup hanya didukung di Windows".into())
+}
+
+// ---------------------------------------------------------------------------
+// Cadangan seragam HP <-> PC (.mrbak, format MuseRoom Android)
+// ---------------------------------------------------------------------------
+//
+// Envelope JSON sama persis Android: magic MUSEROOM-BACKUP, format 1,
+// PBKDF2-HMAC-SHA256 210.000 iterasi, AES-256-GCM tanpa AAD, salt/iv/
+// ciphertext base64. Isi: groups/proxies/vpns/accounts/settings skema
+// Android (dibaca HP apa adanya) + field tambahan "desktop" berisi payload
+// desktop utuh (diabaikan Android) supaya ekspor PC -> impor PC tidak
+// kehilangan VPS/SSH/settings. Sesi login tidak ikut di kedua arah.
+
+pub const MRBAK_EXTENSION: &str = "mrbak";
+const MRBAK_MAGIC: &str = "MUSEROOM-BACKUP";
+const MRBAK_ITERATIONS: u32 = 210_000;
+pub const MAX_MRBAK_BYTES: u64 = 10_000_000;
+
+pub fn mrbak_default_file_name() -> String {
+    format!("museroom-cadangan-{}.{MRBAK_EXTENSION}", today())
+}
+
+fn str_field(v: &serde_json::Value, key: &str) -> String {
+    v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
+}
+
+/// Bangun isi .mrbak dari data desktop sekarang.
+pub fn build_mrbak_payload(
+    data_dir: &Path,
+    accounts: &AccountStore,
+    pool: &ProxyStore,
+    vps: &VpsStore,
+    settings: &SettingsStore,
+    app_version: &str,
+) -> Result<serde_json::Value, String> {
+    let desktop = build_payload(data_dir, accounts, pool, vps, settings, app_version)?;
+
+    // Grup Webshare dari quota-groups.json (API key dibuka dari DPAPI).
+    let groups_raw: Vec<serde_json::Value> = fs::read_to_string(data_dir.join("quota-groups.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let mut group_hosts: Vec<(String, Vec<String>)> = Vec::new();
+    let mut groups = Vec::new();
+    for g in &groups_raw {
+        let sealed = str_field(g, "dpapiBlob");
+        let api_key = if sealed.is_empty() {
+            String::new()
+        } else {
+            unseal(&sealed).ok_or_else(|| {
+                format!(
+                    "API key proxy {} tidak terbaca dari kunci PC ini, cadangan dibatalkan supaya tidak ada rahasia yang hilang diam-diam.",
+                    str_field(g, "name")
+                )
+            })?
+        };
+        let hosts: Vec<String> = g
+            .get("hosts")
+            .and_then(|h| h.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        group_hosts.push((str_field(g, "id"), hosts));
+        groups.push(serde_json::json!({
+            "id": str_field(g, "id"),
+            "name": str_field(g, "name"),
+            "apiKey": api_key,
+            "usedBytes": g.get("usedBytes").and_then(|x| x.as_u64()).unwrap_or(0),
+            "quotaBytes": g.get("quotaBytes").and_then(|x| x.as_u64()).unwrap_or(0),
+            "projected": g.get("projected").and_then(|x| x.as_bool()).unwrap_or(false),
+            "periodStart": str_field(g, "periodStart"),
+            "periodEnd": str_field(g, "periodEnd"),
+            "updatedAtUnix": g.get("updatedAtUnix").and_then(|x| x.as_u64()).unwrap_or(0),
+            "officialOk": g.get("officialOk").and_then(|x| x.as_bool()).unwrap_or(false),
+        }));
+    }
+
+    let proxies: Vec<serde_json::Value> = pool
+        .all_entries()
+        .iter()
+        .map(|p| {
+            let group_id = group_hosts
+                .iter()
+                .find(|(_, hosts)| hosts.iter().any(|h| h == &p.host))
+                .map(|(id, _)| id.clone())
+                .unwrap_or_default();
+            let password = p
+                .pass_enc
+                .as_deref()
+                .and_then(unseal)
+                .unwrap_or_default();
+            serde_json::json!({
+                "id": p.id, "groupId": group_id, "host": p.host, "port": p.port,
+                "username": p.user, "password": password, "stale": false,
+            })
+        })
+        .collect();
+
+    // Android maks 8 akun; akun ke-9 dst tetap utuh di field desktop.
+    let accounts_json: Vec<serde_json::Value> = accounts
+        .list()
+        .into_iter()
+        .take(8)
+        .enumerate()
+        .map(|(i, a)| {
+            serde_json::json!({
+                "id": a.id, "name": a.label, "slot": i + 1,
+                "proxyId": a.proxy_id.clone().unwrap_or_default(),
+                "noProxy": a.proxy_id.is_none() && a.vps_id.is_none(),
+                "vpnId": "", "keepAwake": !a.asleep,
+                "localeMode": if a.locale.is_empty() { "auto" } else { "manual" },
+                "localePreset": a.locale,
+                "avatarManual": false, "avatarPngB64": "",
+            })
+        })
+        .collect();
+
+    let theme = serde_json::to_value(settings.get().theme)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| "dark".into());
+    Ok(serde_json::json!({
+        "format": 1,
+        "createdAt": now_iso().chars().take(16).collect::<String>().replace('T', " "),
+        "settings": { "theme": theme, "doneNotif": settings.get().notifications_enabled },
+        "groups": groups,
+        "proxies": proxies,
+        "vpns": [],
+        "accounts": accounts_json,
+        "desktop": serde_json::to_value(&desktop).map_err(|e| e.to_string())?,
+    }))
+}
+
+pub fn mrbak_summary(payload: &serde_json::Value) -> BackupSummary {
+    let len = |k: &str| payload.get(k).and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+    BackupSummary {
+        accounts: len("accounts"),
+        proxies: len("proxies"),
+        profiles: len("groups") + len("vpns"),
+        keys: 0,
+    }
+}
+
+pub fn encrypt_mrbak(password: &str, payload: &serde_json::Value) -> Result<Vec<u8>, String> {
+    if password.chars().count() < MIN_PASSWORD_LEN {
+        return Err(format!("Password minimal {MIN_PASSWORD_LEN} karakter."));
+    }
+    let plaintext = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+    let mut salt = [0u8; SALT_LEN];
+    let mut nonce = [0u8; NONCE_LEN];
+    random_bytes(&mut salt)?;
+    random_bytes(&mut nonce)?;
+    let ciphertext = aead_encrypt_iter(password, &salt, &nonce, &[], &plaintext, MRBAK_ITERATIONS)?;
+    let envelope = serde_json::json!({
+        "magic": MRBAK_MAGIC,
+        "format": 1,
+        "kdf": "PBKDF2-HMAC-SHA256",
+        "iterations": MRBAK_ITERATIONS,
+        "salt": b64_encode(&salt),
+        "iv": b64_encode(&nonce),
+        "ciphertext": b64_encode(&ciphertext),
+    });
+    serde_json::to_vec(&envelope).map_err(|e| e.to_string())
+}
+
+/// Cek envelope .mrbak tanpa password (sebelum UI minta password).
+pub fn inspect_mrbak(bytes: &[u8]) -> Result<BackupFileInfo, String> {
+    let envelope: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|_| "Berkas ini bukan cadangan MuseRoom (.mrbak).".to_string())?;
+    if envelope.get("magic").and_then(|v| v.as_str()) != Some(MRBAK_MAGIC) {
+        return Err("Berkas ini bukan cadangan MuseRoom (.mrbak).".into());
+    }
+    let format = envelope.get("format").and_then(|v| v.as_u64()).unwrap_or(0);
+    if format != 1 {
+        return Err(format!(
+            "Format cadangan versi {format} belum dikenal aplikasi ini. Perbarui MuseRoom dulu, lalu impor lagi."
+        ));
+    }
+    let iterations = envelope.get("iterations").and_then(|v| v.as_u64()).unwrap_or(0);
+    if !(50_000..=2_000_000).contains(&iterations) {
+        return Err("Berkas cadangan rusak (parameter enkripsi tidak wajar).".into());
+    }
+    Ok(BackupFileInfo { version: 1, created_at: String::new() })
+}
+
+pub fn decrypt_mrbak(password: &str, bytes: &[u8]) -> Result<serde_json::Value, String> {
+    inspect_mrbak(bytes)?;
+    let bad = || "Cadangan tidak bisa dibuka. Kata sandi salah atau berkas rusak; data di PC ini tidak berubah.".to_string();
+    let envelope: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| bad())?;
+    let iterations = envelope.get("iterations").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let salt = b64_decode(&str_field(&envelope, "salt")).ok_or_else(bad)?;
+    let iv = b64_decode(&str_field(&envelope, "iv")).ok_or_else(bad)?;
+    let body = b64_decode(&str_field(&envelope, "ciphertext")).ok_or_else(bad)?;
+    if salt.is_empty() || iv.len() != NONCE_LEN || body.len() < 16 {
+        return Err(bad());
+    }
+    let plain = aead_decrypt(password, &salt, &iv, &[], &body, iterations).map_err(|_| bad())?;
+    let payload: serde_json::Value = serde_json::from_slice(&plain).map_err(|_| bad())?;
+    // Validasi isi sebelum menyentuh data lama (berkas = input tak tepercaya).
+    for key in ["groups", "proxies", "vpns", "accounts"] {
+        let arr = payload.get(key).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        if arr.len() > 512 {
+            return Err("Isi cadangan tidak wajar, impor dibatalkan. Data lama aman.".into());
+        }
+        for item in &arr {
+            if str_field(item, "id").trim().is_empty() {
+                return Err("Isi cadangan tidak lengkap, impor dibatalkan. Data lama aman.".into());
+            }
+        }
+    }
+    for p in payload.get("proxies").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+        let port = p.get("port").and_then(|v| v.as_u64()).unwrap_or(0);
+        if str_field(&p, "host").trim().is_empty() || port == 0 || port > 65535 {
+            return Err("Isi cadangan tidak lengkap, impor dibatalkan. Data lama aman.".into());
+        }
+    }
+    Ok(payload)
+}
+
+fn read_json_array(path: &Path) -> Vec<serde_json::Value> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn unique_id(wanted: &str, taken: &[serde_json::Value], prefix: &str) -> String {
+    let clash = taken.iter().any(|v| str_field(v, "id") == wanted);
+    if !wanted.trim().is_empty() && !clash {
+        return wanted.to_string();
+    }
+    for n in 1..100_000 {
+        let cand = format!("{prefix}-impor-{n}");
+        if !taken.iter().any(|v| str_field(v, "id") == cand) {
+            return cand;
+        }
+    }
+    format!("{prefix}-impor-x")
+}
+
+/// Terapkan .mrbak. `replace` = ganti semua (payload desktop utuh dipakai
+/// bila ada), selain itu gabung: nama akun sama dilewati, grup/proxy sama
+/// tidak diduplikat. Profil VPN WireGuard dari HP disimpan tersegel di
+/// `vpns-imported.json` (desktop belum punya runner WireGuard; tidak
+/// dibuang diam-diam, bisa diekspor balik). Pemanggil wajib snapshot undo
+/// + berhentiin view dulu, sama seperti restore biasa.
+pub fn apply_mrbak(
+    data_dir: &Path,
+    payload: &serde_json::Value,
+    replace: bool,
+) -> Result<BackupSummary, String> {
+    if replace {
+        if let Some(desktop) = payload.get("desktop") {
+            let full: BackupPayload = serde_json::from_value(desktop.clone())
+                .map_err(|e| format!("Data desktop di cadangan tidak valid: {e}"))?;
+            let summary = write_payload(data_dir, &full)?;
+            write_mrbak_groups(data_dir, payload, true)?;
+            write_imported_vpns(data_dir, payload)?;
+            return Ok(summary);
+        }
+    }
+
+    let mut accounts = if replace { Vec::new() } else { read_json_array(&data_dir.join("accounts.json")) };
+    let mut pool = if replace { Vec::new() } else { read_json_array(&data_dir.join("pool.json")) };
+
+    // Grup dulu supaya proxy bisa dipetakan; dedupe hash API key.
+    let group_map = write_mrbak_groups(data_dir, payload, replace)?;
+
+    // Proxy: sama bila host/port/username sama.
+    let mut proxy_map: std::collections::HashMap<String, String> = Default::default();
+    let mut proxies_added = 0usize;
+    for p in payload.get("proxies").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+        let existing = pool.iter().find(|e| {
+            str_field(e, "host") == str_field(&p, "host")
+                && e.get("port").and_then(|x| x.as_u64()) == p.get("port").and_then(|x| x.as_u64())
+                && str_field(e, "user") == str_field(&p, "username")
+        });
+        if let Some(e) = existing {
+            proxy_map.insert(str_field(&p, "id"), str_field(e, "id"));
+            continue;
+        }
+        let new_id = unique_id(&str_field(&p, "id"), &pool, "proxy");
+        let mut entry = serde_json::json!({
+            "id": new_id, "host": str_field(&p, "host"),
+            "port": p.get("port").and_then(|x| x.as_u64()).unwrap_or(0),
+            "skema": "http", "user": str_field(&p, "username"),
+            "negara": "", "negaraOtomatis": false, "status": "bebas",
+            "dipakaiOleh": [], "dipakai": null, "probeTerakhir": null,
+            "gagalBerturut": 0, "gagalTerakhir": null, "gagalCause": null,
+            "negaraBelumTerverifikasi": false, "lockAt": null,
+            "groupId": group_map.get(&str_field(&p, "groupId")).cloned(),
+        });
+        if let Some(sealed) = seal(&str_field(&p, "password")) {
+            if let Some(obj) = entry.as_object_mut() {
+                obj.insert("passEnc".into(), serde_json::Value::String(sealed));
+            }
+        }
+        // Skema/status desktop divalidasi serde saat store dimuat ulang;
+        // entri tak valid ditolak di sini, bukan diam-diam merusak pool.
+        serde_json::from_value::<crate::proxies::ProxyEntry>(entry.clone())
+            .map_err(|e| format!("Data proxy di cadangan tidak valid: {e}"))?;
+        proxy_map.insert(str_field(&p, "id"), new_id);
+        pool.push(entry);
+        proxies_added += 1;
+    }
+
+    // Akun: nama sama dilewati saat gabung.
+    let mut accounts_added = 0usize;
+    for a in payload.get("accounts").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+        let name = str_field(&a, "name");
+        if name.trim().is_empty() {
+            continue;
+        }
+        if !replace
+            && accounts.iter().any(|e| str_field(e, "label").eq_ignore_ascii_case(&name))
+        {
+            continue;
+        }
+        let new_id = unique_id(&str_field(&a, "id"), &accounts, "akun");
+        let proxy_id = proxy_map.get(&str_field(&a, "proxyId")).cloned();
+        let mut account = serde_json::to_value(crate::accounts::Account {
+            id: new_id.clone(),
+            label: name,
+            proxy_id,
+            asleep: !a.get("keepAwake").and_then(|x| x.as_bool()).unwrap_or(false),
+            locale: if str_field(&a, "localeMode") == "manual" {
+                str_field(&a, "localePreset")
+            } else {
+                String::new()
+            },
+            ..Default::default()
+        })
+        .map_err(|e| e.to_string())?;
+        if let Some(obj) = account.as_object_mut() {
+            obj.insert("partition".into(), serde_json::Value::String(String::new()));
+            obj.insert("lastUrl".into(), serde_json::Value::String("https://muse.ai".into()));
+        }
+        accounts.push(account);
+        accounts_added += 1;
+    }
+
+    let accounts_text = serde_json::to_string_pretty(&accounts).map_err(|e| e.to_string())?;
+    let pool_text = serde_json::to_string_pretty(&pool).map_err(|e| e.to_string())?;
+    atomic_write(&data_dir.join("accounts.json"), accounts_text.as_bytes())?;
+    atomic_write(&data_dir.join("pool.json"), pool_text.as_bytes())?;
+    write_imported_vpns(data_dir, payload)?;
+    let _ = proxies_added;
+    Ok(BackupSummary {
+        accounts: accounts_added,
+        proxies: proxies_added,
+        profiles: payload.get("vpns").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
+        keys: 0,
+    })
+}
+
+/// Tulis grup .mrbak ke quota-groups.json (API key disegel ulang DPAPI),
+/// kembalikan peta id lama -> id tersimpan.
+fn write_mrbak_groups(
+    data_dir: &Path,
+    payload: &serde_json::Value,
+    replace: bool,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let path = data_dir.join("quota-groups.json");
+    let mut stored = if replace { Vec::new() } else { read_json_array(&path) };
+    let mut map: std::collections::HashMap<String, String> = Default::default();
+    for g in payload.get("groups").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+        let api_key = str_field(&g, "apiKey");
+        let hash = if api_key.is_empty() {
+            String::new()
+        } else {
+            crate::quota_groups::sha256_hex(api_key.as_bytes())
+        };
+        let existing = stored.iter().find(|e| {
+            !hash.is_empty() && str_field(e, "apiKeyHash") == hash
+        });
+        if let Some(e) = existing {
+            map.insert(str_field(&g, "id"), str_field(e, "id"));
+            continue;
+        }
+        let new_id = unique_id(&str_field(&g, "id"), &stored, "grup");
+        let hosts: Vec<String> = payload
+            .get("proxies")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter(|p| str_field(p, "groupId") == str_field(&g, "id"))
+                    .map(|p| str_field(p, "host"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        stored.push(serde_json::json!({
+            "id": new_id, "name": str_field(&g, "name"),
+            "dpapiBlob": if api_key.is_empty() { String::new() } else { seal(&api_key).unwrap_or_default() },
+            "apiKeyHash": hash,
+            "needsKey": api_key.is_empty(),
+            "failCount": 0, "nextRetryUnix": 0, "hosts": hosts,
+            "usedBytes": g.get("usedBytes").and_then(|x| x.as_u64()).unwrap_or(0),
+            "quotaBytes": g.get("quotaBytes").and_then(|x| x.as_u64()).unwrap_or(0),
+            "projected": g.get("projected").and_then(|x| x.as_bool()).unwrap_or(false),
+            "periodStart": str_field(&g, "periodStart"),
+            "periodEnd": str_field(&g, "periodEnd"),
+            "updatedAtUnix": g.get("updatedAtUnix").and_then(|x| x.as_u64()).unwrap_or(0),
+            "lastError": "",
+            "officialOk": g.get("officialOk").and_then(|x| x.as_bool()).unwrap_or(false),
+        }));
+        map.insert(str_field(&g, "id"), new_id);
+    }
+    let text = serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?;
+    atomic_write(&path, text.as_bytes())?;
+    Ok(map)
+}
+
+fn write_imported_vpns(data_dir: &Path, payload: &serde_json::Value) -> Result<(), String> {
+    let vpns = payload.get("vpns").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    if vpns.is_empty() {
+        return Ok(());
+    }
+    let sealed: Vec<serde_json::Value> = vpns
+        .iter()
+        .map(|v| {
+            serde_json::json!({
+                "id": str_field(v, "id"), "name": str_field(v, "name"),
+                "sealedConf": seal(&str_field(v, "conf")).unwrap_or_default(),
+                "endpoint": str_field(v, "endpoint"),
+            })
+        })
+        .collect();
+    let text = serde_json::to_string_pretty(&sealed).map_err(|e| e.to_string())?;
+    atomic_write(&data_dir.join("vpns-imported.json"), text.as_bytes())
 }
 
 #[cfg(test)]
@@ -969,5 +1417,45 @@ mod tests {
         broken.vps = serde_json::json!({ "profiles": "not-an-array" });
         assert!(write_payload(&data, &broken).is_err());
         assert_eq!(AccountStore::load(&data).list().len(), 1);
+    }
+
+    #[test]
+    fn mrbak_envelope_matches_android_and_rejects_wrong_password() {
+        // Envelope persis Android: JSON magic MUSEROOM-BACKUP, 210k iterasi.
+        assert!(inspect_mrbak(b"bukan cadangan").is_err());
+        assert!(inspect_mrbak(br#"{"magic":"LAIN","format":1,"iterations":210000}"#).is_err());
+        assert!(inspect_mrbak(br#"{"magic":"MUSEROOM-BACKUP","format":1,"iterations":10}"#).is_err());
+        #[cfg(windows)]
+        {
+            let payload = serde_json::json!({
+                "format": 1, "createdAt": "2027-01-02 15:00",
+                "settings": {"theme": "dark"},
+                "groups": [{"id":"g1","name":"proxy006","apiKey":"kunci-rahasia"}],
+                "proxies": [{"id":"p1","groupId":"g1","host":"1.2.3.4","port":8080,"username":"u","password":"pw","stale":false}],
+                "vpns": [],
+                "accounts": [{"id":"a1","name":"pejuangcuan","slot":1,"proxyId":"p1","noProxy":false,"vpnId":"","keepAwake":true,"localeMode":"auto","localePreset":"","avatarManual":false,"avatarPngB64":""}],
+            });
+            let bytes = encrypt_mrbak("password-kuat", &payload).unwrap();
+            let envelope: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(envelope["magic"], "MUSEROOM-BACKUP");
+            assert_eq!(envelope["iterations"], 210_000);
+            assert!(!String::from_utf8_lossy(&bytes).contains("kunci-rahasia"));
+            let back = decrypt_mrbak("password-kuat", &bytes).unwrap();
+            assert_eq!(back["accounts"][0]["name"], "pejuangcuan");
+            assert!(decrypt_mrbak("password-salah", &bytes).is_err());
+            // Gabung ke folder kosong: akun+proxy+grup masuk, rahasia tersegel.
+            let data = temp_dir("mrbak");
+            let summary = apply_mrbak(&data, &back, false).unwrap();
+            assert_eq!(summary.accounts, 1);
+            assert_eq!(summary.proxies, 1);
+            let pool = fs::read_to_string(data.join("pool.json")).unwrap();
+            assert!(pool.contains("passEnc") && !pool.contains("\"pw\""));
+            let groups = fs::read_to_string(data.join("quota-groups.json")).unwrap();
+            assert!(!groups.contains("kunci-rahasia"));
+            // Gabung kedua: nama sama dilewati, tidak duplikat.
+            let again = apply_mrbak(&data, &back, false).unwrap();
+            assert_eq!(again.accounts, 0);
+            assert_eq!(again.proxies, 0);
+        }
     }
 }

@@ -243,7 +243,13 @@ pub fn https_get_token(url: &str, token: &str) -> Result<HttpReply, String> {
     let host_w = HSTRING::from(host.as_str());
     let path_w = HSTRING::from(path.as_str());
     let verb_w = HSTRING::from("GET");
-    let headers = format!("Authorization: Token {token}\r\nAccept: application/json\r\n");
+    // Token kosong = GET anonim (cek update GitHub); GitHub menolak header
+    // Authorization kosong dan mewajibkan User-Agent.
+    let headers = if token.is_empty() {
+        "Accept: application/vnd.github+json\r\nUser-Agent: MuseRoom\r\n".to_string()
+    } else {
+        format!("Authorization: Token {token}\r\nAccept: application/json\r\n")
+    };
     let headers_w: Vec<u16> = headers.encode_utf16().collect();
 
     // WinHTTP is a raw Win32 API: every handle must be closed on every path.

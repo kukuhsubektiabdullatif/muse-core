@@ -2115,6 +2115,9 @@ async fn backup_pick_restore_file(app: AppHandle) -> serde_json::Value {
 /// data dir (saving an undo snapshot first) and reloads every store in place.
 #[tauri::command]
 async fn backup_restore(app: AppHandle, path: String, password: String) -> serde_json::Value {
+    if !path.to_ascii_lowercase().ends_with(&format!(".{}", backup::EXTENSION)) {
+        return serde_json::json!({ "ok": false, "reason": "File ini bukan backup MuseRoom." });
+    }
     let data_dir = match app_data_dir(&app) {
         Ok(dir) => dir,
         Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
@@ -2187,6 +2190,170 @@ fn backup_undo_status(app: AppHandle) -> bool {
     app_data_dir(&app)
         .map(|dir| backup::undo_available(&dir))
         .unwrap_or(false)
+}
+
+/// Ekspor cadangan seragam HP<->PC (.mrbak, format Android).
+#[tauri::command]
+async fn backup_create_mrbak(app: AppHandle, password: String) -> serde_json::Value {
+    if password.chars().count() < backup::MIN_PASSWORD_LEN {
+        return serde_json::json!({ "ok": false, "reason": format!("Password minimal {} karakter.", backup::MIN_PASSWORD_LEN) });
+    }
+    let data_dir = match app_data_dir(&app) {
+        Ok(dir) => dir,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    };
+    let default_name = backup::mrbak_default_file_name();
+    let filter = "Cadangan MuseRoom\0*.mrbak\0Semua file\0*\0\0";
+    let Some(path) = pick_file_async(&app, "Ekspor cadangan MuseRoom (.mrbak)", filter, &default_name, true).await else {
+        return serde_json::json!({ "ok": false, "reason": "canceled" });
+    };
+    let path = ensure_extension(&path, backup::MRBAK_EXTENSION);
+    let payload = {
+        let accounts = app.state::<Accounts>();
+        let proxies = app.state::<Proxies>();
+        let vps = app.state::<Vps>();
+        let settings = app.state::<Settings>();
+        let accounts = accounts.0.lock().expect("account store poisoned");
+        let pool = proxies.0.lock().expect("proxy store poisoned");
+        let vps = vps.0.lock().expect("vps store poisoned");
+        let settings = settings.0.lock().expect("settings poisoned");
+        backup::build_mrbak_payload(&data_dir, &accounts, &pool, &vps, &settings, env!("CARGO_PKG_VERSION"))
+    };
+    let payload = match payload {
+        Ok(p) => p,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    };
+    let summary = backup::mrbak_summary(&payload);
+    let write_path = path.clone();
+    let written = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let bytes = backup::encrypt_mrbak(&password, &payload)?;
+        std::fs::write(&write_path, bytes).map_err(|err| format!("gagal menulis file: {err}"))
+    })
+    .await;
+    match written {
+        Ok(Ok(())) => serde_json::json!({ "ok": true, "path": path, "summary": summary }),
+        Ok(Err(err)) => serde_json::json!({ "ok": false, "reason": err }),
+        Err(err) => serde_json::json!({ "ok": false, "reason": format!("ekspor gagal: {err}") }),
+    }
+}
+
+/// Pilih berkas .mrbak + cek envelope tanpa password.
+#[tauri::command]
+async fn backup_pick_mrbak_file(app: AppHandle) -> serde_json::Value {
+    let filter = "Cadangan MuseRoom\0*.mrbak\0Semua file\0*\0\0";
+    let Some(path) = pick_file_async(&app, "Impor cadangan MuseRoom (.mrbak)", filter, "", false).await else {
+        return serde_json::json!({ "ok": false, "reason": "canceled" });
+    };
+    let read_path = path.clone();
+    let inspected = tokio::task::spawn_blocking(move || -> Result<backup::BackupFileInfo, String> {
+        let meta = std::fs::metadata(&read_path).map_err(|err| format!("gagal membaca file: {err}"))?;
+        if meta.len() > backup::MAX_MRBAK_BYTES {
+            return Err("Berkas terlalu besar, bukan cadangan MuseRoom.".into());
+        }
+        let bytes = std::fs::read(&read_path).map_err(|err| format!("gagal membaca file: {err}"))?;
+        backup::inspect_mrbak(&bytes)
+    })
+    .await;
+    match inspected {
+        Ok(Ok(_)) => {}
+        Ok(Err(err)) => return serde_json::json!({ "ok": false, "reason": err }),
+        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("gagal membaca file: {err}") }),
+    }
+    let file_name = std::path::Path::new(&path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    serde_json::json!({ "ok": true, "path": path, "fileName": file_name, "createdAt": "", "version": 1 })
+}
+
+/// Impor .mrbak: gabung (bawaan) atau ganti semua. Undo snapshot dulu.
+#[tauri::command]
+async fn backup_import_mrbak(app: AppHandle, path: String, password: String, replace: bool) -> serde_json::Value {
+    if !path.to_ascii_lowercase().ends_with(&format!(".{}", backup::MRBAK_EXTENSION)) {
+        return serde_json::json!({ "ok": false, "reason": "Berkas ini bukan cadangan MuseRoom (.mrbak)." });
+    }
+    let data_dir = match app_data_dir(&app) {
+        Ok(dir) => dir,
+        Err(err) => return serde_json::json!({ "ok": false, "reason": err }),
+    };
+    let read_path = path.clone();
+    let decrypted = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let meta = std::fs::metadata(&read_path).map_err(|err| format!("gagal membaca file: {err}"))?;
+        if meta.len() > backup::MAX_MRBAK_BYTES {
+            return Err("Berkas terlalu besar, bukan cadangan MuseRoom.".into());
+        }
+        let bytes = std::fs::read(&read_path).map_err(|err| format!("gagal membaca file: {err}"))?;
+        backup::decrypt_mrbak(&password, &bytes)
+    })
+    .await;
+    let payload = match decrypted {
+        Ok(Ok(payload)) => payload,
+        Ok(Err(err)) => return serde_json::json!({ "ok": false, "reason": err }),
+        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("gagal membaca file: {err}") }),
+    };
+    stop_for_restore(&app).await;
+    let write_dir = data_dir.clone();
+    let written = tokio::task::spawn_blocking(move || -> Result<backup::BackupSummary, String> {
+        backup::snapshot_undo(&write_dir)?;
+        backup::apply_mrbak(&write_dir, &payload, replace)
+    })
+    .await;
+    let summary = match written {
+        Ok(Ok(summary)) => summary,
+        Ok(Err(err)) => return serde_json::json!({ "ok": false, "reason": err }),
+        Err(err) => return serde_json::json!({ "ok": false, "reason": format!("impor gagal: {err}") }),
+    };
+    quota_groups::init(&data_dir);
+    if let Err(err) = reload_after_restore(&app).await {
+        return serde_json::json!({ "ok": false, "reason": err });
+    }
+    serde_json::json!({ "ok": true, "summary": summary })
+}
+
+/// Cek update: rilis GitHub terbaru repo MuseRoom, tanpa mengirim data apa pun.
+#[tauri::command]
+async fn check_update() -> serde_json::Value {
+    let current = env!("CARGO_PKG_VERSION");
+    let reply = tokio::task::spawn_blocking(|| {
+        webshare::https_get_token(
+            "https://api.github.com/repos/kukuhsubektiabdullatif/muse-core/releases/latest",
+            "",
+        )
+    })
+    .await;
+    let reply = match reply {
+        Ok(Ok(r)) => r,
+        Ok(Err(err)) => return serde_json::json!({ "ok": false, "current": current, "reason": err }),
+        Err(err) => return serde_json::json!({ "ok": false, "current": current, "reason": format!("cek update gagal: {err}") }),
+    };
+    if reply.status == 404 {
+        return serde_json::json!({ "ok": true, "current": current, "latest": null, "updateAvailable": false });
+    }
+    if reply.status != 200 {
+        return serde_json::json!({ "ok": false, "current": current, "reason": format!("GitHub menjawab HTTP {}", reply.status) });
+    }
+    let body: serde_json::Value = match serde_json::from_str(&reply.body) {
+        Ok(v) => v,
+        Err(_) => return serde_json::json!({ "ok": false, "current": current, "reason": "Jawaban GitHub tidak terbaca." }),
+    };
+    let tag = body.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").trim_start_matches('v').to_string();
+    let url = body.get("html_url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let newer = version_newer(&tag, current);
+    serde_json::json!({ "ok": true, "current": current, "latest": tag, "url": url, "updateAvailable": newer })
+}
+
+fn version_newer(latest: &str, current: &str) -> bool {
+    let parse = |s: &str| -> Vec<u64> {
+        s.split('.').map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0)).collect()
+    };
+    let (a, b) = (parse(latest), parse(current));
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    false
 }
 
 /// Stops every tunnel, monitor view, account window and tab before the data
@@ -3114,6 +3281,10 @@ fn main() {
             backup_restore,
             backup_undo,
             backup_undo_status,
+            backup_create_mrbak,
+            backup_pick_mrbak_file,
+            backup_import_mrbak,
+            check_update,
             vps_list,
             vps_save,
             vps_delete,

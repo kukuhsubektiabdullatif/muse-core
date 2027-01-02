@@ -196,6 +196,16 @@ const api = {
   backupUndo: (): Promise<BackupResult> => invoke<BackupResult>('backup_undo'),
   /** Apakah ada salinan undo dari restore terakhir. */
   backupUndoStatus: (): Promise<boolean> => invoke<boolean>('backup_undo_status'),
+  /** Ekspor cadangan seragam HP<->PC (.mrbak format Android). */
+  backupCreateMrbak: (password: string): Promise<BackupResult> =>
+    invoke<BackupResult>('backup_create_mrbak', { password }),
+  backupPickMrbakFile: (): Promise<BackupPickResult> =>
+    invoke<BackupPickResult>('backup_pick_mrbak_file'),
+  backupImportMrbak: (path: string, password: string, replace: boolean): Promise<BackupResult> =>
+    invoke<BackupResult>('backup_import_mrbak', { path, password, replace }),
+  /** Cek rilis GitHub terbaru; tidak mengirim data apa pun. */
+  checkUpdate: (): Promise<{ ok: boolean; current: string; latest?: string | null; url?: string; updateAvailable?: boolean; reason?: string }> =>
+    invoke('check_update'),
 
   // ---- VPS / SSH tunnel ---------------------------------------------------
   /** Whole VPS state (profiles without secrets + settings). */

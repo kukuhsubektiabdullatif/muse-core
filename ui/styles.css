@@ -4225,3 +4225,4 @@ button:focus-visible{outline:2px solid #e8b34b;outline-offset:2px}
 .slot-card{border-left:3px solid rgba(232,179,75,.65);box-shadow:0 4px 14px rgba(0,0,0,.18)}
 .slot-card.active{border-left-color:#3b82f6}
 @media (max-width:1250px){.focus-home-btn{display:none}}
+.guide-steps{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:12px;line-height:1.55;font-size:14px}

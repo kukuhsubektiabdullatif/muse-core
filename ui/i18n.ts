@@ -250,6 +250,25 @@ export type Dict = {
   backupConfirmCreate: string
   backupNoteRestore: string
   backupNoteUndo: string
+  mrbakDesc: string
+  mrbakExport: string
+  mrbakImport: string
+  mrbakExportTitle: string
+  mrbakImportTitle: string
+  mrbakConfirmExport: string
+  mrbakConfirmImport: string
+  mrbakReplace: string
+  mrbakReplaceHint: string
+  mrbakExported: (accounts: number, proxies: number, path: string) => string
+  mrbakImported: (accounts: number, proxies: number) => string
+  guideTitle: string
+  guideOpen: string
+  updateCheck: string
+  updateChecking: string
+  updateLatest: (version: string) => string
+  updateAvailableText: (version: string) => string
+  updateNone: string
+  updateOpen: string
   // Toolbar
   showSidebar: string
   hideSidebar: string
@@ -828,6 +847,25 @@ const id: Dict = {
   backupConfirmCreate: 'Buat file backup terenkripsi dengan password ini?',
   backupNoteRestore: 'Perhatian: data saat ini diganti, tunnel VPS diputus, dan akun dimuat ulang.',
   backupNoteUndo: 'Hanya tersedia setelah restore; salinan undo disimpan sekali.',
+  mrbakDesc: 'Cadangan seragam HP dan PC (.mrbak): ekspor di sini bisa diimpor di MuseRoom Android, dan sebaliknya. Sesi login tidak ikut; sesudah impor login tiap akun sekali.',
+  mrbakExport: 'Ekspor .mrbak (HP/PC)',
+  mrbakImport: 'Impor .mrbak (HP/PC)',
+  mrbakExportTitle: 'Ekspor cadangan .mrbak',
+  mrbakImportTitle: 'Impor cadangan .mrbak',
+  mrbakConfirmExport: 'Buat berkas .mrbak terenkripsi kata sandi ini? Berkas yang sama bisa dibuka di HP dan PC.',
+  mrbakConfirmImport: 'Impor isi cadangan ini? Gabung melewati akun bernama sama; salinan undo otomatis disimpan.',
+  mrbakReplace: 'Ganti semua data',
+  mrbakReplaceHint: 'Mati = gabung dengan data sekarang. Nyala = data sekarang diganti isi cadangan.',
+  mrbakExported: (accounts, proxies, path) => `Cadangan .mrbak tersimpan (${accounts} akun, ${proxies} proxy): ${path}`,
+  mrbakImported: (accounts, proxies) => `Cadangan .mrbak diimpor: ${accounts} akun baru, ${proxies} proxy baru. Login tiap akun sekali lagi.`,
+  guideTitle: 'Panduan',
+  guideOpen: 'Buka panduan',
+  updateCheck: 'Cek update',
+  updateChecking: 'Mengecek…',
+  updateLatest: (version) => `Sudah versi terbaru (v${version}).`,
+  updateAvailableText: (version) => `Update tersedia: v${version}. Unduh installernya lalu pasang menimpa, data tetap.`,
+  updateNone: 'Belum ada rilis update yang diterbitkan.',
+  updateOpen: 'Buka halaman unduh',
   showSidebar: 'Tampilkan sidebar',
   hideSidebar: 'Sembunyikan sidebar',
   back: 'Kembali',
@@ -1453,6 +1491,25 @@ const en: Dict = {
   backupConfirmCreate: 'Create the encrypted backup file with this password?',
   backupNoteRestore: 'Warning: current data is replaced, VPS tunnels are disconnected, and accounts are reloaded.',
   backupNoteUndo: 'Only available after a restore; the undo copy is kept once.',
+  mrbakDesc: 'One backup for phone and PC (.mrbak): export here, import in MuseRoom Android, and vice versa. Login sessions are not included; sign in once per account after importing.',
+  mrbakExport: 'Export .mrbak (phone/PC)',
+  mrbakImport: 'Import .mrbak (phone/PC)',
+  mrbakExportTitle: 'Export .mrbak backup',
+  mrbakImportTitle: 'Import .mrbak backup',
+  mrbakConfirmExport: 'Create a password-encrypted .mrbak file? The same file opens on phone and PC.',
+  mrbakConfirmImport: 'Import this backup? Merge skips accounts with the same name; an undo copy is saved automatically.',
+  mrbakReplace: 'Replace all data',
+  mrbakReplaceHint: 'Off = merge with current data. On = current data is replaced by the backup.',
+  mrbakExported: (accounts, proxies, path) => `.mrbak backup saved (${accounts} accounts, ${proxies} proxies): ${path}`,
+  mrbakImported: (accounts, proxies) => `.mrbak backup imported: ${accounts} new accounts, ${proxies} new proxies. Sign in once per account.`,
+  guideTitle: 'Guide',
+  guideOpen: 'Open guide',
+  updateCheck: 'Check for updates',
+  updateChecking: 'Checking…',
+  updateLatest: (version) => `Already on the latest version (v${version}).`,
+  updateAvailableText: (version) => `Update available: v${version}. Download the installer and install over this one; data is kept.`,
+  updateNone: 'No update release has been published yet.',
+  updateOpen: 'Open download page',
   showSidebar: 'Show sidebar',
   hideSidebar: 'Hide sidebar',
   back: 'Back',
